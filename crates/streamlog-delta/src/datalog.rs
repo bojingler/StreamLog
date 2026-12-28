@@ -550,6 +550,11 @@ impl<B> Columns<B> {
         self.rows
     }
 
+    /// Its elements on the device, column by column, the zeros first.
+    pub fn data(&self) -> &B {
+        &self.data
+    }
+
     /// The number of elements it has on the device.
     pub fn size(&self) -> usize {
         (1 + self.kinds.len()) * self.rows
@@ -797,11 +802,14 @@ struct Table<D: Device> {
     data: Arc<D::Buffer>,
     rows: usize,
     cols: usize,
+    /// The rows are known to ascend lexicographically (some may be equal): then nobody sorts them. Every relation
+    /// that is held does, and so do its first columns, and what is left of it when rows are taken out.
+    ascending: bool,
 }
 
 impl<D: Device> Clone for Table<D> {
     fn clone(&self) -> Self {
-        Table { data: self.data.clone(), rows: self.rows, cols: self.cols }
+        Table { data: self.data.clone(), ..*self }
     }
 }
 
@@ -1017,7 +1025,27 @@ impl<D: Device> Evaluator<'_, D> {
     }
 
     fn table(&self, data: D::Buffer, rows: usize, cols: usize) -> Table<D> {
-        Table { data: Arc::new(data), rows, cols }
+        Table { data: Arc::new(data), rows, cols, ascending: rows <= 1 }
+    }
+
+    /// The same, whose rows ascend if `ascending` says so.
+    fn table_that(&self, ascending: bool, data: D::Buffer, rows: usize, cols: usize) -> Table<D> {
+        Table { ascending: ascending || rows <= 1, ..self.table(data, rows, cols) }
+    }
+
+    /// Whether the rows of the table ascend. In a build with debug assertions, as the tests are, one of
+    /// no great length is looked at: an error if they do not, and were said to.
+    fn trusted(&self, t: &Table<D>) -> Res<bool> {
+        if !cfg!(debug_assertions) || !t.ascending || t.rows > 1 << 16 {
+            return Ok(t.ascending);
+        }
+        let data = self.device.download(&t.data, t.rows * t.cols)?;
+        let row = |i: usize| (0..t.cols).map(move |j| j * t.rows + i).map(|k| data[k]);
+        if (1..t.rows).all(|i| row(i - 1).le(row(i))) {
+            Ok(true)
+        } else {
+            Err("the rows of a table that is to ascend do not".into())
+        }
     }
 
     /// The table with these of its columns, after the zeros. Its first columns, in their order,
@@ -1040,7 +1068,8 @@ impl<D: Device> Evaluator<'_, D> {
         self.sized(found, t.cols, 1)?;
         let index = self.device.compact(flags, &positions, t.rows, found)?;
         drop(positions);
-        Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &index, found)?, found, t.cols))
+        let data = self.device.gather(&t.data, t.rows, t.cols, &index, found)?;
+        Ok(self.table_that(t.ascending, data, found, t.cols))
     }
 
     /// The first row of every run of equal rows of a table in lexicographic order: its distinct
@@ -1072,7 +1101,9 @@ impl<D: Device> Evaluator<'_, D> {
         let pairs = self.device.compact(&flags, &positions, t.rows, found)?;
         drop((flags, positions));
         let data = self.device.project(&t.data, &plan, &pairs, found, cols.len())?;
-        Ok(self.table(data, found, 1 + cols.len()))
+        // These are all columns but those that are the same in every row or repeat one before: the rows ascend by
+        // them if they did.
+        Ok(self.table_that(t.ascending, data, found, 1 + cols.len()))
     }
 
     /// The head rows of one evaluation of a rule: `sources` are the relations its atoms
@@ -1129,6 +1160,16 @@ impl<D: Device> Evaluator<'_, D> {
                 }
                 self.table(self.device.upload(&row)?, 1, row.len())
             }
+            // The rows as they are, if the head has their variables from the first on.
+            Some((rows, vars))
+                if rule
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .all(|(k, slot)| matches!(slot, HeadSlot::Var(v) if vars.get(k) == Some(v))) =>
+            {
+                Table { cols: 1 + rule.slots.len(), ..rows }
+            }
             Some((rows, vars)) => {
                 // A head may have more columns than the rows it is made from.
                 self.sized(rows.rows, 1 + rule.slots.len(), 0)?;
@@ -1182,11 +1223,16 @@ impl<D: Device> Evaluator<'_, D> {
         let of = |t: &Table<D>, vars: &[usize], chosen: &[usize]| {
             self.columns(t, &chosen.iter().map(|v| column(vars, *v)).collect::<Vec<_>>())
         };
-        // The key: the variables on both sides, as columns in the same order.
-        let shared: Vec<usize> = left_vars.iter().copied().filter(|v| vars.contains(v)).collect();
+        // The key: the variables on both sides, as columns in the same order, that of the right side: its
+        // first columns ascend if its rows do.
+        let shared: Vec<usize> = vars.iter().copied().filter(|v| left_vars.contains(v)).collect();
         let (rows_left, rows_right, total) = {
             let (a, b) = (of(&left, &left_vars, &shared)?, of(&right, vars, &shared)?);
-            self.device.join(&a.data, a.rows, &b.data, b.rows, a.cols)?
+            if self.trusted(&b)? {
+                self.device.join_ascending(&a.data, a.rows, &b.data, b.rows, a.cols)?
+            } else {
+                self.device.join(&a.data, a.rows, &b.data, b.rows, a.cols)?
+            }
         };
         if total == 0 {
             return Ok(None);
@@ -1436,14 +1482,18 @@ impl<D: Device> Evaluator<'_, D> {
                 Some(new) => (new, 0, t.rows),
             });
         }
-        Ok(self.table(self.device.assemble(&parts)?, t.rows, t.cols))
+        Ok(self.table_that(t.ascending, self.device.assemble(&parts)?, t.rows, t.cols))
     }
 
     /// The rows in lexicographic order.
     fn sorted(&self, t: Table<D>) -> Res<Table<D>> {
+        if self.trusted(&t)? {
+            return Ok(t);
+        }
         self.sized(t.rows, t.cols, 1)?;
         let order = self.device.sort(&t.data, t.rows, t.cols)?;
-        Ok(self.table(self.device.gather(&t.data, t.rows, t.cols, &order, t.rows)?, t.rows, t.cols))
+        let data = self.device.gather(&t.data, t.rows, t.cols, &order, t.rows)?;
+        Ok(self.table_that(true, data, t.rows, t.cols))
     }
 
     /// The rows of two ascending tables of the same columns, ascending.
@@ -1453,20 +1503,18 @@ impl<D: Device> Evaluator<'_, D> {
         }
         let rows = a.rows + b.rows;
         self.sized(rows, a.cols, 0)?;
-        Ok(self.table(self.device.merge(&a.data, a.rows, &b.data, b.rows, a.cols)?, rows, a.cols))
+        let data = self.device.merge(&a.data, a.rows, &b.data, b.rows, a.cols)?;
+        Ok(self.table_that(true, data, rows, a.cols))
     }
 
     /// The distinct rows, ascending, that `held` does not have.
     fn fresh(&self, candidates: Table<D>, held: &Layers<D>) -> Res<Table<D>> {
-        let mut new = self.distinct(self.sorted(candidates)?)?;
-        for known in held.tables.iter().filter(|t| t.rows > 0) {
-            if new.rows == 0 {
-                break;
-            }
-            let flags = self.device.difference(&new.data, new.rows, &known.data, known.rows, new.cols)?;
-            new = self.flagged(&new, &flags)?;
-        }
-        Ok(new)
+        let sorted = self.sorted(candidates)?;
+        let held: Vec<_> = held.tables.iter().map(|t| (&*t.data, t.rows)).collect();
+        Ok(match self.device.fresh(&sorted.data, sorted.rows, sorted.cols, &held)? {
+            None => sorted,
+            Some((data, rows)) => self.table_that(true, data, rows, sorted.cols),
+        })
     }
 
     /// Adds rows that `held` does not have, ascending.
@@ -1806,9 +1854,17 @@ pub fn evaluate_placed(
     rules: &Rules,
     limit: usize,
 ) -> Res<Evaluation> {
+    /// Tells the devices of the products that the evaluation is done, whether it gave a result or an error.
+    struct Done<'a>(Multipliers<'a>);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.list.iter().for_each(|m| m.rest());
+        }
+    }
     if sites.is_empty() {
         return Err("there is no device to evaluate on".into());
     }
+    let _done = Done(dense);
     rules.check()?;
     rules.complete()?;
     let (coding, codes) = numbered(rules, &[])?;
@@ -1884,8 +1940,8 @@ pub fn evaluate_from<D: Device>(
     let held = Held { device, tables: Mutex::new(BTreeMap::new()) };
     let mut codes_of: BTreeMap<&Symbol, Vec<u32>> = BTreeMap::new();
     for (p, columns) in read {
-        let mut table =
-            Table { data: columns.data.clone(), rows: columns.rows, cols: 1 + columns.kinds.len() };
+        let cols = 1 + columns.kinds.len();
+        let mut table = Table { data: columns.data.clone(), rows: columns.rows, cols, ascending: true };
         if columns.ranked() {
             let codes = columns.dictionary.codes_in(&coding.dictionary)?;
             if !Arc::ptr_eq(&columns.dictionary, &coding.dictionary) {
@@ -1921,6 +1977,8 @@ pub fn evaluate_from<D: Device>(
             Some(codes) => run_on.translated(&table, &kinds, codes)?,
             None => table,
         };
+        // Nobody may read it for a long time: that it was computed is seen to here.
+        device.finished(&table.data)?;
         keep(p, Columns { data: table.data, rows: table.rows, kinds, dictionary: dictionary.clone() });
         Ok(())
     };
@@ -2411,7 +2469,7 @@ impl<D: Device> Held<'_, D> {
             Ok(data) => self.device.upload_vec(data)?,
             Err(shared) => self.device.upload(&shared)?,
         };
-        let table = Table { data: Arc::new(data), rows, cols };
+        let table = Table { data: Arc::new(data), rows, cols, ascending: true };
         tables.insert(p.clone(), Lies::Device(table.clone()));
         Ok(Some(table))
     }
@@ -2460,7 +2518,8 @@ impl<D: Device> Place for Held<'_, D> {
 
     fn upload(&self, p: &Symbol, table: &Coded) -> Res<()> {
         let data = Arc::new(self.device.upload(&table.data)?);
-        self.tables().insert(p.clone(), Lies::Device(Table { data, rows: table.rows, cols: table.cols }));
+        let table = Table { data, rows: table.rows, cols: table.cols, ascending: true };
+        self.tables().insert(p.clone(), Lies::Device(table));
         Ok(())
     }
 
@@ -2477,7 +2536,7 @@ impl<D: Device> Place for Held<'_, D> {
     }
 
     fn take(&self, p: &Symbol) -> Res<Coded> {
-        let Table { data, rows, cols } = match self.tables().remove(p) {
+        let Table { data, rows, cols, .. } = match self.tables().remove(p) {
             None => return Err(format!("`{p}` is not on the device")),
             Some(Lies::Host(coded)) => return Ok(coded),
             Some(Lies::Device(table)) => table,
@@ -2618,7 +2677,8 @@ fn component<D: Device>(
     let mut ahead: Option<Ahead> = None;
     let mut run = Evaluator { device, limit, inferences: 0 };
     let empty = |p: &Symbol| -> Res<Table<D>> {
-        Ok(Table { data: Arc::new(device.upload(&[])?), rows: 0, cols: 1 + rules.arity[p] })
+        let data = Arc::new(device.upload(&[])?);
+        Ok(Table { data, rows: 0, cols: 1 + rules.arity[p], ascending: true })
     };
     // The atoms of a rule on predicates of the component. A negated atom reads a component below,
     // complete (`evaluate_spread_within` refuses one inside its own).
@@ -2643,9 +2703,8 @@ fn component<D: Device>(
     let mut rounds = 0;
     let mut report = Vec::new();
     if let Some(left) = between {
-        let here = |t: Coded| -> Res<Table<D>> {
-            Ok(Table { data: Arc::new(device.upload(&t.data)?), rows: t.rows, cols: t.cols })
-        };
+        let here =
+            |t: Coded| -> Res<Table<D>> { Ok(run.table_that(true, device.upload(&t.data)?, t.rows, t.cols)) };
         for (p, rows, added) in left.relations {
             full.get_mut(&p).expect("its relation").tables = vec![here(rows)?];
             delta.insert(p, here(added)?);

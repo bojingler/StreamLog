@@ -47,9 +47,25 @@ pub trait Launcher: Send + Sync + 'static {
     /// One element.
     fn peek(&self, buffer: &Self::Buffer, index: usize) -> Res<u32>;
 
-    /// Runs the launches in their order, each reading what the ones before it wrote, and
-    /// waits for the last. An error of any of them is an error of the whole.
+    /// Runs the launches in their order, after all that were run before, each reading what the ones
+    /// before it wrote. An error of any of them is an error of the whole. A GPU only starts them: then it is
+    /// [`finish`](Launcher::finish) that waits and has the error, and whoever uses the launcher calls it before anything
+    /// is read ([`Queued`](crate::Queued) does). A buffer may be dropped before they are done.
     fn run(&self, launches: &[Launch<'_, Self::Buffer>]) -> Res<()>;
+
+    /// Waits for everything that was run. `Err` if any of it failed since the last time: what the launches
+    /// since then have written is nothing then.
+    fn finish(&self) -> Res<()> {
+        Ok(())
+    }
+
+    /// As [`Device::finished`].
+    fn finished(&self, _buffer: &Self::Buffer) -> Res<()> {
+        self.finish()
+    }
+
+    /// As [`Device::rest`].
+    fn rest(&self) {}
 }
 
 /// The device over a launcher.
@@ -87,7 +103,7 @@ type At<'a, L> = Place<'a, <L as Launcher>::Buffer>;
 /// A kernel, its grid, its parameters, and the places of its inputs and outputs.
 type Step<'a, B> = (Kernel, usize, Vec<u32>, Vec<Place<'a, B>>, Vec<Place<'a, B>>);
 
-/// The launches of a primitive, collected and then run together: to wait for each of them
+/// The launches of a primitive, collected and then run together: to start each of them by itself
 /// costs more than most of them take.
 struct Steps<'a, L: Launcher> {
     launcher: &'a L,
@@ -98,7 +114,6 @@ struct Steps<'a, L: Launcher> {
 /// Room for the prefix sums of a number of elements: for the sums of its blocks, the sums of
 /// blocks of those, and so on to one, and for what comes before each block on every level.
 struct Room<'a, B> {
-    zero: Place<'a, B>,
     levels: Vec<(Place<'a, B>, Place<'a, B>)>,
 }
 
@@ -170,8 +185,7 @@ impl<'a, L: Launcher> Steps<'a, L> {
     }
 
     fn room(&mut self, n: usize) -> Res<Room<'a, L::Buffer>> {
-        let zero = self.launcher.upload(&[0])?;
-        let mut room = Room { zero: self.keep(zero), levels: Vec::new() };
+        let mut room = Room { levels: Vec::new() };
         let mut len = n;
         while len > 1 || room.levels.is_empty() {
             let starts = self.alloc(len)?;
@@ -202,9 +216,11 @@ impl<'a, L: Launcher> Steps<'a, L> {
                 break;
             }
         }
-        let (total, mut before) = (from, room.zero);
-        for ((from, len), (_, starts)) in levels.into_iter().zip(&room.levels).rev() {
-            self.launch(Kernel::Prefix, len.div_ceil(BLOCK), &[len, BLOCK], &[from, before], &[*starts])?;
+        // The last level has one block, before which nothing comes: what it is given for that is not read.
+        let (total, mut before) = (from, from);
+        for (k, ((from, len), (_, starts))) in levels.into_iter().zip(&room.levels).rev().enumerate() {
+            let parameters = [len, BLOCK, usize::from(k > 0)];
+            self.launch(Kernel::Prefix, len.div_ceil(BLOCK), &parameters, &[from, before], &[*starts])?;
             before = *starts;
         }
         Ok((before, total))
@@ -228,7 +244,7 @@ impl<'a, L: Launcher> Steps<'a, L> {
     /// The permutation that sorts a table, digit by digit from the last column to the first,
     /// each from its lowest bits to the highest that an element has; every pass keeps the
     /// order of equal digits. Codes are numbered from zero without gaps, so most columns
-    /// need a few digits.
+    /// need a few digits; how many is read back first.
     fn sort(&mut self, table: At<'a, L>, rows: usize, cols: usize) -> Res<At<'a, L>> {
         let (mut order, mut next) = (self.alloc(rows)?, self.alloc(rows)?);
         self.launch(Kernel::Iota, rows, &[rows], &[], &[order])?;
@@ -272,6 +288,40 @@ impl<L: Launcher> Parallel<L> {
         let given = |buffers: &[_]| buffers.iter().map(|b| Place::Given(*b)).collect::<Vec<_>>();
         steps.launch(kernel, n, parameters, &given(inputs), &given(outputs))?;
         steps.run()
+    }
+
+    /// `b` is sorted, unless it ascends; a binary search finds, for every row of `a`, the run of equal rows
+    /// of `b`; the scan of the run lengths says where the pairs of each row start; and
+    /// every pair finds its two rows by a binary search in those starts.
+    fn joined(
+        &self,
+        (a, n): (&L::Buffer, usize),
+        (b, m): (&L::Buffer, usize),
+        cols: usize,
+        ascending: bool,
+    ) -> Res<(L::Buffer, L::Buffer, usize)> {
+        if n == 0 || m == 0 {
+            return Ok((self.0.alloc(0)?, self.0.alloc(0)?, 0));
+        }
+        let mut steps = Steps::on(&self.0);
+        let (a, b) = (Place::Given(a), Place::Given(b));
+        // Of rows that ascend the kernels read no order, whatever they are given for it.
+        let order = if ascending { b } else { steps.sort(b, m, cols)? };
+        let (starts, counts) = (steps.alloc(n)?, steps.alloc(n)?);
+        let ascending = usize::from(ascending);
+        steps.launch(Kernel::Bounds, n, &[n, m, cols, ascending], &[a, b, order], &[starts, counts])?;
+        let room = steps.room(n)?;
+        let (offsets, total) = steps.prefix_sums(counts, n, &room)?;
+        let total = steps.peek(total, 0)?;
+        if total == NONE {
+            return Err("join: the result does not fit in 32 bits".into());
+        }
+        let total = total as usize;
+        affordable(self, total, 2, 2)?;
+        let (left, right) = (steps.alloc(total)?, steps.alloc(total)?);
+        let parameters = [total, n, ascending];
+        steps.launch(Kernel::Expand, total, &parameters, &[offsets, starts, order], &[left, right])?;
+        Ok((steps.take(left)?, steps.take(right)?, total))
     }
 }
 
@@ -376,9 +426,6 @@ impl<L: Launcher> Device for Parallel<L> {
         Ok(out)
     }
 
-    /// `b` is sorted; a binary search finds, for every row of `a`, the run of equal rows
-    /// of `b`; the scan of the run lengths says where the pairs of each row start; and
-    /// every pair finds its two rows by a binary search in those starts.
     fn join(
         &self,
         a: &L::Buffer,
@@ -387,31 +434,68 @@ impl<L: Launcher> Device for Parallel<L> {
         m: usize,
         cols: usize,
     ) -> Res<(L::Buffer, L::Buffer, usize)> {
-        if n == 0 || m == 0 {
-            return Ok((self.0.alloc(0)?, self.0.alloc(0)?, 0));
-        }
-        let mut steps = Steps::on(&self.0);
-        let (a, b) = (Place::Given(a), Place::Given(b));
-        let order = steps.sort(b, m, cols)?;
-        let (starts, counts) = (steps.alloc(n)?, steps.alloc(n)?);
-        steps.launch(Kernel::Bounds, n, &[n, m, cols], &[a, b, order], &[starts, counts])?;
-        let room = steps.room(n)?;
-        let (offsets, total) = steps.prefix_sums(counts, n, &room)?;
-        let total = steps.peek(total, 0)?;
-        if total == NONE {
-            return Err("join: the result does not fit in 32 bits".into());
-        }
-        let total = total as usize;
-        affordable(self, total, 2, 2)?;
-        let (left, right) = (steps.alloc(total)?, steps.alloc(total)?);
-        steps.launch(Kernel::Expand, total, &[total, n], &[offsets, starts, order], &[left, right])?;
-        Ok((steps.take(left)?, steps.take(right)?, total))
+        self.joined((a, n), (b, m), cols, false)
+    }
+
+    fn join_ascending(
+        &self,
+        a: &L::Buffer,
+        n: usize,
+        b: &L::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<(L::Buffer, L::Buffer, usize)> {
+        self.joined((a, n), (b, m), cols, true)
     }
 
     fn difference(&self, a: &L::Buffer, n: usize, b: &L::Buffer, m: usize, cols: usize) -> Res<L::Buffer> {
         let out = self.0.alloc(n)?;
-        self.launch(Kernel::Difference, n, &[n, m, cols], &[a, b], &[&out])?;
+        // Every row counts: there are no flags to read.
+        self.launch(Kernel::Difference, n, &[n, m, cols, 0], &[a, b, a], &[&out])?;
         Ok(out)
+    }
+
+    /// The flags of `unique`, then those of `difference` for one table after the other, which looks for no
+    /// row that is out already; what is left is counted once.
+    fn fresh(
+        &self,
+        table: &L::Buffer,
+        rows: usize,
+        cols: usize,
+        held: &[(&L::Buffer, usize)],
+    ) -> Res<Option<(L::Buffer, usize)>> {
+        if rows == 0 {
+            return Ok(None);
+        }
+        let mut steps = Steps::on(&self.0);
+        let table = Place::Given(table);
+        let mut flags = steps.alloc(rows)?;
+        steps.launch(Kernel::Unique, rows, &[rows, cols], &[table], &[flags])?;
+        for (b, m) in held.iter().filter(|(_, m)| *m > 0) {
+            let left = steps.alloc(rows)?;
+            let parameters = [rows, *m, cols, 1];
+            steps.launch(
+                Kernel::Difference,
+                rows,
+                &parameters,
+                &[table, Place::Given(*b), flags],
+                &[left],
+            )?;
+            flags = left;
+        }
+        let room = steps.room(rows)?;
+        let (positions, total) = steps.prefix_sums(flags, rows, &room)?;
+        let found = steps.peek(total, 0)? as usize;
+        if found == rows {
+            return Ok(None);
+        }
+        affordable(self, found, cols, cols + 1)?;
+        let (index, out) = (steps.alloc(found)?, steps.alloc(cols * found)?);
+        if found > 0 {
+            steps.launch(Kernel::Compact, rows, &[rows], &[flags, positions], &[index])?;
+            steps.launch(Kernel::Gather, cols * found, &[rows, cols, found], &[table, index], &[out])?;
+        }
+        Ok(Some((steps.take(out)?, found)))
     }
 
     fn merge(&self, a: &L::Buffer, n: usize, b: &L::Buffer, m: usize, cols: usize) -> Res<L::Buffer> {
@@ -508,6 +592,14 @@ impl<L: Launcher> Device for Parallel<L> {
             self.launch(Kernel::Product, rows * w, &[n, w, rows], &[a, b], &[&out])?;
         }
         Ok(out)
+    }
+
+    fn finished(&self, buffer: &L::Buffer) -> Res<()> {
+        self.0.finished(buffer)
+    }
+
+    fn rest(&self) {
+        self.0.rest();
     }
 }
 

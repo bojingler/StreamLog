@@ -139,7 +139,16 @@ struct Inner {
     functions: Vec<Handle>,
     /// The name of the GPU.
     name: String,
-    gate: Mutex<()>,
+    gate: Mutex<Launched>,
+}
+
+/// What is known of the kernels that were launched.
+#[derive(Default)]
+struct Launched {
+    /// Whether there are some that nobody has waited for.
+    under_way: bool,
+    /// The error of waiting for others, if nobody was told.
+    failed: Option<String>,
 }
 
 // SAFETY: a CUDA context and the functions of its modules may be used from any thread on
@@ -152,7 +161,7 @@ unsafe impl Sync for Inner {}
 /// The context of a device, current on this thread while the value lives, under the gate.
 struct Current<'a> {
     inner: &'a Inner,
-    _gate: MutexGuard<'a, ()>,
+    launched: MutexGuard<'a, Launched>,
 }
 
 impl<'a> Current<'a> {
@@ -161,7 +170,24 @@ impl<'a> Current<'a> {
         // SAFETY: the context is live, and it is current on no thread, because every
         // holder of the gate pops it before it releases the gate.
         ok("cuCtxPushCurrent", unsafe { (inner.api.ctx_push)(inner.context) })?;
-        Ok(Current { inner, _gate: gate })
+        Ok(Current { inner, launched: gate })
+    }
+
+    /// Waits for the kernels that were launched. An error is kept until [`Current::finish`] tells it.
+    fn wait(&mut self) {
+        if std::mem::take(&mut self.launched.under_way) {
+            // SAFETY: the context is current.
+            let waited = ok("cuCtxSynchronize", unsafe { (self.inner.api.ctx_synchronize)() });
+            if let Err(why) = waited {
+                self.launched.failed.get_or_insert(why);
+            }
+        }
+    }
+
+    /// Waits for the kernels that were launched. `Err` if any failed since the last time.
+    fn finish(&mut self) -> Result<(), String> {
+        self.wait();
+        self.launched.failed.take().map_or(Ok(()), Err)
     }
 }
 
@@ -185,8 +211,10 @@ pub struct CudaBuffer {
 
 impl Drop for CudaBuffer {
     fn drop(&mut self) {
-        if let Ok(_current) = Current::enter(&self.owner) {
-            // SAFETY: `raw` was returned by `cuMemAlloc` in this context and is freed once.
+        if let Ok(mut current) = Current::enter(&self.owner) {
+            // Whether `cuMemFree` waits for the kernels that use the memory is not promised.
+            current.wait();
+            // SAFETY: `raw` was returned by `cuMemAlloc` in this context and is freed once; no kernel uses it.
             unsafe { (self.owner.api.mem_free)(self.raw) };
         }
     }
@@ -302,7 +330,9 @@ impl Cuda {
         unsafe { (api.ctx_pop)(&mut popped) };
         match failure {
             Some(why) => Err(why),
-            None => Ok(Cuda(Arc::new(Inner { api, label, context, functions, name, gate: Mutex::new(()) }))),
+            None => {
+                Ok(Cuda(Arc::new(Inner { api, label, context, functions, name, gate: Mutex::default() })))
+            }
         }
     }
 
@@ -315,7 +345,8 @@ impl Cuda {
         if out.is_empty() {
             return Ok(());
         }
-        let _current = Current::enter(&self.0)?;
+        let mut current = Current::enter(&self.0)?;
+        current.finish()?;
         // SAFETY: the callers have checked that the range lies within the buffer; the
         // copy is synchronous and fills `out`.
         ok("cuMemcpyDtoH", unsafe {
@@ -372,43 +403,47 @@ impl Launcher for Cuda {
         Ok(out[0])
     }
 
-    /// The kernels of one stream, the default one, run in the order of their launches.
+    /// The kernels of one stream, the default one, run in the order of their launches, and nobody waits
+    /// for them here.
     fn run(&self, launches: &[Launch<'_, CudaBuffer>]) -> Result<(), String> {
-        // The parameters of every launch, alive until the context has finished.
-        let parameters: Vec<CudaBuffer> =
-            launches.iter().map(|l| self.upload(&l.parameters)).collect::<Result<_, _>>()?;
-        let _current = Current::enter(&self.0)?;
-        let mut launched = Ok(());
-        for (Launch { kernel, n, inputs, outputs, .. }, parameters) in launches.iter().zip(&parameters) {
-            // The arguments of the kernel are the addresses of the buffers.
-            let addresses = std::iter::once(&parameters).chain(inputs).chain(outputs).map(|b| b.raw);
-            launched = self.launched(*kernel, *n, addresses.collect());
-            if launched.is_err() {
-                break;
-            }
+        let mut current = Current::enter(&self.0)?;
+        for Launch { kernel, n, parameters, inputs, outputs } in launches {
+            current.launched.under_way = true;
+            let addresses = inputs.iter().chain(outputs).map(|b| b.raw).collect();
+            self.launched(*kernel, *n, parameters, addresses)?;
         }
-        // SAFETY: the context is current. What was launched is waited for whatever happened,
-        // so no kernel runs on a buffer that its owner has given up.
-        let finished = ok("cuCtxSynchronize", unsafe { (self.0.api.ctx_synchronize)() });
-        launched.and(finished)
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        Current::enter(&self.0)?.finish()
     }
 }
 
 impl Cuda {
     /// Launches a kernel; the context is current.
-    fn launched(&self, kernel: Kernel, n: usize, mut addresses: Vec<DevicePtr>) -> Result<(), String> {
+    fn launched(
+        &self,
+        kernel: Kernel,
+        n: usize,
+        parameters: &[u32],
+        mut addresses: Vec<DevicePtr>,
+    ) -> Result<(), String> {
         let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
         let blocks =
             c_uint::try_from(n.div_ceil(BLOCK)).map_err(|_| "a grid that large has no size".to_string())?;
+        let mut values = kernels::by_value(parameters)?;
         // CUDA takes an array of pointers to the argument values, and copies the values
         // before it returns.
-        let mut arguments: Vec<*mut c_void> =
-            addresses.iter_mut().map(|a| (a as *mut DevicePtr).cast()).collect();
-        // SAFETY: the context is current. The function takes as many pointer arguments as
-        // `arguments` has entries (the parameters, the inputs, the outputs, in the order
-        // of the kernel), and each entry points to a live 64-bit address. The grid has
+        let mut arguments: Vec<*mut c_void> = std::iter::once(values.as_mut_ptr().cast())
+            .chain(addresses.iter_mut().map(|a| (a as *mut DevicePtr).cast()))
+            .collect();
+        // SAFETY: the context is current. The function takes the parameters by value, a
+        // structure of as many 32-bit integers as `values` has, and as many pointers as there are
+        // addresses (the inputs, the outputs, in the order of the kernel): `arguments` points to them, and
+        // they are live. The grid has
         // whole blocks; the indices at and above `n` do nothing, by the first line of
-        // every kernel. The buffers outlive the run, because the caller waits for it.
+        // every kernel. No buffer is freed before the kernels that use it are done (`CudaBuffer::drop`).
         ok(&format!("the kernel `{}`", kernel.name()), unsafe {
             (self.0.api.launch_kernel)(
                 self.0.functions[position],

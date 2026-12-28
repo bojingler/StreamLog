@@ -223,7 +223,9 @@ accepts the length zero.
 | `sort` | A table | The permutation that sorts the rows lexicographically; equal rows keep their order |
 | `unique` | A sorted table | Flags: 1 on the first row of every run of equal rows |
 | `join` | Two tables of key columns | The pairs `(i, j)` of row indices whose rows are equal, ascending in `(i, j)` |
+| `join_ascending` | The same; the rows of the second table ascend | The same. A device that would sort the second table need not |
 | `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
+| `fresh` | An ascending table; tables as `B` of `difference`, with their numbers of rows | The rows of the table, each once, that none of the others has, and their number; or that these are all its rows |
 | `merge` | Two ascending tables of the same columns | The rows of both in one table, ascending; a row that is in both is there twice |
 | `filter` | A table; a list of tests on the host | Flags on the table: 1 if the row passes every test |
 | `reduce` | A table; the number of key columns; an aggregate; a value column | One row per run of rows with equal keys: the keys, then the count, the sum, the least or the greatest element; and the number of runs |
@@ -390,12 +392,14 @@ join on the zeros (the product), gives a predicate without arguments a table, an
 `project` puts there anyway. A rule is evaluated atom after atom. An atom selects its rows
 (`matches`, `scan`, `compact`, `project`: constants and repeated variables) and is joined to
 the rows so far on the variables they share (`join`, `gather`, `assemble`); columns that
-nothing further needs are dropped. A test of the rule (§3.6) is applied as soon as the
+nothing further needs are dropped. The rows of every relation that is held ascend, and so do its first columns, and
+what is left when rows are taken out: the evaluator keeps account of that, joins such tables with `join_ascending`, and sorts none of
+them again (since `1.0.0-beta.14`). A test of the rule (§3.6) is applied as soon as the
 atoms that bind its variables are joined (`filter`, then `scan`, `compact`, `gather`); a
 test of two constants is decided on the CPU, and a rule whose test fails is left out. The
 head rows of all rules of a predicate are put
-together, sorted and made distinct (`sort`, `gather`, `unique`), and the rows the relation
-already has are removed (`difference`): what is left is the delta of the round. The relation is
+together and sorted (`sort`, `gather`), and those that come again and those that the relation
+already has are left out (`fresh`): what is left is the delta of the round. The relation is
 held in ascending tables that share no row, each at least 8 times as long as the next one; the delta
 becomes the last of them and is merged (`merge`) with those that are not that much longer. So what is held is
 not copied in every round, and the rows known are looked for in every table. At the end, or where a rule
@@ -492,11 +496,36 @@ index per group that reads its rows; `arith` is one index per row, and `filter` 
 (the rows that overflow, then the rows with a result); `product` is one index per element of the
 result, which reads a row of the first matrix and a column of words of the second.
 
+`fresh` takes the flags of `unique` and passes them through `sl_difference` once for each table held: a row that
+is out already is not looked for again. What is left is counted once, however many tables there are.
+
 All are written once, over a small interface that a GPU API implements (`Launcher`: allocate,
-upload, download, read one element, run a list of kernels, each over its grid). The launches of a
-primitive are handed over together, run in their order, each reading what the ones before it wrote,
-and are waited for once: to wait for each took longer than most of them do. A device may replace any
-of them, as long as each primitive returns exactly what the table above says.
+upload, download, read one element, run a list of kernels, each over its grid, and wait for all that were run). The launches of a
+primitive are handed over together and run in their order, each reading what the ones before it wrote. A device may replace any
+of them, as long as each primitive returns exactly what the table above says. The parameters of a kernel, six numbers at most, go with
+the launch: Metal copies them into its command buffer, OpenCL and CUDA take them by value. In a buffer of their own, as
+until `1.0.0-beta.13`, each needed a copy to the GPU, before which CUDA waits for the kernels under way.
+
+**What is waited for** (since `1.0.0-beta.14`; `crates/streamlog-delta/src/queued.rs`). A round is a chain of some twenty
+primitives, and to wait for each took longer than many of them do. So `metal`, `opencl` and `cuda` only start
+the launches of a primitive, after those of the one before, and wait where the host reads something:
+the digits that a sort has to look at, the size of a join, the number of new rows, a result. That is three times in a round of a recursion with
+one join, where it was some twenty times. The evaluation itself stays on the host. To give the GPU several rounds at once, with the
+sizes found there, would gain nothing on an NVIDIA GPU and less than a tenth on an Apple GPU, but for rounds
+so small that `cores` is far ahead: measured by running the kernels of an evaluation again with fewer waits.
+
+*A failure that shows late.* A kernel may then fail when its primitive has long returned, and whoever waits next may have
+nothing to do with it, since several evaluations and batches share a device. So every run has a number, and a
+buffer that of the last run that wrote to it. When a run fails, all that were under way at that time count
+as failed; whoever reads one of their buffers, or gives one to another kernel, gets the error of the device. A relation that stays on the device
+without being read is asked for first (`finished`), before it counts as computed. Some may get an error
+who would have had their result: they compute it on the CPU.
+
+*Buffers used again.* The buffers of a GPU go on a shelf when they are dropped, as those of `cores` do (below), and by the same rules.
+A new one costs time in the driver, and a kernel that is the first to touch its pages takes longer. A GPU with memory of
+its own may keep as much on the shelf as was needed at one time, rather than an eighth of that. If it refuses a buffer, everything on the shelf is given
+back and the buffer asked for again. A buffer on the shelf may be given to a kernel although others that still read it
+are under way, for the new one starts after them. The host never writes into such a buffer.
 
 The `cores` device (`crates/streamlog-delta/src/cores.rs`) replaces all of them with
 algorithms suited to a CPU, and uses no kernel. Each primitive is cut into consecutive
@@ -534,9 +563,10 @@ each row of `a` in `b` from where the row before it belongs, in steps of growing
 `merge` cuts the result among the threads as a round of `sort` does and copies the rows of
 the longer table between two rows of the shorter one as they lie.
 
-`merge` is the one primitive with a definition of its own in the trait: a device that has
-nothing better puts the two tables together and sorts them (`assemble`, `sort`, `gather`).
-The devices made of kernels do that.
+Some primitives have a definition of their own in the trait, for a device that has
+nothing better: `merge` puts the two tables together and sorts them (`assemble`, `sort`, `gather`), `join_ascending`
+is `join`, and `fresh` is `unique` and one `difference` after the other, the rows that are left gathered after each. `cpu` and `cores`
+take the last two as they are.
 
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling
 thread; it lets the algorithms be tested on any machine. A GPU device runs the C text, and
@@ -544,7 +574,7 @@ the conformance tests compare both with `cpu`.
 
 `rest` is no primitive: the engine calls it when an evaluation of `ext(p)` or a batch is
 done, with a result or an error. A device that keeps memory for later buffers gives it back then, but for a little
-(`cores`: 4 MiB); the default does nothing.
+(`cores` and the GPUs: 4 MiB); the default does nothing. A multiplier is told as well (*Products elsewhere*).
 
 ## Obligations of a device
 
@@ -554,7 +584,8 @@ done, with a result or an error. A device that keeps memory for later buffers gi
    a request does not depend on which other requests share its batch (§5.1, cases G12 and
    G17).
 3. **Failure is reported, never absorbed.** If a device cannot complete an operation (out
-   of memory, device lost, a kernel that fails to build), it returns an error. The engine
+   of memory, device lost, a kernel that fails to build), it returns an error: from the primitive, or, if it
+   finds out later, to whoever reads a buffer that is not what it should be, and from `finished`. The engine
    then evaluates the same batch on the `cpu` device and reports the device failure as a
    diagnostic. A device failure never changes a result and never fails a task: only R-GPU-FAIL
    does that (§3.6). In a conformance run the diagnostic fails the case: the answer was
@@ -587,7 +618,7 @@ How each is run:
 | 2 on the fixture, 3, 4 | `streamlog conform --device <name>` | Every case of the specification; the device computes `ext(p)` of each program and evaluates its batches; the record must name the device, and a device failure fails the case |
 | 2 and 5 on generated programs | `cargo test -p streamlog-devices` | Each generated program on every device this machine has |
 
-The tests themselves were tested: a device with one of thirty-one injected faults fails
+The tests themselves were tested: a device with one of thirty-five injected faults fails
 item 1 for every fault (`crates/streamlog-delta/tests/device.rs`). `cores` is also tested with
 grains as small as one element and with 1, 2, 3, 5, 7 and 16 threads, so that every
 boundary between parts is crossed, on scoped threads and on the pool; six faults put by

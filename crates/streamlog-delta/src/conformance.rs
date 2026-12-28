@@ -197,6 +197,15 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     }
     same("join, left rows", seed, &left, &d.download(&dl, total)?)?;
     same("join, right rows", seed, &right, &d.download(&dr, total)?)?;
+    // ... with rows that ascend, some of them equal
+    let b = cpu.gather(&b, m, cols, &cpu.sort(&b, m, cols)?, m)?;
+    let (left, right, total) = cpu.join(&a, n, &b, m, cols)?;
+    let (dl, dr, found) = d.join_ascending(&up(&a)?, n, &up(&b)?, m, cols)?;
+    if found != total {
+        return Err(format!("join_ascending (seed {seed}): {found} pairs, `cpu` has {total}"));
+    }
+    same("join_ascending, left rows", seed, &left, &d.download(&dl, total)?)?;
+    same("join_ascending, right rows", seed, &right, &d.download(&dr, total)?)?;
 
     // difference
     let cols = 1 + rng.below(3);
@@ -218,6 +227,33 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     let expected = cpu.merge(&a, n, &b, m, cols)?;
     let merged = d.merge(&up(&a)?, n, &up(&b)?, m, cols)?;
     same("merge", seed, &expected, &d.download(&merged, cols * (n + m))?)?;
+
+    // fresh, by its definition: the rows of an ascending table, each once, that no table held has
+    let cols = 1 + rng.below(3);
+    let domain = [1, 3, 12, 60][rng.below(4)];
+    let n = length(rng, most);
+    let t = table(rng, n, cols, domain);
+    let t = cpu.gather(&t, n, cols, &cpu.sort(&t, n, cols)?, n)?;
+    let mut held = Vec::new();
+    for _ in 0..rng.below(4) {
+        let m = length(rng, most) / [1, 1, 30][rng.below(3)];
+        held.push(normal(&table(rng, m, cols, domain), m, cols));
+    }
+    let rows_of = |t: &[u32], n: usize| -> Vec<Vec<u32>> {
+        (0..n).map(|i| (0..cols).map(|j| t[j * n + i]).collect()).collect()
+    };
+    let mut left: std::collections::BTreeSet<Vec<u32>> = rows_of(&t, n).into_iter().collect();
+    for row in held.iter().flat_map(|(t, m)| rows_of(t, *m)) {
+        left.remove(&row);
+    }
+    let expected: Vec<u32> = (0..cols).flat_map(|j| left.iter().map(move |row| row[j])).collect();
+    let there = held.iter().map(|(t, m)| Ok((up(t)?, *m))).collect::<Result<Vec<_>, String>>()?;
+    let there: Vec<_> = there.iter().map(|(t, m)| (t, *m)).collect();
+    let found = match d.fresh(&up(&t)?, n, cols, &there)? {
+        Some((new, rows)) => d.download(&new, cols * rows)?,
+        None => t,
+    };
+    same("fresh", seed, &expected, &found)?;
 
     // filter: up to four tests, each operand a column or a code near the values
     let cols = 1 + rng.below(3);

@@ -83,6 +83,7 @@ struct Api {
         *const Handle,
         *mut Handle,
     ) -> i32,
+    flush: unsafe extern "system" fn(Handle) -> i32,
     finish: unsafe extern "system" fn(Handle) -> i32,
     release_mem_object: unsafe extern "system" fn(Handle) -> i32,
 }
@@ -114,6 +115,7 @@ impl Api {
                 enqueue_read_buffer: library.function(c"clEnqueueReadBuffer")?,
                 set_kernel_arg: library.function(c"clSetKernelArg")?,
                 enqueue_nd_range_kernel: library.function(c"clEnqueueNDRangeKernel")?,
+                flush: library.function(c"clFlush")?,
                 finish: library.function(c"clFinish")?,
                 release_mem_object: library.function(c"clReleaseMemObject")?,
             })
@@ -409,23 +411,21 @@ impl Launcher for OpenCl {
         Ok(out[0])
     }
 
-    /// The queue runs its commands in order, each after the one before it has finished.
+    /// The queue runs its commands in order, each after the one before it has finished; nobody waits for
+    /// them here. OpenCL deletes a memory object that was released only when the commands that use it are done.
     fn run(&self, launches: &[Launch<'_, ClBuffer>]) -> Result<(), String> {
-        // The parameters of every launch, alive until the queue has finished.
-        let parameters: Vec<ClBuffer> =
-            launches.iter().map(|l| self.upload(&l.parameters)).collect::<Result<_, _>>()?;
         let _gate = self.gate();
-        let mut queued = Ok(());
-        for (Launch { kernel, n, inputs, outputs, .. }, parameters) in launches.iter().zip(&parameters) {
-            queued = self.queued(*kernel, *n, std::iter::once(&parameters).chain(inputs).chain(outputs));
-            if queued.is_err() {
-                break;
-            }
+        for Launch { kernel, n, parameters, inputs, outputs } in launches {
+            self.queued(*kernel, *n, parameters, inputs.iter().chain(outputs))?;
         }
-        // SAFETY: the queue is live. What was queued is waited for whatever happened, so no
-        // kernel runs on a buffer that its owner has given up.
-        let finished = ok("clFinish", unsafe { (self.0.api.finish)(self.0.queue) });
-        queued.and(finished)
+        // SAFETY: the queue is live. What is in it is given to the device now.
+        ok("clFlush", unsafe { (self.0.api.flush)(self.0.queue) })
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        let _gate = self.gate();
+        // SAFETY: the queue is live.
+        ok("clFinish", unsafe { (self.0.api.finish)(self.0.queue) })
     }
 }
 
@@ -435,10 +435,17 @@ impl OpenCl {
         &self,
         kernel: Kernel,
         n: usize,
+        parameters: &[u32],
         buffers: impl Iterator<Item = &'b &'b ClBuffer>,
     ) -> Result<(), String> {
         let position = Kernel::ALL.iter().position(|k| *k == kernel).ok_or("an unknown kernel")?;
         let object = self.0.kernels[position];
+        let values = kernels::by_value(parameters)?;
+        // SAFETY: the first argument is a structure of as many 32-bit integers as `values` has, which
+        // OpenCL copies. The gate is held.
+        ok("clSetKernelArg", unsafe {
+            (self.0.api.set_kernel_arg)(object, 0, size_of_val(&values), values.as_ptr().cast())
+        })?;
         for (i, buffer) in buffers.enumerate() {
             // SAFETY: the argument is a memory object, passed as a pointer to the handle
             // with the size of a handle, as `clSetKernelArg` requires for buffers. The
@@ -447,14 +454,14 @@ impl OpenCl {
             ok("clSetKernelArg", unsafe {
                 (self.0.api.set_kernel_arg)(
                     object,
-                    i as u32,
+                    1 + i as u32,
                     size_of::<Handle>(),
                     (&raw const buffer.raw).cast(),
                 )
             })?;
         }
         // SAFETY: a grid of one dimension and `n` indices; the local size is left to
-        // OpenCL. The buffers outlive the run, because the caller waits for the queue.
+        // OpenCL. The buffers live until the command is done, whoever releases them.
         ok(&format!("the kernel `{}`", kernel.name()), unsafe {
             (self.0.api.enqueue_nd_range_kernel)(
                 self.0.queue,

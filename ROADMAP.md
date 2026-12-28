@@ -602,6 +602,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   rows, corrected by the program's own times, and components that move between their rounds. (Buffers shared
   without copies do not pay on Apple silicon: the copy is about one part in a hundred.) Several GPUs
   on one closure: they share the products of bit matrices; joins stay on one GPU.
+- *Rounds on a GPU.* Built: a round of joins waits only for the numbers that the host needs, and buffers are used again. To be timed
+  before it is published. A loop that never comes back to the host would hardly gain more.
 - *`cores`.* Built and timed: buffers whose memory is used again, large pages on Linux, and steps cut by their work, on as many threads as they are worth.
 - *Batches.* Built and timed: the extensions of the load and the answers of a batch stay in codes until the
   task that asked reads them, and an answer that ascends already is not sorted.

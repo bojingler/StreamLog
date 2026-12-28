@@ -29,8 +29,8 @@ use crate::device::{
     ANY, CONST, Device, HEAD, Head, NONE, Res, affordable, aggregate, arith_of, check_arith, check_reduce,
     check_tests, last_mask, need, operand_of, passes, request_of,
 };
+use crate::shelf::{BEYOND, Shelf, rounded};
 use std::cmp::Ordering;
-use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -101,6 +101,7 @@ trait Element: Copy + Default + Send + Sync + 'static {
     /// What tests find where a primitive reads an element that was never written.
     const UNWRITTEN: Self;
     fn shelve(data: Vec<Self>) -> Spare;
+    fn is(spare: &Spare) -> bool;
     fn on(spare: &mut Spare) -> Option<&mut Vec<Self>>;
 }
 
@@ -111,6 +112,9 @@ macro_rules! element {
             const UNWRITTEN: $t = 0xDEAD_BEEF;
             fn shelve(data: Vec<$t>) -> Spare {
                 Spare::$kind(data)
+            }
+            fn is(spare: &Spare) -> bool {
+                matches!(spare, Spare::$kind(_))
             }
             fn on(spare: &mut Spare) -> Option<&mut Vec<$t>> {
                 if let Spare::$kind(data) = spare { Some(data) } else { None }
@@ -130,78 +134,26 @@ enum Spare {
     Wide(Vec<u128>),
 }
 
-impl Spare {
-    fn bytes(&self) -> usize {
-        match self {
-            Spare::Codes(data) => size_of_val(&data[..]),
-            Spare::Narrow(data) => size_of_val(&data[..]),
-            Spare::Wide(data) => size_of_val(&data[..]),
-        }
-    }
-}
-
-/// The memory of the buffers of a device, used again from step to step.
+/// The memory of the buffers of a device, used again from step to step ([`crate::shelf`]).
 ///
-/// Every primitive writes its results into new buffers, and a round of an evaluation makes
-/// some thirty of them. Taken from the system's allocator each time, large ones are mapped
+/// Taken from the system's allocator each time, large buffers are mapped
 /// and unmapped anew: the system clears every page and hands it out at its first use, one
 /// fault each, under a lock that all threads share: some 200,000 faults for a closure of
-/// five million rows. So a buffer that is dropped goes on the shelf, and the next one of
-/// about its size takes it, with whatever is written there. In a closure this saves only
+/// five million rows. In a closure this saves only
 /// a part of the faults, for the relation grows and needs larger memory in every round.
-///
-/// The device needs hardly more memory for it: before new memory is taken, the shelf gives
-/// back, the oldest first, what would bring the memory of all buffers and of the shelf above
-/// the most that the buffers ever needed at one time, and an eighth of that. When an
-/// evaluation or a batch is done ([`Device::rest`]), all but [`Stock::KEPT`] goes back.
 #[derive(Debug)]
 struct Stock {
-    shelf: Mutex<Shelf>,
+    shelf: Mutex<Shelf<Spare>>,
     /// Who is told of new memory.
     workers: Arc<dyn Workers>,
-}
-
-#[derive(Debug, Default)]
-struct Shelf {
-    /// The memory of dropped buffers, the one dropped last at the end.
-    spares: VecDeque<Spare>,
-    /// The bytes on the shelf.
-    spare: usize,
-    /// The bytes of the memory that buffers have, and those they asked for, now and at most
-    /// since the last [`Stock::rest`].
-    lent: usize,
-    asked: usize,
-    most: usize,
-}
-
-impl Shelf {
-    /// Takes from the shelf, the oldest first, what is above `keep` bytes.
-    fn above(&mut self, keep: usize) -> Vec<Spare> {
-        let mut given = Vec::new();
-        while self.spare > keep {
-            let Some(old) = self.spares.pop_front() else { break };
-            self.spare -= old.bytes();
-            given.push(old);
-        }
-        given
-    }
 }
 
 impl Stock {
     /// Smaller buffers, in bytes, are left to the system's allocator, which has them at hand.
     const SMALL: usize = 1 << 16;
-    /// What may stay on the shelf when nothing is computed.
-    const KEPT: usize = 4 << 20;
 
-    fn lock(&self) -> MutexGuard<'_, Shelf> {
+    fn lock(&self) -> MutexGuard<'_, Shelf<Spare>> {
         self.shelf.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The elements to ask the system for when `n` are needed: an eighth more at most. A
-    /// relation that still grows by a little in every round then fits where it was before
-    /// the last. What is not used of new memory is not touched either.
-    fn rounded(n: usize) -> usize {
-        n.next_multiple_of(1 << (n / 8).max(1).ilog2())
     }
 
     /// Memory for `n` elements, whose contents are whatever was there before.
@@ -235,23 +187,12 @@ impl Stock {
 
     /// Memory from the shelf for `n` elements, or how many to ask the system for.
     fn shelved<T: Element>(&self, n: usize) -> Result<Vec<T>, usize> {
-        let asked = n * size_of::<T>();
         let mut shelf = self.lock();
-        shelf.asked += asked;
-        shelf.most = shelf.most.max(shelf.asked);
-        // The smallest that is large enough, but none that is more than twice too large.
-        let fits = |spare: &mut Spare| T::on(spare).map(|v| v.len()).filter(|len| (n..=2 * n).contains(len));
-        let found = shelf.spares.iter_mut().enumerate().filter_map(|(i, s)| Some((fits(s)?, i))).min();
-        if let Some(mut spare) = found.and_then(|(_, i)| shelf.spares.remove(i)) {
-            let bytes = spare.bytes();
-            shelf.spare -= bytes;
-            shelf.lent += bytes;
+        if let Some((_, mut spare)) = shelf.ask(n * size_of::<T>(), T::is) {
             return T::on(&mut spare).map(std::mem::take).ok_or(n);
         }
-        let size = Stock::rounded(n);
-        shelf.lent += size * size_of::<T>();
-        let room = (shelf.most + shelf.most / 8).saturating_sub(shelf.lent);
-        let given = shelf.above(room);
+        let size = rounded(n);
+        let given = shelf.new_memory(size * size_of::<T>(), BEYOND);
         // Given back before new memory is taken, and not under the lock.
         drop(shelf);
         drop(given);
@@ -261,23 +202,14 @@ impl Stock {
     /// Puts the memory of a buffer of `n` elements, which is dropped, on the shelf.
     fn give<T: Element>(&self, data: Vec<T>, n: usize) {
         let asked = n * size_of::<T>();
-        if asked < Stock::SMALL {
-            return;
+        if asked >= Stock::SMALL {
+            self.lock().give(size_of_val(&data[..]), T::shelve(data), asked);
         }
-        let spare = T::shelve(data);
-        let mut shelf = self.lock();
-        shelf.asked -= asked;
-        shelf.lent -= spare.bytes();
-        shelf.spare += spare.bytes();
-        shelf.spares.push_back(spare);
     }
 
-    /// Gives back all but [`Stock::KEPT`] of what lies on the shelf.
+    /// Gives back all but [`KEPT`](crate::shelf::KEPT) of what lies on the shelf.
     fn rest(&self) {
-        let mut shelf = self.lock();
-        shelf.most = shelf.asked;
-        let given = shelf.above(Stock::KEPT);
-        drop(shelf);
+        let given = self.lock().rest();
         drop(given);
     }
 }
@@ -297,8 +229,7 @@ impl<T: Element> Memory<T> {
         let asked = std::mem::take(&mut self.len);
         if asked * size_of::<T>() >= Stock::SMALL {
             let mut shelf = self.stock.lock();
-            shelf.asked -= asked * size_of::<T>();
-            shelf.lent -= size_of_val(&data[..]);
+            shelf.left(size_of_val(&data[..]), asked * size_of::<T>());
         }
         data.truncate(asked);
         data
@@ -1241,6 +1172,7 @@ fn products_of(a: &[u32], b: &[u32], n: usize, first: usize, out: &mut [u32]) {
 mod tests {
     use super::*;
     use crate::conformance::Rng;
+    use crate::shelf::KEPT;
 
     fn stock() -> Arc<Stock> {
         Arc::new(Stock { shelf: Mutex::default(), workers: Arc::new(Scoped) })
@@ -1267,7 +1199,7 @@ mod tests {
         let first = device.take::<u64>(100_000);
         let (at, bytes) = told.0.lock().unwrap()[0];
         assert_eq!(at, first.as_ptr().addr());
-        assert_eq!(bytes, Stock::rounded(100_000) * 8);
+        assert_eq!(bytes, rounded(100_000) * 8);
         drop(first);
         drop(device.take::<u64>(99_000));
         // Too small for the shelf, and so for large pages.
@@ -1334,7 +1266,7 @@ mod tests {
         let mut wide: Vec<Memory<u64>> = Vec::new();
         let mut most = 0;
         for _ in 0..1000 {
-            let there = |shelf: &Shelf| shelf.lent + shelf.spare;
+            let there = |shelf: &Shelf<Spare>| shelf.lent + shelf.spare;
             let before = there(&stock.lock());
             let below = 1 << (17 + rng.below(4));
             let n = Stock::SMALL + rng.below(below);
@@ -1350,7 +1282,7 @@ mod tests {
             most = most.max(asked);
             let shelf = stock.lock();
             assert_eq!((shelf.asked, shelf.most), (asked, most));
-            assert_eq!(shelf.spare, shelf.spares.iter().map(Spare::bytes).sum::<usize>());
+            assert_eq!(shelf.spare, shelf.spares.iter().map(|(bytes, _)| bytes).sum::<usize>());
             let lent = held.iter().map(|b| 4 * b.data.len()).sum::<usize>()
                 + wide.iter().map(|b| 8 * b.data.len()).sum::<usize>();
             assert_eq!(shelf.lent, lent);
@@ -1360,12 +1292,12 @@ mod tests {
             }
         }
         stock.rest();
-        assert!(stock.lock().spare <= Stock::KEPT);
+        assert!(stock.lock().spare <= KEPT);
         held.clear();
         wide.clear();
         stock.rest();
         let shelf = stock.lock();
-        assert!(shelf.spare <= Stock::KEPT);
+        assert!(shelf.spare <= KEPT);
         assert_eq!((shelf.asked, shelf.lent, shelf.most), (0, 0, 0));
     }
 
@@ -1398,7 +1330,7 @@ mod tests {
         use streamlog_core::{Symbol, Term};
         // One buffer of a column of `p` alone is larger than what may be kept.
         const ROWS: usize = 600_000;
-        const { assert!(4 * 2 * ROWS > Stock::KEPT) };
+        const { assert!(4 * 2 * ROWS > KEPT) };
         let atom = |p: &str, x, y| Atom {
             pred: Symbol::new(p),
             args: vec![Slot::Var(x), Slot::Var(y)],
@@ -1418,7 +1350,7 @@ mod tests {
             assert_eq!(evaluate_within(&device, &rules, limit).is_ok(), fits, "limit {limit}");
             let shelf = device.stock.lock();
             assert_eq!((shelf.asked, shelf.lent), (0, 0), "limit {limit}: a buffer is in use");
-            assert!(shelf.spare <= Stock::KEPT, "limit {limit}: {} bytes are kept", shelf.spare);
+            assert!(shelf.spare <= KEPT, "limit {limit}: {} bytes are kept", shelf.spare);
         }
         let device = Cores::with(3, 1);
         let ext = [(Symbol::new("e"), numbers.into())].into_iter().collect();
@@ -1427,7 +1359,7 @@ mod tests {
             Request { pred: Symbol::new("e"), args: vec![Arg::Var(0), Arg::Var(1)], project: vec![0, 1] };
         assert_eq!(engine.evaluate(&[all]).unwrap()[0].len(), ROWS);
         let spare = device.stock.lock().spare;
-        assert!(spare <= Stock::KEPT, "{spare} bytes are kept after a batch");
+        assert!(spare <= KEPT, "{spare} bytes are kept after a batch");
     }
 
     #[test]
@@ -1449,12 +1381,5 @@ mod tests {
         // With a small grain, as the tests use it, a short input is cut for every thread.
         assert_eq!(parts(16, 1, 23, 1), 12);
         assert_eq!(parts(5, 2, 23, 1), 5);
-    }
-
-    #[test]
-    fn new_memory_has_room_for_an_eighth_more_at_most() {
-        for n in (0..100).chain([1000, 4096, 100_000, 5_100_800, 1 << 28, (1 << 28) + 1]) {
-            assert!((n..=n + n / 8).contains(&Stock::rounded(n)), "{n}");
-        }
     }
 }

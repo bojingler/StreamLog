@@ -78,7 +78,7 @@ const UNASKED: usize = 1 << 26;
 /// would take more memory than `device` has left. The caller gives the evaluation up then, and
 /// the relations are evaluated in another way; reaching the limit of the process would end it.
 /// Fewer rows are not looked at.
-pub(crate) fn affordable<D: Device>(device: &D, rows: usize, cols: usize, width: usize) -> Res<()> {
+pub(crate) fn affordable<D: Device + ?Sized>(device: &D, rows: usize, cols: usize, width: usize) -> Res<()> {
     let bytes = rows.saturating_mul(width).saturating_mul(size_of::<u32>());
     if rows > UNASKED {
         if let Some(room) = device.room().filter(|room| bytes > *room) {
@@ -192,6 +192,18 @@ pub trait Device: Send + Sync + 'static {
         cols: usize,
     ) -> Res<(Self::Buffer, Self::Buffer, usize)>;
 
+    /// [`join`](Device::join) with a table `b` whose rows ascend lexicographically: it needs no sorting.
+    fn join_ascending(
+        &self,
+        a: &Self::Buffer,
+        n: usize,
+        b: &Self::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<(Self::Buffer, Self::Buffer, usize)> {
+        self.join(a, n, b, m, cols)
+    }
+
     /// Flags on the rows of `a`: 1 if the row is not a row of `b`. The rows of `b` are
     /// distinct and ascend lexicographically.
     fn difference(
@@ -202,6 +214,29 @@ pub trait Device: Send + Sync + 'static {
         m: usize,
         cols: usize,
     ) -> Res<Self::Buffer>;
+
+    /// The new rows of a round: of a table whose rows ascend lexicographically each row once, in their
+    /// order, without those of the tables `held`, which are given with their numbers of rows, as `b` of
+    /// [`difference`](Device::difference). The table of these rows and their number, or `None` if they
+    /// are all rows of the table.
+    fn fresh(
+        &self,
+        table: &Self::Buffer,
+        rows: usize,
+        cols: usize,
+        held: &[(&Self::Buffer, usize)],
+    ) -> Res<Option<(Self::Buffer, usize)>> {
+        let mut left = flagged(self, table, rows, cols, &self.unique(table, rows, cols)?)?;
+        for (b, m) in held.iter().filter(|(_, m)| *m > 0) {
+            let (table, rows) = left.as_ref().map_or((table, rows), |(t, n)| (t, *n));
+            if rows == 0 {
+                break;
+            }
+            let flags = self.difference(table, rows, b, *m, cols)?;
+            left = flagged(self, table, rows, cols, &flags)?.or(left);
+        }
+        Ok(left)
+    }
 
     /// The rows of `a` and of `b` in one table, ascending. Both ascend lexicographically; they
     /// have `n` and `m` rows of `cols` columns. A row that is in both is there twice. A
@@ -299,10 +334,35 @@ pub trait Device: Send + Sync + 'static {
         w * (n as f64 * w + 4.0 * ones as f64)
     }
 
+    /// Whether the buffer holds what it was to hold. A device may report that a step failed only after
+    /// the primitive has given its result, but to whoever reads that or anything made of it. A result that nobody reads yet,
+    /// because it stays on the device, counts as computed only after this.
+    fn finished(&self, _buffer: &Self::Buffer) -> Res<()> {
+        Ok(())
+    }
+
     /// An evaluation or a batch on the device is done: a device that keeps the memory of
     /// buffers that were dropped, to use it again, gives it back now, but for a little. It
     /// says nothing about buffers that are held, and other work may be going on.
     fn rest(&self) {}
+}
+
+/// The rows of a table that are flagged, and their number; `None` if all are.
+fn flagged<D: Device + ?Sized>(
+    device: &D,
+    table: &D::Buffer,
+    rows: usize,
+    cols: usize,
+    flags: &D::Buffer,
+) -> Res<Option<(D::Buffer, usize)>> {
+    let (positions, found) = device.scan(flags, rows)?;
+    if found == rows {
+        return Ok(None);
+    }
+    affordable(device, found, cols, cols + 1)?;
+    let index = device.compact(flags, &positions, rows, found)?;
+    drop(positions);
+    Ok(Some((device.gather(table, rows, cols, &index, found)?, found)))
 }
 
 /// Tells a device that the work on it is done ([`Device::rest`]) when it is dropped, whether
@@ -541,6 +601,9 @@ pub trait Multiplier: Send + Sync {
 
     /// [`Device::product`] of `a` and `b`, each `n` rows of `⌈n/32⌉` elements.
     fn product(&self, a: &[u32], b: &[u32], n: usize) -> Res<Vec<u32>>;
+
+    /// The evaluation that asked for products is done: as [`Device::rest`].
+    fn rest(&self) {}
 }
 
 /// The products of a device as a [`Multiplier`]: the matrices uploaded, multiplied there,
@@ -585,6 +648,10 @@ impl<D: Device> Multiplier for Together<'_, D> {
         });
         Ok(parts.into_iter().collect::<Res<Vec<_>>>()?.concat())
     }
+
+    fn rest(&self) {
+        self.devices.iter().for_each(|device| device.rest());
+    }
 }
 
 impl<D: Device> Multiplier for Products<'_, D> {
@@ -602,6 +669,10 @@ impl<D: Device> Multiplier for Products<'_, D> {
         need("product", b, n * w)?;
         let c = self.0.product(&self.0.upload(&a[..n * w])?, &self.0.upload(&b[..n * w])?, n)?;
         self.0.download(&c, n * w)
+    }
+
+    fn rest(&self) {
+        self.0.rest();
     }
 }
 
@@ -714,9 +785,31 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
         self.device.join(a, n, b, m, cols)
     }
 
+    fn join_ascending(
+        &self,
+        a: &D::Buffer,
+        n: usize,
+        b: &D::Buffer,
+        m: usize,
+        cols: usize,
+    ) -> Res<(D::Buffer, D::Buffer, usize)> {
+        self.device.join_ascending(a, n, b, m, cols)
+    }
+
     fn difference(&self, a: &D::Buffer, n: usize, b: &D::Buffer, m: usize, cols: usize) -> Res<D::Buffer> {
         self.device.difference(a, n, b, m, cols)
     }
+
+    fn fresh(
+        &self,
+        table: &D::Buffer,
+        rows: usize,
+        cols: usize,
+        held: &[(&D::Buffer, usize)],
+    ) -> Res<Option<(D::Buffer, usize)>> {
+        self.device.fresh(table, rows, cols, held)
+    }
+
     fn merge(&self, a: &D::Buffer, n: usize, b: &D::Buffer, m: usize, cols: usize) -> Res<D::Buffer> {
         self.device.merge(a, n, b, m, cols)
     }
@@ -752,6 +845,10 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
         let w = n.div_ceil(32);
         let (a, b) = (self.device.download(a, n * w)?, self.device.download(b, n * w)?);
         self.device.upload(&self.products.product(&a, &b, n)?)
+    }
+
+    fn finished(&self, buffer: &D::Buffer) -> Res<()> {
+        self.device.finished(buffer)
     }
 
     fn rest(&self) {

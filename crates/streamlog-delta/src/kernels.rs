@@ -25,8 +25,9 @@ pub enum Kernel {
     /// output the sum of every block of the `n` elements that start at `from`, 2³² − 1 if it
     /// is at least that, or, if `or` is 1, their bitwise OR.
     Sums,
-    /// One index per block of `size` elements. Parameters `[n, size]`; inputs `x` and what comes
-    /// before every block; output the exclusive prefix sums.
+    /// One index per block of `size` elements. Parameters `[n, size, after]`; inputs `x` and what comes
+    /// before every block, which is only read if `after` is 1: else nothing comes before the one
+    /// block that there is; output the exclusive prefix sums.
     Prefix,
     /// Parameters `[n]`; inputs flags, positions; output: `i` at `positions[i]` for every
     /// set flag.
@@ -52,14 +53,14 @@ pub enum Kernel {
     /// Parameters `[rows, cols]`; input table; output the flags of first rows.
     Unique,
     /// For every row of `a`, where the equal rows of `b` start in the sorted order of `b`,
-    /// and how many there are. Parameters `[n, m, cols]`; inputs `a`, `b`, the permutation
-    /// that sorts `b`; outputs the starts, the counts.
+    /// and how many there are. Parameters `[n, m, cols, sorted]`; inputs `a`, `b`, the permutation
+    /// that sorts `b`, which is not read if `sorted` is 1; outputs the starts, the counts.
     Bounds,
-    /// Parameters `[total, n]`; inputs the scan of the counts, the starts, the permutation
-    /// of `b`; outputs the row of `a` and the row of `b` of every pair.
+    /// Parameters `[total, n, sorted]`; inputs the scan of the counts, the starts, the permutation
+    /// of `b`, as for `Bounds`; outputs the row of `a` and the row of `b` of every pair.
     Expand,
-    /// Parameters `[n, m, cols]`; inputs `a`, `b`; output: 1 if the row of `a` is no row
-    /// of `b`.
+    /// Parameters `[n, m, cols, only]`; inputs `a`, `b`, flags; output: 1 if the row of `a` is no row
+    /// of `b` and, if `only` is 1, its flag is not 0. Else the flags are not read.
     Difference,
     /// One index per block of `size` rows of the result. Parameters `[n, m, cols, size]`;
     /// inputs the ascending tables `a`, `b`; output their rows in one ascending table.
@@ -147,7 +148,7 @@ impl Kernel {
             Kernel::Unique => (1, 1),
             Kernel::Bounds => (3, 2),
             Kernel::Expand => (3, 2),
-            Kernel::Difference => (2, 1),
+            Kernel::Difference => (3, 1),
             Kernel::Merge => (2, 1),
             Kernel::Copy => (1, 1),
             Kernel::Filter => (2, 1),
@@ -157,17 +158,28 @@ impl Kernel {
         }
     }
 
+    /// The most parameters that a kernel has: OpenCL and CUDA take them by value, always so many.
+    pub const PARAMETERS: usize = 6;
+
     /// The number of parameters.
     pub fn parameters(self) -> usize {
         match self {
             Kernel::Match | Kernel::Compact | Kernel::Iota => 1,
-            Kernel::Prefix | Kernel::Project | Kernel::Unique | Kernel::Expand | Kernel::Filter => 2,
-            Kernel::Gather | Kernel::Bounds | Kernel::Difference | Kernel::Copy | Kernel::Product => 3,
-            Kernel::Sums | Kernel::Merge => 4,
+            Kernel::Project | Kernel::Unique | Kernel::Filter => 2,
+            Kernel::Prefix | Kernel::Gather | Kernel::Expand | Kernel::Copy | Kernel::Product => 3,
+            Kernel::Sums | Kernel::Merge | Kernel::Difference | Kernel::Bounds => 4,
             Kernel::Digits | Kernel::Deal | Kernel::Reduce => 5,
             Kernel::Arith => 6,
         }
     }
+}
+
+/// The parameters of a kernel as the structure that OpenCL and CUDA take by value (`sl_parameters`).
+pub fn by_value(parameters: &[u32]) -> Result<[u32; Kernel::PARAMETERS], String> {
+    let mut values = [0; Kernel::PARAMETERS];
+    let some = values.get_mut(..parameters.len()).ok_or("a kernel has too many parameters")?;
+    some.copy_from_slice(parameters);
+    Ok(values)
 }
 
 /// The prelude for the Metal Shading Language.
@@ -177,6 +189,8 @@ typedef uint u32;
 typedef long i64;
 #define FN static inline
 #define RO const device u32*
+#define PARAMETERS const device u32* sl_p [[buffer(0)]]
+#define P(i) sl_p[i]
 #define RO_ARG(i, name) const device u32* name [[buffer(i)]]
 #define RW_ARG(i, name) device u32* name [[buffer(i)]]
 #define KERNEL(name) kernel void name(
@@ -190,6 +204,9 @@ pub const OPENCL: &str = r"typedef uint u32;
 typedef long i64;
 #define FN static inline
 #define RO __global const u32*
+typedef struct { u32 v[6]; } sl_parameters;
+#define PARAMETERS const sl_parameters sl_p
+#define P(i) sl_p.v[i]
 #define RO_ARG(i, name) __global const u32* name
 #define RW_ARG(i, name) __global u32* name
 #define KERNEL(name) __kernel void name(
@@ -203,6 +220,9 @@ pub const CUDA: &str = r#"typedef unsigned int u32;
 typedef long long i64;
 #define FN __device__ static inline
 #define RO const u32*
+struct sl_parameters { u32 v[6]; };
+#define PARAMETERS const sl_parameters sl_p
+#define P(i) sl_p.v[i]
 #define RO_ARG(i, name) const u32* name
 #define RW_ARG(i, name) u32* name
 #define KERNEL(name) extern "C" __global__ void name(
@@ -251,10 +271,10 @@ FN u32 sl_end(u32 n, u32 size, u32 at)
     return n - at < size ? n : at + size;
 }
 
-KERNEL(sl_match) RO_ARG(0, P), RO_ARG(1, store), RO_ARG(2, plan), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_match) PARAMETERS, RO_ARG(1, store), RO_ARG(2, plan), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
+    if (g >= P(0)) { return; }
     u32 h = 1 + 7 * sl_request_of(plan, g);
     u32 row = plan[h + 1] + (g - plan[h]);
     u32 pattern = plan[h + 3];
@@ -270,48 +290,48 @@ KERNEL(sl_match) RO_ARG(0, P), RO_ARG(1, store), RO_ARG(2, plan), RW_ARG(3, dst)
     dst[g] = fits;
 }
 
-KERNEL(sl_sums) RO_ARG(0, P), RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
+KERNEL(sl_sums) PARAMETERS, RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 size = P[1];
+    u32 n = P(0);
+    u32 size = P(1);
     if (g >= sl_blocks(n, size)) { return; }
     u32 end = sl_end(n, size, g * size);
     u32 v = 0;
     for (u32 i = g * size; i < end; i++) {
-        u32 x = src[P[2] + i];
+        u32 x = src[P(2) + i];
         u32 sum = v + x;
-        v = P[3] == 1 ? (v | x) : (sum < v ? 0xFFFFFFFF : sum);
+        v = P(3) == 1 ? (v | x) : (sum < v ? 0xFFFFFFFF : sum);
     }
     dst[g] = v;
 }
 
-KERNEL(sl_prefix) RO_ARG(0, P), RO_ARG(1, src), RO_ARG(2, starts), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_prefix) PARAMETERS, RO_ARG(1, src), RO_ARG(2, starts), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 size = P[1];
+    u32 n = P(0);
+    u32 size = P(1);
     if (g >= sl_blocks(n, size)) { return; }
     u32 end = sl_end(n, size, g * size);
-    u32 v = starts[g];
+    u32 v = P(2) == 0 ? 0 : starts[g];
     for (u32 i = g * size; i < end; i++) {
         dst[i] = v;
         v = v + src[i];
     }
 }
 
-KERNEL(sl_compact) RO_ARG(0, P), RO_ARG(1, flags), RO_ARG(2, positions), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_compact) PARAMETERS, RO_ARG(1, flags), RO_ARG(2, positions), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
+    if (g >= P(0)) { return; }
     if (flags[g] != 0) { dst[positions[g]] = g; }
 }
 
-KERNEL(sl_project) RO_ARG(0, P), RO_ARG(1, store), RO_ARG(2, plan), RO_ARG(3, pairs), RW_ARG(4, dst) END_ARGS
+KERNEL(sl_project) PARAMETERS, RO_ARG(1, store), RO_ARG(2, plan), RO_ARG(3, pairs), RW_ARG(4, dst) END_ARGS
 {
     u32 g = GID;
-    u32 found = P[0];
-    u32 width = P[1];
+    u32 found = P(0);
+    u32 width = P(1);
     if (g >= found * (1 + width)) { return; }
     u32 w = g / found;
     u32 pair = pairs[g % found];
@@ -327,38 +347,38 @@ KERNEL(sl_project) RO_ARG(0, P), RO_ARG(1, store), RO_ARG(2, plan), RO_ARG(3, pa
     dst[g] = v;
 }
 
-KERNEL(sl_gather) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, idx), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_gather) PARAMETERS, RO_ARG(1, table), RO_ARG(2, idx), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    u32 rows = P[0];
-    u32 m = P[2];
-    if (g >= P[1] * m) { return; }
+    u32 rows = P(0);
+    u32 m = P(2);
+    if (g >= P(1) * m) { return; }
     u32 i = idx[g % m];
     u32 v = 0xFFFFFFFFu;
     if (i < rows) { v = table[(g / m) * rows + i]; }
     dst[g] = v;
 }
 
-KERNEL(sl_iota) RO_ARG(0, P), RW_ARG(1, dst) END_ARGS
+KERNEL(sl_iota) PARAMETERS, RW_ARG(1, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
+    if (g >= P(0)) { return; }
     dst[g] = g;
 }
 
-KERNEL(sl_digits) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, order), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_digits) PARAMETERS, RO_ARG(1, table), RO_ARG(2, order), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 size = P[1];
-    u32 digits = P[4];
+    u32 n = P(0);
+    u32 size = P(1);
+    u32 digits = P(4);
     u32 blocks = sl_blocks(n, size);
     if (g >= blocks) { return; }
     u32 count[32];
     for (u32 d = 0; d < digits; d++) { count[d] = 0; }
     u32 end = sl_end(n, size, g * size);
     for (u32 i = g * size; i < end; i++) {
-        u32 d = (table[P[2] + order[i]] >> P[3]) & (digits - 1);
+        u32 d = (table[P(2) + order[i]] >> P(3)) & (digits - 1);
         count[d] = count[d] + 1;
     }
     for (u32 d = 0; d < digits; d++) { dst[d * blocks + g] = count[d]; }
@@ -367,12 +387,12 @@ KERNEL(sl_digits) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, order), RW_ARG(3, ds
 /* An entry goes behind all entries with smaller digits, and behind those with its own digit
    that are in earlier blocks or earlier in its block: the prefix sums of the counts say
    where the first of its block with its digit goes. */
-KERNEL(sl_deal) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, order), RO_ARG(3, starts), RW_ARG(4, dst) END_ARGS
+KERNEL(sl_deal) PARAMETERS, RO_ARG(1, table), RO_ARG(2, order), RO_ARG(3, starts), RW_ARG(4, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 size = P[1];
-    u32 digits = P[4];
+    u32 n = P(0);
+    u32 size = P(1);
+    u32 digits = P(4);
     u32 blocks = sl_blocks(n, size);
     if (g >= blocks) { return; }
     u32 next[32];
@@ -380,32 +400,32 @@ KERNEL(sl_deal) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, order), RO_ARG(3, star
     u32 end = sl_end(n, size, g * size);
     for (u32 i = g * size; i < end; i++) {
         u32 r = order[i];
-        u32 d = (table[P[2] + r] >> P[3]) & (digits - 1);
+        u32 d = (table[P(2) + r] >> P(3)) & (digits - 1);
         dst[next[d]] = r;
         next[d] = next[d] + 1;
     }
 }
 
-KERNEL(sl_unique) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst) END_ARGS
+KERNEL(sl_unique) PARAMETERS, RO_ARG(1, table), RW_ARG(2, dst) END_ARGS
 {
     u32 g = GID;
-    u32 rows = P[0];
+    u32 rows = P(0);
     if (g >= rows) { return; }
     u32 flag = 1;
-    if (g > 0 && sl_compare(table, rows, g, table, rows, g - 1, P[1]) == 1) { flag = 0; }
+    if (g > 0 && sl_compare(table, rows, g, table, rows, g - 1, P(1)) == 1) { flag = 0; }
     dst[g] = flag;
 }
 
-/* filter: one flag per row, 1 if the row passes every test. P[0] rows, P[1] the number of
+/* filter: one flag per row, 1 if the row passes every test. P(0) rows, P(1) the number of
    tests. A test is five elements: the operation (0 <, 1 <=, 2 ==, 3 !=), then per operand
    a kind (0: the column of that number, 1: the code itself) and a value. */
-KERNEL(sl_filter) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, tests), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_filter) PARAMETERS, RO_ARG(1, table), RO_ARG(2, tests), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    u32 rows = P[0];
+    u32 rows = P(0);
     if (g >= rows) { return; }
     u32 flag = 1;
-    for (u32 k = 0; k < P[1]; k++) {
+    for (u32 k = 0; k < P(1); k++) {
         u32 t = 5 * k;
         u32 a = tests[t + 1] == 0 ? table[tests[t + 2] * rows + g] : tests[t + 2];
         u32 b = tests[t + 3] == 0 ? table[tests[t + 4] * rows + g] : tests[t + 4];
@@ -421,22 +441,22 @@ KERNEL(sl_filter) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, tests), RW_ARG(3, ds
 /* reduce: one index per group. The parameters are the rows, the keys, the aggregate (0
    the count, 1 the sum, 2 the least, 3 the greatest element), the value column and the
    number of groups. starts holds the first row of every group. The key columns and the aggregate of the
-   group go to dst, a table of P[1] + 1 columns; over gets 1 if a count or a sum is no
+   group go to dst, a table of P(1) + 1 columns; over gets 1 if a count or a sum is no
    number from -2^31 to 2^31 - 2, whose element is the number plus 2^31. */
-KERNEL(sl_reduce) RO_ARG(0, P), RO_ARG(1, table), RO_ARG(2, starts), RW_ARG(3, dst), RW_ARG(4, over) END_ARGS
+KERNEL(sl_reduce) PARAMETERS, RO_ARG(1, table), RO_ARG(2, starts), RW_ARG(3, dst), RW_ARG(4, over) END_ARGS
 {
     u32 g = GID;
-    u32 rows = P[0];
-    u32 keys = P[1];
-    u32 op = P[2];
-    u32 groups = P[4];
+    u32 rows = P(0);
+    u32 keys = P(1);
+    u32 op = P(2);
+    u32 groups = P(4);
     if (g >= groups) { return; }
     u32 start = starts[g];
     u32 end = g + 1 < groups ? starts[g + 1] : rows;
     for (u32 j = 0; j < keys; j++) {
         dst[j * groups + g] = table[j * rows + start];
     }
-    u32 at = P[3] * rows;
+    u32 at = P(3) * rows;
     u32 result = 0;
     u32 bad = 0;
     if (op == 0) {
@@ -472,14 +492,14 @@ FN i64 sl_operand(RO table, u32 rows, u32 kind, u32 value, u32 g)
     return (i64)element - (i64)2147483648u;
 }
 
-KERNEL(sl_arith) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst), RW_ARG(3, flags) END_ARGS
+KERNEL(sl_arith) PARAMETERS, RO_ARG(1, table), RW_ARG(2, dst), RW_ARG(3, flags) END_ARGS
 {
     u32 g = GID;
-    u32 rows = P[0];
+    u32 rows = P(0);
     if (g >= rows) { return; }
-    u32 op = P[1];
-    i64 a = sl_operand(table, rows, P[2], P[3], g);
-    i64 b = sl_operand(table, rows, P[4], P[5], g);
+    u32 op = P(1);
+    i64 a = sl_operand(table, rows, P(2), P(3), g);
+    i64 b = sl_operand(table, rows, P(4), P(5), g);
     i64 n = 0;
     u32 flag = 1;
     if (op == 0) { n = a + b; }
@@ -505,12 +525,12 @@ KERNEL(sl_arith) RO_ARG(0, P), RO_ARG(1, table), RW_ARG(2, dst), RW_ARG(3, flags
    parameters are n and w. Element j of row i is the OR of element j of every row k of b
    whose bit k is set in row i of a; the bits of the last element at n or beyond are
    cleared. Once every bit it can have is set, no further row changes it. */
-KERNEL(sl_product) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_product) PARAMETERS, RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 w = P[1];
-    if (g >= P[2] * w) { return; }
+    u32 n = P(0);
+    u32 w = P(1);
+    if (g >= P(2) * w) { return; }
     u32 i = g / w;
     u32 j = g - i * w;
     u32 last = 0xFFFFFFFFu;
@@ -530,53 +550,60 @@ KERNEL(sl_product) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_
     dst[g] = c;
 }
 
-KERNEL(sl_bounds) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RO_ARG(3, order), RW_ARG(4, starts), RW_ARG(5, counts) END_ARGS
+KERNEL(sl_bounds) PARAMETERS, RO_ARG(1, a), RO_ARG(2, b), RO_ARG(3, order), RW_ARG(4, starts), RW_ARG(5, counts) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 m = P[1];
-    u32 cols = P[2];
+    u32 n = P(0);
+    u32 m = P(1);
+    u32 cols = P(2);
     if (g >= n) { return; }
     /* The first position whose row of b is not smaller than the row of a. */
     u32 low = 0;
     u32 high = m;
     while (low < high) {
         u32 mid = low + (high - low) / 2;
-        if (sl_compare(b, m, order[mid], a, n, g, cols) == 0) { low = mid + 1; } else { high = mid; }
+        u32 q = P(3) == 1 ? mid : order[mid];
+        if (sl_compare(b, m, q, a, n, g, cols) == 0) { low = mid + 1; } else { high = mid; }
     }
     u32 start = low;
     /* The first position whose row of b is greater. */
     high = m;
     while (low < high) {
         u32 mid = low + (high - low) / 2;
-        if (sl_compare(b, m, order[mid], a, n, g, cols) == 2) { high = mid; } else { low = mid + 1; }
+        u32 q = P(3) == 1 ? mid : order[mid];
+        if (sl_compare(b, m, q, a, n, g, cols) == 2) { high = mid; } else { low = mid + 1; }
     }
     starts[g] = start;
     counts[g] = low - start;
 }
 
-KERNEL(sl_expand) RO_ARG(0, P), RO_ARG(1, offsets), RO_ARG(2, starts), RO_ARG(3, order), RW_ARG(4, left), RW_ARG(5, right) END_ARGS
+KERNEL(sl_expand) PARAMETERS, RO_ARG(1, offsets), RO_ARG(2, starts), RO_ARG(3, order), RW_ARG(4, left), RW_ARG(5, right) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
+    if (g >= P(0)) { return; }
     /* The last row of a whose pairs start at or before g. */
     u32 low = 0;
-    u32 high = P[1];
+    u32 high = P(1);
     while (high - low > 1) {
         u32 mid = low + (high - low) / 2;
         if (offsets[mid] <= g) { low = mid; } else { high = mid; }
     }
     left[g] = low;
-    right[g] = order[starts[low] + (g - offsets[low])];
+    u32 at = starts[low] + (g - offsets[low]);
+    right[g] = P(2) == 1 ? at : order[at];
 }
 
-KERNEL(sl_difference) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_difference) PARAMETERS, RO_ARG(1, a), RO_ARG(2, b), RO_ARG(3, before), RW_ARG(4, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 m = P[1];
-    u32 cols = P[2];
+    u32 n = P(0);
+    u32 m = P(1);
+    u32 cols = P(2);
     if (g >= n) { return; }
+    if (P(3) == 1 && before[g] == 0) {
+        dst[g] = 0;
+        return;
+    }
     u32 low = 0;
     u32 high = m;
     while (low < high) {
@@ -592,16 +619,16 @@ KERNEL(sl_difference) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) E
    first k. How many of the first k come from a is found by halving: the largest i for which
    row i - 1 of a is not above row k - i of b. From there on the block is merged row by row; of
    equal rows the one of a comes first. */
-KERNEL(sl_merge) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
+KERNEL(sl_merge) PARAMETERS, RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_ARGS
 {
     u32 g = GID;
-    u32 n = P[0];
-    u32 m = P[1];
-    u32 cols = P[2];
+    u32 n = P(0);
+    u32 m = P(1);
+    u32 cols = P(2);
     u32 rows = n + m;
-    if (g >= sl_blocks(rows, P[3])) { return; }
-    u32 k = g * P[3];
-    u32 end = sl_end(rows, P[3], k);
+    if (g >= sl_blocks(rows, P(3))) { return; }
+    u32 k = g * P(3);
+    u32 end = sl_end(rows, P(3), k);
     u32 low = k > m ? k - m : 0;
     u32 high = k < n ? k : n;
     while (low < high) {
@@ -620,11 +647,11 @@ KERNEL(sl_merge) RO_ARG(0, P), RO_ARG(1, a), RO_ARG(2, b), RW_ARG(3, dst) END_AR
     }
 }
 
-KERNEL(sl_copy) RO_ARG(0, P), RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
+KERNEL(sl_copy) PARAMETERS, RO_ARG(1, src), RW_ARG(2, dst) END_ARGS
 {
     u32 g = GID;
-    if (g >= P[0]) { return; }
-    dst[P[2] + g] = src[P[1] + g];
+    if (g >= P(0)) { return; }
+    dst[P(2) + g] = src[P(1) + g];
 }
 ";
 
@@ -697,7 +724,7 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
         }
         Kernel::Prefix => {
             let Some((block, _)) = block(p[0], p[1], g) else { return };
-            let mut v = ins[1][at(g)];
+            let mut v = if p[2] == 0 { 0 } else { ins[1][at(g)] };
             for i in block {
                 outs[0][at(i)] = v;
                 v = v.wrapping_add(ins[0][at(i)]);
@@ -785,13 +812,14 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
         Kernel::Bounds => {
             let (a, b, order) = (ins[0], ins[1], ins[2]);
             let (n, m, cols) = (p[0], p[1], p[2]);
+            let q = |mid: u32| if p[3] == 1 { mid } else { order[at(mid)] };
             if g >= n {
                 return;
             }
             let (mut low, mut high) = (0, m);
             while low < high {
                 let mid = low + (high - low) / 2;
-                if compare(b, m, order[at(mid)], a, n, g, cols) == 0 {
+                if compare(b, m, q(mid), a, n, g, cols) == 0 {
                     low = mid + 1;
                 } else {
                     high = mid;
@@ -801,7 +829,7 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
             high = m;
             while low < high {
                 let mid = low + (high - low) / 2;
-                if compare(b, m, order[at(mid)], a, n, g, cols) == 2 {
+                if compare(b, m, q(mid), a, n, g, cols) == 2 {
                     high = mid;
                 } else {
                     low = mid + 1;
@@ -825,12 +853,17 @@ pub fn host(kernel: Kernel, g: u32, p: &[u32], ins: &[&[u32]], outs: &mut [&mut 
                 }
             }
             outs[0][at(g)] = low;
-            outs[1][at(g)] = order[at(starts[at(low)] + (g - offsets[at(low)]))];
+            let place = starts[at(low)] + (g - offsets[at(low)]);
+            outs[1][at(g)] = if p[2] == 1 { place } else { order[at(place)] };
         }
         Kernel::Difference => {
             let (a, b) = (ins[0], ins[1]);
             let (n, m, cols) = (p[0], p[1], p[2]);
             if g >= n {
+                return;
+            }
+            if p[3] == 1 && ins[2][at(g)] == 0 {
+                outs[0][at(g)] = 0;
                 return;
             }
             let (mut low, mut high) = (0, m);

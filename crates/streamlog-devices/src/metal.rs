@@ -15,6 +15,7 @@
 //! may write it.
 
 use crate::objc::{Id, Object, Pool, describe, ns_string, send, text_of};
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use streamlog_delta::kernels::{self, Kernel};
@@ -55,8 +56,48 @@ struct Inner {
     gpu: String,
     /// The bytes that the GPU can use well, if it shares the memory of the machine.
     shared: Option<usize>,
-    /// Held by every operation that reads or writes the memory of a buffer.
-    gate: Mutex<()>,
+    /// Held by every operation that reads or writes the memory of a buffer; the kernels that
+    /// were started and may not be done.
+    gate: Mutex<VecDeque<Started>>,
+}
+
+/// A command buffer that was committed, and the names of its kernels.
+struct Started {
+    commands: Object,
+    kernels: Vec<&'static str>,
+}
+
+impl Started {
+    /// Its error, if it is done and failed.
+    fn error(&self) -> Result<(), String> {
+        let _pool = Pool::new();
+        // SAFETY: `error` takes no argument and returns nil or an autoreleased NSError, which
+        // the pool of this scope keeps.
+        unsafe {
+            let error = send!(self.commands.0, c"error"; Id);
+            if error.is_null() {
+                return Ok(());
+            }
+            Err(format!("`{}` failed on Metal: {}", self.kernels.join("`, `"), describe(error)))
+        }
+    }
+
+    /// Whether it is done and did not fail.
+    fn completed(&self) -> bool {
+        const COMPLETED: usize = 4; // MTLCommandBufferStatusCompleted
+        // SAFETY: `status` takes no argument and returns an NSUInteger.
+        unsafe { send!(self.commands.0, c"status"; usize) == COMPLETED }
+    }
+}
+
+/// Waits for everything that was started, and returns the first error.
+fn finish(started: &mut VecDeque<Started>) -> Result<(), String> {
+    // Those that use no buffer in common may end in any order.
+    for one in started.iter().rev() {
+        // SAFETY: `waitUntilCompleted` takes no argument; the buffer was committed.
+        unsafe { send!(one.commands.0, c"waitUntilCompleted"; ()) };
+    }
+    started.drain(..).map(|s| s.error()).fold(Ok(()), Result::and)
 }
 
 /// The Metal launcher. Clones share one device.
@@ -150,7 +191,7 @@ impl Metal {
             pipelines,
             gpu,
             shared,
-            gate: Mutex::new(()),
+            gate: Mutex::default(),
         })))
     }
 
@@ -159,15 +200,15 @@ impl Metal {
         &self.0.gpu
     }
 
-    fn gate(&self) -> MutexGuard<'_, ()> {
+    fn gate(&self) -> MutexGuard<'_, VecDeque<Started>> {
         self.0.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The memory of a buffer.
     ///
     /// # Safety
-    /// The caller holds the gate of the device, and uses the pointer for at most
-    /// `buffer.len` elements while it holds it.
+    /// The caller holds the gate of the device, no kernel that uses the buffer is under way, and the
+    /// pointer is used for at most `buffer.len` elements while the gate is held.
     unsafe fn contents(&self, buffer: &MetalBuffer) -> Result<*mut u32, String> {
         // SAFETY: `contents` takes no argument and returns the address of the storage of
         // a buffer with shared storage, valid as long as the buffer lives.
@@ -207,7 +248,7 @@ impl Launcher for Metal {
     fn upload(&self, data: &[u32]) -> Result<MetalBuffer, String> {
         let buffer = self.alloc(data.len())?;
         let _gate = self.gate();
-        // SAFETY: the gate is held; the buffer was just allocated with room for
+        // SAFETY: the gate is held; the buffer was just allocated, so no kernel uses it, with room for
         // `data.len()` elements, and the two regions cannot overlap.
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.contents(&buffer)?, data.len()) };
         Ok(buffer)
@@ -217,9 +258,10 @@ impl Launcher for Metal {
         if len > buffer.len {
             return Err(format!("download: {len} of {} elements", buffer.len));
         }
-        let _gate = self.gate();
+        let mut gate = self.gate();
+        finish(&mut gate)?;
         let mut out = vec![0u32; len];
-        // SAFETY: the gate is held, so no kernel writes the buffer; it holds at least
+        // SAFETY: the gate is held and nothing is under way, so no kernel writes the buffer; it holds at least
         // `len` elements, and `out` is a separate allocation of that length.
         unsafe { std::ptr::copy_nonoverlapping(self.contents(buffer)?.cast_const(), out.as_mut_ptr(), len) };
         Ok(out)
@@ -229,17 +271,23 @@ impl Launcher for Metal {
         if index >= buffer.len {
             return Err(format!("peek: element {index} of {}", buffer.len));
         }
-        let _gate = self.gate();
-        // SAFETY: the gate is held and the index is within the buffer.
+        let mut gate = self.gate();
+        finish(&mut gate)?;
+        // SAFETY: the gate is held, nothing is under way, and the index is within the buffer.
         Ok(unsafe { self.contents(buffer)?.add(index).read() })
     }
 
     /// One command buffer with one encoder, whose dispatches run one after another. Apple's
     /// documentation says that Metal tracks the buffers bound to an encoder; the barrier
     /// between two dispatches makes what the first wrote visible to the second whatever it does.
+    /// It is committed and not waited for. A command buffer keeps the buffers that it uses until it is
+    /// done (its `retainedReferences`, which `commandBuffer` sets), so whoever holds one may drop it.
     fn run(&self, launches: &[Launch<'_, MetalBuffer>]) -> Result<(), String> {
         const BUFFERS: usize = 1; // MTLBarrierScopeBuffers
-        let _gate = self.gate();
+        let mut gate = self.gate();
+        while gate.front().is_some_and(Started::completed) {
+            gate.pop_front();
+        }
         let _pool = Pool::new();
         // SAFETY: every receiver below is live: the queue and the states are owned by
         // `self`, the buffers by the caller, and the command buffer and the encoder are
@@ -251,10 +299,10 @@ impl Launcher for Metal {
         //   setBuffer:(id) offset:(NSUInteger) atIndex:(NSUInteger)
         //   dispatchThreadgroups:(MTLSize) threadsPerThreadgroup:(MTLSize)
         //   memoryBarrierWithScope:(MTLBarrierScope, an NSUInteger)
-        //   endEncoding, commit, waitUntilCompleted
-        //   error                                              -> id
-        // `setBytes` copies the parameters before it returns. The gate is held until the
-        // last kernel has finished, so nothing else reads or writes the buffers meanwhile.
+        //   endEncoding, commit
+        // `setBytes` copies the parameters before it returns. The command buffer goes to those that
+        // are under way before the gate is given up, and the host touches no memory of a buffer before
+        // it has waited for them.
         unsafe {
             let commands = send!(self.0.queue.0, c"commandBuffer"; Id);
             let encoder = send!(commands, c"computeCommandEncoder"; Id);
@@ -288,15 +336,16 @@ impl Launcher for Metal {
             if unknown {
                 return Err("an unknown kernel".into());
             }
-            send!(commands, c"commit"; ());
-            send!(commands, c"waitUntilCompleted"; ());
-            let error = send!(commands, c"error"; Id);
-            if !error.is_null() {
-                let mut names: Vec<&str> = launches.iter().map(|l| l.kernel.name()).collect();
-                names.dedup();
-                return Err(format!("`{}` failed on Metal: {}", names.join("`, `"), describe(error)));
-            }
+            let mut kernels: Vec<&str> = launches.iter().map(|l| l.kernel.name()).collect();
+            kernels.dedup();
+            let commands = Object::retained(commands, "a command buffer")?;
+            send!(commands.0, c"commit"; ());
+            gate.push_back(Started { commands, kernels });
         }
         Ok(())
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        finish(&mut self.gate())
     }
 }

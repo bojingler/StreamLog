@@ -16,6 +16,31 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.14`
+
+**Recursion on a GPU waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **A round of joins on `metal`, `opencl` and `cuda` is waited for only where the host needs a number**: the digits of a sort, the size of a join, how many rows are new.
+  Until now it waited after every step. The relations had stayed on the GPU before, and the loop itself stays on the host: a loop on the GPU would hardly gain more
+  ([`docs/device-abi.md`](docs/device-abi.md), *What is waited for*).
+- **The GPUs use their buffers again**, as `cores` has done since `1.0.0-beta.3`, and give them back when an evaluation or a batch is done.
+- **What ascends is not sorted again**, on any device: the second relation of a join is in order already where it is joined on its first
+  columns, as in most recursions.
+- **The parameters of a kernel go with its launch.** Each had a buffer of its own, and CUDA waits for all kernels before it fills one.
+- Compared in turn with `1.0.0-beta.13`, on machines that were in use, so these are no measurements yet: a round took 1.5 to 3.7 times less on an RTX 4090, and
+  2.2 to 4.1 times less on an Apple M3 Ultra with 80 GPU cores, for recursions that no other plan takes: over three columns, with 60,000 to 44 million rows. From some 10 million rows on
+  the RTX 4090 is ahead of the 128 threads beside it there. Closures over two columns are matrices or go value by value, as before, and `cores` stays the default.
+  On the M3 Ultra batches took a third to a half less, and `exposure.kl1` with 512 hosts 0.27 s instead of 0.53; on the RTX 4090 the batches took
+  as long as before, and the program 0.37 s instead of 0.43. On `cores` nothing changed.
+
+#### Added
+
+- A failure of a GPU that shows only when nobody waits for that step any more is still told to everyone whose result it touches, also where a relation stays on the GPU
+  and is read much later. The tests run every evaluation and batch once for each of its steps, and let that step fail.
+- `device check` compares two more steps with their definition, `fresh` and `join_ascending`.
+
 ## [1.0.0-beta.13] - 2026-12-27
 
 The eighth published beta. **A question about a changing relation is answered without computing all of it, and the memory limit is that of the

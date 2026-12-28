@@ -38,8 +38,8 @@ use streamlog_delta::Extensions;
 use streamlog_delta::conformance::{self, constant};
 use streamlog_delta::datalog::{self, Atom, ComponentReport, Evaluation, Rule, Rules, Slot};
 use streamlog_delta::{
-    Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Multiplier, Pace, Parallel, Products,
-    Request, RowEngine, Together, Trials, WithProduct, Work,
+    Arg, ColumnEngine, Cores, Cpu, Device, Engine, Host, Instances, Launcher, Multiplier, Pace, Parallel,
+    Products, Queued, Request, RowEngine, Together, Trials, WithProduct, Work,
 };
 
 /// The names of the devices, in the order in which they are listed.
@@ -321,9 +321,9 @@ fn shared_room(most: usize, held: usize) -> usize {
 macro_rules! opened_once {
     ($name:ident, $cfg:meta, $launcher:ty, $open:expr, $absent:literal) => {
         #[cfg($cfg)]
-        fn $name() -> Result<Parallel<$launcher>, String> {
-            static OPENED: OnceLock<Result<$launcher, String>> = OnceLock::new();
-            OPENED.get_or_init(|| $open).clone().map(Parallel)
+        fn $name() -> Result<Parallel<Queued<$launcher>>, String> {
+            static OPENED: OnceLock<Result<Queued<$launcher>, String>> = OnceLock::new();
+            OPENED.get_or_init(|| $open.map(Queued::new)).clone().map(Parallel)
         }
 
         #[cfg(not($cfg))]
@@ -378,11 +378,11 @@ impl Multiplier for Absent {
 
 /// The CUDA device on the GPU of that ordinal, opened once in a process like the others.
 #[cfg(any(unix, windows))]
-fn cuda_at(ordinal: usize) -> Result<Parallel<cuda::Cuda>, String> {
-    static OPENED: [OnceLock<Result<cuda::Cuda, String>>; CUDA_DEVICES.len()] =
+fn cuda_at(ordinal: usize) -> Result<Parallel<Queued<cuda::Cuda>>, String> {
+    static OPENED: [OnceLock<Result<Queued<cuda::Cuda>, String>>; CUDA_DEVICES.len()] =
         [const { OnceLock::new() }; CUDA_DEVICES.len()];
     let slot = OPENED.get(ordinal).ok_or_else(|| format!("there is no CUDA device {ordinal}"))?;
-    slot.get_or_init(|| cuda::Cuda::open_device(ordinal)).clone().map(Parallel)
+    slot.get_or_init(|| cuda::Cuda::open_device(ordinal).map(Queued::new)).clone().map(Parallel)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -544,6 +544,12 @@ impl Described for opencl::OpenCl {
 impl Described for cuda::Cuda {
     fn described(&self) -> String {
         self.device_name().to_string()
+    }
+}
+
+impl<L: Launcher + Described> Described for Queued<L> {
+    fn described(&self) -> String {
+        self.launcher().described()
     }
 }
 

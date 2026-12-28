@@ -34,7 +34,9 @@ pub mod kernels;
 mod matrix;
 pub mod pace;
 pub mod parallel;
+pub mod queued;
 pub mod request;
+mod shelf;
 pub mod tuples;
 
 pub use batcher::{Batcher, Delivery, Policy};
@@ -47,5 +49,6 @@ pub use engine::{
 };
 pub use pace::{Pace, Trials, Work};
 pub use parallel::{Host, Launcher, Parallel};
+pub use queued::Queued;
 pub use request::{Answer, Arg, Request, answer};
 pub use tuples::{Extensions, Tuples, tuple_cmp};

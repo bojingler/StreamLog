@@ -1181,11 +1181,14 @@ struct Taking {
     /// How long a product takes at least.
     pause: std::time::Duration,
     calls: std::sync::atomic::AtomicUsize,
+    /// How often it was told that an evaluation is done.
+    rests: std::sync::atomic::AtomicUsize,
 }
 
 impl Taking {
     fn new(name: &'static str, from: usize, milliseconds: u64) -> Taking {
-        Taking { name, from, pause: std::time::Duration::from_millis(milliseconds), calls: 0.into() }
+        let pause = std::time::Duration::from_millis(milliseconds);
+        Taking { name, from, pause, calls: 0.into(), rests: 0.into() }
     }
 }
 
@@ -1202,6 +1205,10 @@ impl Multiplier for Taking {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::thread::sleep(self.pause);
         Cpu.product(&a.to_vec(), &b.to_vec(), n)
+    }
+
+    fn rest(&self) {
+        self.rests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1277,6 +1284,7 @@ fn the_products_of_the_dense_plan_go_to_the_first_multiplier_that_takes_them() {
         let found = evaluate_placed(&sites, first(&[]), &rules, MAX_ROWS).unwrap();
         assert_eq!(products(&found).unwrap().1, "cpu", "n = {n}: without a list, the own device");
         use std::sync::atomic::Ordering::Relaxed;
+        assert_eq!((large.rests.load(Relaxed), every.rests.load(Relaxed)), (2, 1), "one for each evaluation");
         assert_eq!(large.calls.load(Relaxed) > 0, domain >= 64, "n = {n}");
         assert_eq!(every.calls.load(Relaxed) > 0, domain < 64, "n = {n}");
     }

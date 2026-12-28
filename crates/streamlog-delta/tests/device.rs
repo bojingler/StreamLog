@@ -248,7 +248,7 @@ fn a_buffer_that_a_device_refuses_is_an_error_and_no_answer() {
 #[derive(Clone, Copy)]
 struct Faulty(usize);
 
-const FAULTS: [&str; 32] = [
+const FAULTS: [&str; 35] = [
     "the scan is inclusive",
     "the scan total is one too large",
     "compact drops the last index",
@@ -281,6 +281,9 @@ const FAULTS: [&str; 32] = [
     "merge puts the rows of b after those of a",
     "merge writes the last row but one for the last",
     "a product of some rows leaves out the last one",
+    "a round forgets the last of the tables that are held",
+    "a round keeps equal rows",
+    "a join with ascending rows misses the last pair",
 ];
 
 impl Device for Faulty {
@@ -394,6 +397,42 @@ impl Device for Faulty {
             }
             _ => Cpu.sort(table, rows, cols),
         }
+    }
+    fn join_ascending(
+        &self,
+        a: &Vec<u32>,
+        n: usize,
+        b: &Vec<u32>,
+        m: usize,
+        cols: usize,
+    ) -> Result<(Vec<u32>, Vec<u32>, usize), String> {
+        let (mut left, mut right, mut total) = self.join(a, n, b, m, cols)?;
+        if self.0 == 34 && total > 0 {
+            total -= 1;
+            left.pop();
+            right.pop();
+        }
+        Ok((left, right, total))
+    }
+    fn fresh(
+        &self,
+        table: &Vec<u32>,
+        rows: usize,
+        cols: usize,
+        held: &[(&Vec<u32>, usize)],
+    ) -> Result<Option<(Vec<u32>, usize)>, String> {
+        if self.0 != 33 {
+            let some = if self.0 == 32 { held.len().saturating_sub(1) } else { held.len() };
+            return Cpu.fresh(table, rows, cols, &held[..some]);
+        }
+        let (mut table, mut rows) = (table.clone(), rows);
+        for (b, m) in held {
+            let flags = Cpu.difference(&table, rows, b, *m, cols)?;
+            let (positions, found) = Cpu.scan(&flags, rows)?;
+            let index = Cpu.compact(&flags, &positions, rows, found)?;
+            (table, rows) = (Cpu.gather(&table, rows, cols, &index, found)?, found);
+        }
+        Ok(Some((table, rows)))
     }
     fn unique(&self, table: &Vec<u32>, rows: usize, cols: usize) -> Result<Vec<u32>, String> {
         Cpu.unique(table, rows, if self.0 == 6 { 1 } else { cols })
@@ -895,18 +934,19 @@ fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
         assert_eq!(SOURCE.matches(&head).count(), 1, "{head}");
         let line = SOURCE.lines().find(|l| l.starts_with(&head)).unwrap();
         let (inputs, outputs) = kernel.buffers();
-        // The parameters are the first read-only argument.
-        assert_eq!(line.matches("RO_ARG(").count(), 1 + inputs, "{line}");
+        assert!(line.starts_with(&format!("{head}PARAMETERS, ")), "{line}");
+        assert_eq!(line.matches("RO_ARG(").count(), inputs, "{line}");
         assert_eq!(line.matches("RW_ARG(").count(), outputs, "{line}");
-        // The buffers are numbered in the order of the arguments.
+        // The buffers are numbered in the order of the arguments, after the parameters.
         let numbers: Vec<usize> =
             line.split("_ARG(").skip(1).map(|s| s.split(',').next().unwrap().parse().unwrap()).collect();
-        assert_eq!(numbers, (0..1 + inputs + outputs).collect::<Vec<_>>(), "{line}");
+        assert_eq!(numbers, (1..1 + inputs + outputs).collect::<Vec<_>>(), "{line}");
         assert!(line.ends_with("END_ARGS"), "{line}");
         // The highest parameter the kernel reads is the last one it declares.
         let body: String = SOURCE.split(&head).nth(1).unwrap().split("\nKERNEL(").next().unwrap().to_string();
-        let highest = (0..8).rev().find(|i| body.contains(&format!("P[{i}]"))).unwrap();
+        let highest = (0..8).rev().find(|i| body.contains(&format!("P({i})"))).unwrap();
         assert_eq!(highest + 1, kernel.parameters(), "{}", kernel.name());
+        assert!(kernel.parameters() <= Kernel::PARAMETERS, "{}", kernel.name());
     }
     assert_eq!(SOURCE.matches("\nKERNEL(").count(), Kernel::ALL.len());
     // Every prelude defines every word the source uses.
@@ -916,6 +956,8 @@ fn every_kernel_is_in_the_source_once_with_the_buffers_it_declares() {
             "i64;",
             "FN",
             "RO ",
+            "PARAMETERS ",
+            "P(i) ",
             "RO_ARG(i, name)",
             "RW_ARG(i, name)",
             "KERNEL(name)",
