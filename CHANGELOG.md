@@ -18,8 +18,8 @@ the commit message and in this file as it stood at that commit.
 
 ### `1.0.0-beta.14`
 
-**The answers about knowledge that changes a little are corrected, not computed again; a question computes only what it needs of a recursion below it; and recursion on a GPU
-waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
+**The answers about knowledge that changes a little are corrected, not computed again; a set that is built or changed is not copied any more; a question computes only what it needs of a recursion below
+it; and recursion on a GPU waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
 
 #### Fixed
 

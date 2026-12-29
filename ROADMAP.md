@@ -627,7 +627,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken
   apart without a check for their new variables. Since `1.0.0-beta.6` the search is a machine with registers, and since
-  `1.0.0-beta.7` it waits less for its data: on one worker 2.7 to 5.5 times as fast.
+  `1.0.0-beta.7` it waits less for its data: on one worker 2.7 to 5.5 times as fast. Since `1.0.0-beta.14` a set that nobody reads
+  again becomes the next one, without a copy. Still to do: the same for a set that a procedure passes to a predicate, and for one that the bulk engine holds.
 - *The tune-in* (*Decided*, item 37). Built and timed: `xpu` measures the devices of a machine when it first has enough work for them, and
   learns from its own work after that. Nothing else is measured, since timed runs found no gain in it.
 
