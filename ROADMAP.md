@@ -621,6 +621,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   one, for the values that its rules read, and what was asked about the last sets is expected of the next (`1.0.0-beta.14`). Still to
   do: `tabled all`, and the general case, in which the constants asked for grow with the recursion. What is computed at load stays whole
   (*Decided*, item 48).
+- *From one set to the next.* Built (`1.0.0-beta.14`): the relations over a set that changes a little are corrected instead of computed again, with
+  recursion, negation and aggregates. It is done on the CPU by one thread. Still to do: changes that touch a large part of a dense graph, which are computed anew.
 - *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without
   shared counts; and on one worker, calls that enter the only clause that can match directly, and patterns taken

@@ -201,6 +201,11 @@ impl Engine for Xpu {
         self.first.work(batch)
     }
 
+    fn spare(&self) {
+        let members = self.members.get().map_or(&[][..], |m| m);
+        members.iter().filter_map(Member::made).chain([&self.first]).for_each(|engine| engine.spare());
+    }
+
     fn instances_computed(&self) -> streamlog_delta::Computed {
         let members = self.members.get().map_or(&[][..], |m| m);
         let others = members.iter().filter_map(Member::made).filter(|e| !Arc::ptr_eq(e, &self.first));

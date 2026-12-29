@@ -72,6 +72,7 @@ of a call, `N = count{R | allowed(U, "read", R)}`, with `sum`, `min` and `max` b
 `tabled all` and `@gpu all` take such rules, integer arithmetic outside recursion, and sets
 passed as arguments and read with `member`: knowledge that changes is a set value that a
 task holds, replaces and hands to its queries (`examples/knowledge/authz-service.kl1`).
+If each set differs little from the last one, the engine corrects what it computed for that one, instead of computing it again.
 
 ## Built-in predicates
 

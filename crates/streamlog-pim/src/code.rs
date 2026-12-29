@@ -276,6 +276,10 @@ impl Engine for StandIn {
     fn instances_computed(&self) -> Computed {
         self.0.engine.get().map(|engine| engine.instances_computed()).unwrap_or_default()
     }
+
+    fn spare(&self) {
+        self.0.engine.get().into_iter().for_each(|engine| engine.spare());
+    }
 }
 
 /// See [`Code::default_engine`].
@@ -306,6 +310,11 @@ impl Engine for OnCores {
             }
         }
         self.code.on_cpu().evaluate_on(batch)
+    }
+
+    fn spare(&self) {
+        self.engine.get().into_iter().flatten().for_each(Engine::spare);
+        self.code.engine.get().into_iter().for_each(|engine| engine.spare());
     }
 
     fn instances_computed(&self) -> Computed {

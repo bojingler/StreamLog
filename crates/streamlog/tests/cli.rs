@@ -2172,11 +2172,11 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
         &["--device", "cores", "--counters"],
         large,
         trace,
-        "6 computed on the device `cores` (3 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 on the CPU",
+        "6 computed on the device `cores` (3 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 followed from the one before, 0 on the CPU",
     );
     let small = "net?run(8, 16, 20, 4, 1)\n";
     let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";
-    let on_cores = "8 computed on the device `cores` (4 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 on the CPU";
+    let on_cores = "8 computed on the device `cores` (4 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 followed from the one before, 0 on the CPU";
     counted(&["--counters"], small, trace, on_cores);
     counted(&["--device", "cores", "--counters"], small, trace, on_cores);
     let on_rows = run(&["run"], file, &["--device", "rows"], small);
@@ -2200,6 +2200,61 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
             ran.stderr
         );
     }
+}
+
+/// A service whose graph changes a little from round to round (1.0.0-beta.14): from the fifth set on the engine corrects the relations of the
+/// last one, with a closure, a negated call and a count over them, and the events are those of `rows`, where the machine's own evaluator computes
+/// every set anew.
+#[test]
+fn a_graph_that_changes_a_little_is_followed_from_set_to_set() {
+    // Forty chains of eight links.
+    let links: Vec<String> = (0..360).filter(|n| n % 9 != 8).map(|n| format!("({n}, {})", n + 1)).collect();
+    let links = links.join(", ");
+    let file = program(
+        "followed.kl1",
+        &format!(
+            ":- data answer = round(int, set(int), set(int), set(pair(int, int))).
+:- ext out : ch(answer).
+:- table edge(-int, -int) = {{{links}}}.
+:- pred link(+set(pair(int, int)), -int, -int).
+link(E, X, Y) :- member(pair(X, Y), E).
+link(E, X, Y) :- member(pair(X, Z), E), link(E, Z, Y).
+:- pred leaves(+set(pair(int, int)), -int).
+leaves(E, X) :- member(pair(X, _), E).
+:- pred ends(+set(pair(int, int)), -int).
+ends(E, Y) :- member(pair(_, Y), E), not leaves(E, Y).
+:- pred far(+set(pair(int, int)), -int, -int).
+far(E, X, N) :- leaves(E, X), N = count{{Y | link(E, X, Y)}}, N > 8.
+:- proc serve(+int, +set(pair(int, int))).
+serve(R, E) :-
+    if R > 0 then
+        A = @gpu all(Y : link(E, 3, Y)), B = @gpu all(Y : ends(E, Y)), C = @gpu all(pair(X, N) : far(E, X, N)),
+        out ! round(R, A, B, C),
+        once set::insert(pair(R * 9 - 1, R * 9), E, E1), once set::insert(pair(R * 20, R * 20 + 1), {{}}, D), once set::diff(E1, D, E2),
+        serve(R - 1, E2)
+    else true.
+main :- E = tabled all(pair(X, Y) : edge(X, Y)), serve(12, E).
+"
+        ),
+    );
+    let expected = run(&["run"], &file, &["--device", "rows"], "");
+    assert_eq!((expected.status, expected.stdout.lines().count()), (0, 12), "{}", expected.stderr);
+    for options in
+        [&["--counters"][..], &["--device", "xpu", "--counters"], &["--workers", "1", "--counters"]]
+    {
+        let ran = run(&["run"], &file, options, "");
+        assert_eq!((ran.status, &ran.stdout), (0, &expected.stdout), "{options:?}\n{}", ran.stderr);
+        let counted = "), 24 followed from the one before, 0 on the CPU\n";
+        assert!(ran.stderr.contains(counted), "{options:?}\n{}", ran.stderr);
+    }
+    // Three tables joined below the recursion, and two questions about each set: the first four sets of each are computed.
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/knowledge/exposure.kl1");
+    let file = file.to_str().expect("a UTF-8 path");
+    let network = "net?run(120, 3, 60, 12, 1)\n";
+    let expected = run(&["run"], file, &["--device", "rows"], network);
+    let ran = run(&["run"], file, &["--counters"], network);
+    assert_eq!((ran.status, &ran.stdout), (0, &expected.stdout), "{}", ran.stderr);
+    assert!(ran.stderr.contains("), 16 followed from the one before, 0 on the CPU\n"), "{}", ran.stderr);
 }
 
 /// Numbers beyond the 32 bits of a device, where a rule names one: as the result of a computation, as a sum, in a head. What a device cannot

@@ -116,7 +116,7 @@ pub fn test_of(pred: &Symbol) -> Option<u32> {
 
 /// Whether the operation holds between two values in the order `o` of the first to the
 /// second.
-fn holds(op: u32, o: std::cmp::Ordering) -> bool {
+pub(crate) fn holds(op: u32, o: std::cmp::Ordering) -> bool {
     use std::cmp::Ordering;
     match op {
         LT => o == Ordering::Less,

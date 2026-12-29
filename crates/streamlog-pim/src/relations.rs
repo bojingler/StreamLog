@@ -30,12 +30,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::rc::Rc;
 use std::sync::Arc;
-use streamlog_core::threads::in_parts;
 use streamlog_core::{
-    Action, AllKind, Ctor, Goal, MEMBER, Mode, PredKind, Proc, Program, PureClause, Query, Symbol, Term, Ty,
-    Var, builtin,
+    Action, AllKind, Goal, MEMBER, Mode, PredKind, Proc, Program, PureClause, Query, Symbol, Term, Ty, Var,
+    builtin,
 };
 use streamlog_delta::datalog::Rules;
+use streamlog_delta::elements::{Elements, Pattern};
 use streamlog_delta::{Cache, InstanceRules};
 
 /// A relation instance `q[W̄]`: a predicate and the set values at its relation positions,
@@ -258,7 +258,7 @@ impl Relations {
                 let mut used = atoms.iter();
                 let mut rename = |q: &Query| -> Result<Option<(Symbol, Vec<Term>)>, String> {
                     if q.pred.as_str() == MEMBER {
-                        let (elements, vars) = Elements::of(q, &env, &typed)?;
+                        let (elements, vars) = elements_of(q, &env, &typed)?;
                         let vars = vars.into_iter().map(Term::Var).collect();
                         if let Some((table, _)) = sets.iter().find(|(_, made)| made.same(&elements)) {
                             return Ok(Some((table.clone(), vars)));
@@ -282,11 +282,10 @@ impl Relations {
                 }
             }
         }
-        for (table, elements) in sets {
-            let rows = elements.rows();
+        for (table, elements) in &sets {
             rules.arity.insert(table.clone(), elements.types.len());
-            rules.types.insert(table.clone(), elements.types);
-            rules.tables.insert(table, rows.into());
+            rules.types.insert(table.clone(), elements.types.clone());
+            rules.tables.insert(table.clone(), elements.rows().into());
         }
         rules.check()?;
         let named = |inst: &Instance| (names[inst].clone(), inst.clone());
@@ -294,7 +293,8 @@ impl Relations {
         let made = [root].into_iter().chain(others).map(named).collect();
         let at_load = names.iter().filter(|(inst, _)| inst.1.is_empty()).map(|(_, name)| name.clone());
         let at_load = at_load.collect();
-        Ok(InstanceRules { rules, made, given: given.iter().map(named).collect(), at_load })
+        let given = given.iter().map(named).collect();
+        Ok(InstanceRules { rules, made, given, at_load, sets: sets.into_iter().collect() })
     }
 
     fn rel(&self, q: &Symbol) -> Result<&Rel, String> {
@@ -614,114 +614,27 @@ fn variable_types(clause: &PureClause, params: &[Ty]) -> BTreeMap<Var, Ty> {
     }
 }
 
-/// The pattern of a call of `member`, its variables numbered as they first occur, from left to
-/// right.
-#[derive(PartialEq)]
-enum Pattern {
-    Var(usize),
-    /// A part without variables.
-    Value(Term),
-    Ctor(Ctor, Vec<Pattern>),
-    Tup(Vec<Pattern>),
-}
-
-impl Pattern {
-    /// The pattern of a term; `vars` gets the variables that it does not have yet.
-    fn of(t: &Term, vars: &mut Vec<Var>) -> Pattern {
-        let mut all = |args: &[Term]| args.iter().map(|a| Pattern::of(a, vars)).collect();
-        match t {
-            _ if t.is_ground() => Pattern::Value(t.clone()),
-            Term::Ctor(c, args) => Pattern::Ctor(c.clone(), all(args)),
-            Term::Tup(args) => Pattern::Tup(all(args)),
-            Term::Var(x) => Pattern::Var(vars.iter().position(|y| y == x).unwrap_or_else(|| {
-                vars.push(x.clone());
-                vars.len() - 1
-            })),
-            _ => Pattern::Value(t.clone()),
-        }
+/// The table of the call `member(t, S)`, and the variables whose values its columns are. `S` must be a set
+/// value under `env`, and `t` must have a variable.
+fn elements_of(q: &Query, env: &Env, typed: &BTreeMap<Var, Ty>) -> Result<(Elements, Vec<Var>), String> {
+    let (t, set) = match q.args.as_slice() {
+        [t, set] => (env.value(t), env.value(set)),
+        _ => return Err("`member` takes two arguments".into()),
+    };
+    let Term::Set(set) = &set else {
+        return Err(format!("`member` of `{set}`, which is no set value"));
+    };
+    let mut vars: Vec<Var> = Vec::new();
+    let pattern = Pattern::of(&t, &mut vars);
+    if vars.is_empty() {
+        return Err(format!("`member` by the pattern `{t}`, which has no variable"));
     }
-
-    /// Whether the value matches; `row` gets what the variables take in it. They come in the order
-    /// of their numbers, so one that has no value yet is the next one.
-    fn matches(&self, v: &Term, row: &mut Vec<Term>) -> bool {
-        let mut all = |patterns: &[Pattern], args: &[Term]| {
-            patterns.len() == args.len() && patterns.iter().zip(args).all(|(p, a)| p.matches(a, row))
-        };
-        match (self, v) {
-            (Pattern::Ctor(c, patterns), Term::Ctor(d, args)) => c == d && all(patterns, args),
-            (Pattern::Tup(patterns), Term::Tup(args)) => all(patterns, args),
-            (Pattern::Var(k), _) => match row.get(*k) {
-                Some(known) => known == v,
-                None => {
-                    row.push(v.clone());
-                    true
-                }
-            },
-            (Pattern::Value(t), _) => t == v,
-            _ => false,
-        }
-    }
-}
-
-/// The call `member(t, S)` as a table: the values that the variables of `t` take in the elements
-/// of `S` that match it.
-struct Elements {
-    set: Arc<[Term]>,
-    pattern: Pattern,
-    /// The types of the variables.
-    types: Vec<Ty>,
-}
-
-impl Elements {
-    /// The table of the call, and the variables whose values its columns are. `S` must be a set
-    /// value under `env`, and `t` must have a variable.
-    fn of(q: &Query, env: &Env, typed: &BTreeMap<Var, Ty>) -> Result<(Elements, Vec<Var>), String> {
-        let (t, set) = match q.args.as_slice() {
-            [t, set] => (env.value(t), env.value(set)),
-            _ => return Err("`member` takes two arguments".into()),
-        };
-        let Term::Set(set) = &set else {
-            return Err(format!("`member` of `{set}`, which is no set value"));
-        };
-        let mut vars: Vec<Var> = Vec::new();
-        let pattern = Pattern::of(&t, &mut vars);
-        if vars.is_empty() {
-            return Err(format!("`member` by the pattern `{t}`, which has no variable"));
-        }
-        let type_of = |x: &Var| {
-            let ty = typed.get(x).cloned().filter(closed);
-            ty.ok_or_else(|| format!("the variable `{x}` has no closed type"))
-        };
-        let types: Vec<Ty> = vars.iter().map(type_of).collect::<Result<_, _>>()?;
-        Ok((Elements { set: set.clone(), pattern, types }, vars))
-    }
-
-    /// Whether the two are the same table. Two sets that are equal and not one in memory count as
-    /// different: to compare them would take as long as to go through one.
-    fn same(&self, other: &Elements) -> bool {
-        Arc::ptr_eq(&self.set, &other.set) && self.types == other.types && self.pattern == other.pattern
-    }
-
-    /// The rows. No two are equal: elements that differ and match the pattern differ at a variable.
-    /// They ascend as the elements do, whose parts are compared from left to right too.
-    fn rows(&self) -> Vec<Vec<Term>> {
-        let found = in_parts(&self.set, |_, elements| {
-            let mut rows = Vec::with_capacity(elements.len());
-            for element in elements {
-                let mut row = Vec::with_capacity(self.types.len());
-                if self.pattern.matches(element, &mut row) {
-                    rows.push(row);
-                }
-            }
-            rows
-        });
-        let mut found = found.into_iter();
-        let first = found.next().unwrap_or_default();
-        found.fold(first, |mut all, rows| {
-            all.extend(rows);
-            all
-        })
-    }
+    let type_of = |x: &Var| {
+        let ty = typed.get(x).cloned().filter(closed);
+        ty.ok_or_else(|| format!("the variable `{x}` has no closed type"))
+    };
+    let types: Vec<Ty> = vars.iter().map(type_of).collect::<Result<_, _>>()?;
+    Ok((Elements { set: set.clone(), pattern, types }, vars))
 }
 
 /// The strongly connected components of the graph, each after the components it uses
@@ -1166,7 +1079,7 @@ mod tests {
             2 => Term::Str(["a", "b"][rng.below(2)].into()),
             k => {
                 let args = (0..2).map(|_| term(rng, depth - 1, variables)).collect();
-                let ctor = |name, idx| Ctor { name: Symbol::new(name), idx };
+                let ctor = |name, idx| streamlog_core::Ctor { name: Symbol::new(name), idx };
                 match k {
                     3 => Term::Tup(args),
                     4 => Term::Ctor(ctor("pair", 0), args),
@@ -1199,7 +1112,7 @@ mod tests {
             let env = Env::default();
             let typed = (0..3).map(|k| (x(k), Ty::Int)).collect();
             let q = Query::new(MEMBER, vec![pattern.clone(), set.clone()]);
-            let Ok((of, vars)) = Elements::of(&q, &env, &typed) else {
+            let Ok((of, vars)) = elements_of(&q, &env, &typed) else {
                 assert!(pattern.is_ground(), "case {case}: {pattern}");
                 continue;
             };

@@ -149,13 +149,40 @@ at most: after enough of them it is computed whole, and kept for all.
 What a program asked about the last sets it mostly asks about the next (since `1.0.0-beta.14`). If two instances of a predicate in a row have needed the whole, the next one with
 about as many facts, half as many to twice as many, begins with it. It is then counted what is asked of it, and if parts would have done, the one after it begins with parts again.
 
+**From one set to the next** (since `1.0.0-beta.14`, `follow.rs`, `live.rs`). Knowledge that a program adds to or takes from is one set value after the other, and each is mostly the
+last one but for a few elements. From the fifth such set in a row on, the engine does not compute the instance: it holds the relations of the last set and corrects them.
+This is done on the host, whatever the device is, and a batch whose requests are all answered so does not reach the device.
+
+- *Rows of sets.* A new instance belongs to a row if each of its sets differs from that of the last instance in few elements, 8 and one more for every 64 facts, all sets together, and if the
+  same ones of its sets are equal. Sets are in canonical order, so two are compared in one pass. For each predicate four rows are held, and of each row the last sets, also if
+  the program has let go of them.
+- *The relations.* They are those of the rules rewritten as above, from the predicate asked for downwards; the constants asked for are one more table, which changes
+  with the questions. A constant that was not asked for about the last set goes. A predicate that does not recur has with each row the number of its derivations; a row goes when
+  it has none left. In a recursion, what loses a derivation is taken out with all that was derived from it, and what still has another one comes back (*delete and
+  rederive*). A closure `p(k, z) :- p(k, y), step(y, z)`, in either direction, is held as what each value of `k` reaches, and only the values that a change
+  concerns are searched again. Of the groups of an aggregate those are computed again that have a row more or less, and a negated atom is told the opposite.
+- *When it pays.* What an evaluation took is estimated by what it read and derived, and a step of a correction counts 40 ns. To make the relations for a new row may take 8 times as long as the
+  evaluation, or more for a row of more than 128 sets; the inferences of the last evaluation say how many steps it takes at least, and if these are too many it is not tried. A change may take half as long as the
+  evaluation, and what the sets before have saved, up to what the making took; the questions about one set may take as long as the evaluation. What goes beyond is dropped, and the instance is computed as described above. The next
+  attempt waits for eight times as many sets, unless this one has saved more than the making took, or the evaluation begins to take twice as long, as when a relation that it read is
+  followed itself. The rows of a predicate share this: until the relations of one have paid, a new row waits as long, so that a program with many short rows does not pay for each of them.
+  If the questions about two sets in a row were too many for parts, the whole is held. What the device does not take and the CPU computes from terms counts as a second.
+- *When it does not.* What was computed before and is kept is read. A set that a program comes back to is computed, and kept as long as the program holds it. Sets with fewer than 256 facts are not
+  followed, nor those too large for the memory that is left, nor instances whose rules read a table of the program with more than 16 rows for each fact (and 4,096), nor answers with more than 2¹⁶ rows. A
+  thread that finds the rows of a predicate in use does not wait, and computes its instance.
+- *What is given back.* A row goes if its predicate was not asked about in 64 batches and the program does not hold the last sets any more. All rows go before a run is stopped at its memory limit
+  (`Engine::spare`), and when a set comes that is large for the memory that is left.
+
+These limits count steps and rows and measure no time, but which instance is followed can depend on which of several tasks asks first. The answers do not: they are the least model either way.
+`Follow` in the engine's interface switches this off, or on for every set, which the tests use.
+
 The engine that stands in for a device on a batch it fails takes the rows from the machine, which
 computes them on the CPU (`streamlog-pim`, `relations.rs`); so does every engine for an
 instance whose rules cannot be given (a value the device does not compute, a `member` of
 what is no set value, a column whose type is not closed). An evaluation that fails on the
 device fails the batch, as any device failure does. `run --counters` reports how many
-instances were computed where, of how many only the rows with the constants asked for, and how many read only a part of a
-recursion below.
+instances were computed where, of how many only the rows with the constants asked for, how many read only a part of a
+recursion below, and how many were followed from the one before.
 
 ## Requests
 

@@ -5,6 +5,7 @@
 //! for the engine to code them again, took longer than to compute them, so they stay codes from
 //! the evaluation at load to the task that asks: it reads the constants of its own answer.
 
+use crate::columnar::Dictionary;
 use crate::datalog::{Coding, Kind};
 use crate::device::NONE;
 use crate::engine::Rows;
@@ -131,6 +132,28 @@ impl Tuples {
         rows.sort_by(|a, b| tuple_cmp(a, b));
         rows.dedup();
         Tuples::from(Arc::new(rows))
+    }
+
+    /// These rows, which ascend and are distinct.
+    pub(crate) fn ascending(rows: Vec<Vec<Term>>) -> Tuples {
+        debug_assert!(rows.windows(2).all(|pair| tuple_cmp(&pair[0], &pair[1]) == Ordering::Less));
+        Tuples::from(Arc::new(rows))
+    }
+
+    /// The `n` rows of a table that begins with a column of zeros, with `columns` further ones of ranks in the dictionary; they
+    /// ascend and are distinct.
+    pub(crate) fn of_ranks(table: Vec<u32>, n: usize, columns: usize, dictionary: Arc<Dictionary>) -> Tuples {
+        let kinds = vec![Kind::Rank; columns];
+        let codes = Codes {
+            table: Arc::new(table),
+            stride: n,
+            from: 0,
+            rows: n,
+            kinds,
+            coding: Coding { dictionary },
+        };
+        debug_assert_eq!(codes.check(), Ok(()));
+        Tuples(Held::Codes(codes))
     }
 
     /// What a device gave, if it is that.

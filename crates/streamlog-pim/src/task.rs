@@ -768,7 +768,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
     loop {
         // The memory limit of the process, at every transition: a single one allocates
         // little, except for the terms it builds.
-        if streamlog_memory::exceeded() {
+        if rt.is_out_of_memory() {
             rt.memory_stop();
             return Ran::Stopped;
         }

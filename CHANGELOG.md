@@ -18,8 +18,8 @@ the commit message and in this file as it stood at that commit.
 
 ### `1.0.0-beta.14`
 
-**A question about a changing relation computes only what it needs of a recursion below it, and recursion on a GPU waits for the GPU three times in a round instead of
-twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
+**The answers about knowledge that changes a little are corrected, not computed again; a question computes only what it needs of a recursion below it; and recursion on a GPU
+waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
 
 #### Fixed
 
@@ -30,10 +30,20 @@ twenty.** Nothing changed in the language, and no answer changed but some that w
   - or it stands in the head of a clause of a recursive predicate over a set, and the query asks for it: `link(E, 3000000000, 5) :- member(pair(_, 5), E)` and `@gpu all(Y : link(E, 3000000000, Y))`, since
     `1.0.0-beta.13`.
 
-  Numbers beyond 32 bits in the facts, and results that a variable takes, were not concerned, nor were `--device rows`, `all` and the reference machine.
+  Numbers beyond 32 bits in the facts, and results that a variable takes, were not concerned, nor were `--device rows`, `all` and the reference machine. New tests make random programs with such numbers and
+  compare them with the machine's own evaluation.
 
 #### Changed
 
+- **Relations follow their sets.** A program that adds a fact to a set, or takes one out, and asks again gets its answer from the relations of the last set, in which only
+  what the change touches is corrected: recursions, negated calls, counts, sums, least and greatest values. That begins with the fifth set in a row that differs from the one before in a few
+  elements, if they have 256 facts or more. A change that touches much is computed as before, and so are answers with more than 65,536 rows. The engine holds the last sets of up to four such rows for each
+  predicate. This runs on the CPU, whatever the device is. ([`docs/device-abi.md`](docs/device-abi.md), *From one set to the next*.)
+  Compared in turn with the same version without it on an Apple M3 Ultra that was in use, so these are no measurements yet: a service adds a link in every round and asks, with 10,000 links between
+  10,000 nodes, which nodes reach one of five others: 0.2 ms a round instead of 1.2; whether a given one does: 0.2 instead of 1.0; where 30 nodes lead: 0.9 instead of 6.8. Between 5,000 nodes, where most nodes
+  reach most others, it is 0.5 instead of 2.1, 0.3 instead of 1.0 and 7 instead of 15. With 100,000 links 2.5 ms instead of 9.9, half of which is the new set itself. Where every change
+  concerns most of a relation nothing is gained, and the attempts to find that out cost up to half as much again over the first 40 sets, and less and less after that.
+- **What is kept for a set is found at once** if a program asks about the same set again, without a look at each of its elements.
 - **A recursion is computed only where the rules above it read it**, if its relation depends on a set. `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` now computes what leads to a
   sensitive node, and not where every node leads; with `X` known, where this one leads. Until now that held for a question to the recursive
   predicate itself. The recursion needs one of the forms of `1.0.0-beta.13`, and another atom of the clause has to say which values it reads. Negated calls and
@@ -59,7 +69,7 @@ twenty.** Nothing changed in the language, and no answer changed but some that w
 
 #### Added
 
-- `run --counters` also counts the instances that were computed from a part of a recursion below them.
+- `run --counters` also counts the instances that were computed from a part of a recursion below them, and those that were followed from the one before.
 - A failure of a GPU that shows only when nobody waits for that step any more is still told to everyone whose result it touches, also where a relation stays on the GPU
   and is read much later. The tests run every evaluation and batch once for each of its steps, and let that step fail.
 - `device check` compares two more steps with their definition, `fresh` and `join_ascending`.

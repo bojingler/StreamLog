@@ -82,7 +82,7 @@ pub enum Whole {
 }
 
 /// The names of what comes with a predicate restricted at `g`: the values asked for, what the steps lead to, the part.
-fn names(p: &Symbol, g: usize) -> [Symbol; 3] {
+pub(crate) fn names(p: &Symbol, g: usize) -> [Symbol; 3] {
     ["=", ">", "?"].map(|mark| Symbol::new(&format!("{p}{mark}{g}")))
 }
 
@@ -130,7 +130,7 @@ fn another(rule: &Rule) -> usize {
 }
 
 /// Each predicate that a rule defines, with every one that the rule reads.
-fn edges(rules: &[Rule]) -> impl Iterator<Item = (&Symbol, &Symbol)> {
+pub(crate) fn edges(rules: &[Rule]) -> impl Iterator<Item = (&Symbol, &Symbol)> {
     rules.iter().flat_map(|r| r.body.iter().filter(|a| on_relation(a)).map(|a| (&r.head.pred, &a.pred)))
 }
 

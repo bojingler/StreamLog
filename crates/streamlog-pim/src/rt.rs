@@ -1692,8 +1692,16 @@ impl Shared {
         }
     }
 
-    /// The memory in use has passed seven eighths of the limit of the process
-    /// (`streamlog_memory`): a resource stop. Called at safe points.
+    /// Whether the memory in use has passed seven eighths of the limit of the process, also after the engine gave back what it
+    /// held only to be quicker. Asked at safe points.
+    pub fn is_out_of_memory(&self) -> bool {
+        streamlog_memory::exceeded() && {
+            self.bulk.iter().for_each(|bulk| bulk.batcher.spare());
+            streamlog_memory::exceeded()
+        }
+    }
+
+    /// It has: a resource stop. Called at safe points.
     pub fn memory_stop(&self) {
         let limit = streamlog_memory::limit().unwrap_or(0) >> 20;
         self.stop(Stop::Resource(format!(

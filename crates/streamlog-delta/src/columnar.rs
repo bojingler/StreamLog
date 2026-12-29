@@ -44,9 +44,10 @@ use crate::engine::{
     Cache, Claim, Claimed, Computed, Engine, Instance, InstanceRules, Instances, Rows, instance_of,
     is_a_limit,
 };
+use crate::follow::{Cost, Derived, Follow, Followers, Made, No};
 use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
-use crate::restrict::{Restricted, Whole, restrict};
+use crate::restrict::{Restricted, Whole, names, restrict};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -94,6 +95,12 @@ impl Dictionary {
         let cells: Vec<&Term> = rows.flatten().collect();
         let ranks = ranks(&[Cells::Refs(&cells)]).ok_or(TOO_MANY)?;
         Ok(Dictionary { constants: copied(&ranks.distinct) })
+    }
+
+    /// The dictionary of these constants, which ascend.
+    pub(crate) fn ascending(constants: Vec<Term>) -> Dictionary {
+        debug_assert!(constants.is_sorted_by(|a, b| canon_cmp(a, b) == Ordering::Less));
+        Dictionary { constants }
     }
 
     pub fn len(&self) -> usize {
@@ -304,6 +311,30 @@ fn took(evaluation: &datalog::Evaluation, over: &dyn Fn(&Symbol) -> bool) -> (u6
     took
 }
 
+/// What an evaluation of these rules took, by what it read and derived: the same on every run. (Eleven programs on an Apple M4 Max with
+/// `cores`, 2026-12-29.) `given` are the relations that it read ready-made, with their rows.
+fn cost(rules: &datalog::Rules, evaluation: &datalog::Evaluation, given: &BTreeMap<Symbol, usize>) -> Cost {
+    let facts = rules.tables.values().map(|rows| rows.len()).sum::<usize>() as u64;
+    let ready =
+        given.iter().map(|(p, rows)| (p.clone(), Derived { inferences: *rows as u64, rows: *rows as u64 }));
+    let mut cost = Cost { nanoseconds: 100_000 + 35 * facts, facts, derived: ready.collect() };
+    for c in &evaluation.components {
+        let inferences = c.rounds.iter().map(|round| round.inferences).sum::<u64>();
+        for p in &c.preds {
+            let added = c.rounds.iter().flat_map(|round| &round.added).filter(|(q, _)| q == p);
+            let rows = added.map(|(_, rows)| *rows as u64).sum();
+            cost.derived.insert(p.clone(), Derived { inferences: inferences / c.preds.len() as u64, rows });
+        }
+        cost.nanoseconds += match (&c.dense, &c.apart) {
+            // Fifths of a nanosecond for each element of the matrices.
+            (Some(dense), _) => ((c.rounds.len().saturating_sub(dense.from)) * dense.n * dense.n) as u64 / 5,
+            (_, Some(apart)) => apart.took,
+            _ => 30 * inferences,
+        };
+    }
+    cost
+}
+
 impl<B> Planned<B> {
     /// The same rules reading these of their tables on the device. `None` if they make an instance of values that are no sets.
     fn with(&self, tables: BTreeMap<Symbol, Columns<B>>) -> Option<Facts<B>> {
@@ -449,6 +480,19 @@ impl<B> Store<B> {
         }
     }
 
+    /// The rows of the one relation of the store, as terms.
+    fn rows<D: Device<Buffer = B>>(&self, device: &D) -> Result<Vec<Vec<Term>>, String> {
+        let Some(relation) = self.relations.values().next() else { return Ok(Vec::new()) };
+        let (n, arity) = (relation.rows, relation.arity());
+        let data = device.download(&self.buffer, relation.at + n * arity)?;
+        let constant = |i: usize, j: usize| {
+            let code = data.get(relation.at + j * n + i)?;
+            Some(self.coding.read(relation.kinds[j], *code)?.into_owned())
+        };
+        let row = |i: usize| (0..arity).map(|j| constant(i, j)).collect::<Option<Vec<Term>>>();
+        (0..n).map(row).collect::<Option<_>>().ok_or("a number that is no code".into())
+    }
+
     /// The number of its elements on the device, without the zeros.
     fn elements(&self) -> usize {
         self.relations.values().map(|rel| rel.rows * rel.arity()).sum()
@@ -491,10 +535,13 @@ pub struct ColumnEngine<D: Device> {
     /// What was computed so of the instances, and at which arguments that is not possible, by the predicate.
     parts: PartsOn<D::Buffer>,
     whole_only: Mutex<BTreeSet<(Symbol, usize)>>,
+    /// The instances that are followed from set to set.
+    follow: Follow,
+    followers: Followers,
     /// How many instances were computed on the device, how many of those took the dense
     /// plan, how many were computed on the CPU, of how many on the device only a part was, and how many read only a part of
-    /// a recursion below.
-    computed: [AtomicUsize; 5],
+    /// a recursion below; and how many were not computed, but followed from the one before.
+    computed: [AtomicUsize; 6],
     /// The most pairs of a plan with several requests; a larger batch is evaluated as several
     /// plans.
     pub max_pairs: usize,
@@ -569,7 +616,9 @@ impl<D: Device> ColumnEngine<D> {
             demand: Demand::Auto,
             parts: Shares::default(),
             whole_only: Mutex::default(),
-            computed: [0; 5].map(AtomicUsize::new),
+            follow: Follow::Auto,
+            followers: Followers::default(),
+            computed: [0; 6].map(AtomicUsize::new),
             max_pairs: MAX_PAIRS,
         })
     }
@@ -605,6 +654,12 @@ impl<D: Device> ColumnEngine<D> {
     /// (otherwise [`Demand::Auto`]).
     pub fn by_demand(mut self, demand: Demand) -> ColumnEngine<D> {
         self.demand = demand;
+        self
+    }
+
+    /// The engine that follows sets as `follow` says (otherwise [`Follow::Auto`]).
+    pub fn following(mut self, follow: Follow) -> ColumnEngine<D> {
+        self.follow = follow;
         self
     }
 
@@ -646,7 +701,8 @@ impl<D: Device> ColumnEngine<D> {
             given.extend(columns.clone());
             columns.is_some()
         };
-        let Some(InstanceRules { rules, made, given: names, at_load }) = instances.rules(inst, &mut known)?
+        let Some(InstanceRules { rules, made, given: names, at_load, .. }) =
+            instances.rules(inst, &mut known)?
         else {
             return Ok(None);
         };
@@ -716,11 +772,12 @@ impl<D: Device> ColumnEngine<D> {
     #[allow(clippy::type_complexity)]
     fn evaluated(
         &self,
-        p: &Symbol,
+        inst: &Instance,
         Planned { rules, root, others, given, through, .. }: &Planned<D::Buffer>,
         tables: &mut BTreeMap<Symbol, Option<Columns<D::Buffer>>>,
         claim: &Claim<'_, Arc<Store<D::Buffer>>>,
     ) -> Result<(Columns<D::Buffer>, datalog::Evaluation), String> {
+        let p = &inst.0;
         let mut found = None;
         let asked = others.keys().chain([root]).chain(tables.keys()).cloned().collect();
         let mut keep = |name: &Symbol, columns: Columns<D::Buffer>| {
@@ -737,6 +794,8 @@ impl<D: Device> ColumnEngine<D> {
             .map_err(|why| format!("the instance of `{p}` on the device: {why}"))?;
         self.computed[0].fetch_add(1, AtomicOrdering::Relaxed);
         self.computed[4].fetch_add(*through as usize, AtomicOrdering::Relaxed);
+        let ready = given.iter().map(|(p, columns)| (p.clone(), columns.rows)).collect();
+        self.followers.computed(inst, cost(rules, &evaluation, &ready));
         if evaluation.components.iter().any(|c| c.dense.is_some()) {
             self.computed[1].fetch_add(1, AtomicOrdering::Relaxed);
         }
@@ -772,12 +831,14 @@ impl<D: Device> ColumnEngine<D> {
         self.kept.ask(inst, plan, |planned, claim| {
             let store = match planned {
                 Some((planned, below)) => {
-                    let (columns, evaluation) = self.evaluated(p, &planned, &mut BTreeMap::new(), claim)?;
+                    let (columns, evaluation) =
+                        self.evaluated(inst, &planned, &mut BTreeMap::new(), claim)?;
                     below.iter().for_each(|below| below.enter(&evaluation));
                     Store::of(p, columns)
                 }
                 None => {
                     self.computed[2].fetch_add(1, AtomicOrdering::Relaxed);
+                    self.followers.computed(inst, Cost::on_the_cpu());
                     let rows = Tuples::from(instances.rows(p, &inst.1)?);
                     Store::new(&self.device, &BTreeMap::from([(p.clone(), rows)]))?
                 }
@@ -850,7 +911,7 @@ impl<D: Device> ColumnEngine<D> {
         if next.keep && whole.given.is_empty() && planned.others.is_empty() && rows <= 4 * facts {
             tables.extend(read().map(|(name, _)| (name.clone(), None)));
         }
-        let (columns, evaluation) = self.evaluated(p, &planned, &mut tables, &claim)?;
+        let (columns, evaluation) = self.evaluated(inst, &planned, &mut tables, &claim)?;
         below.iter().for_each(|below| below.enter(&evaluation));
         let tables: BTreeMap<_, _> = tables.into_iter().filter_map(|(name, c)| Some((name, c?))).collect();
         let facts = if tables.is_empty() { None } else { whole.with(tables).map(Arc::new) };
@@ -964,6 +1025,65 @@ impl<D: Device> ColumnEngine<D> {
         }
     }
 
+    /// Whether what the requests read of an instance was computed before and is kept.
+    fn is_there(&self, inst: &Instance, requests: &[(usize, Request)]) -> bool {
+        let of_a_part = || {
+            let parts = self.parts.counting(inst)?;
+            let parts = lock(&parts);
+            let there = |g: usize| {
+                requests
+                    .iter()
+                    .all(|(_, r)| matches!(&r.args[g], Arg::Const(c) if parts.with(g, c).is_some()))
+            };
+            Some((0..requests.first()?.1.args.len()).any(there))
+        };
+        self.follow != Follow::Always && (self.kept.knows(inst) || of_a_part().unwrap_or(false))
+    }
+
+    /// The answers to requests on an instance that is followed from the one before; and that is no matter of the device.
+    fn followed(&self, inst: &Instance, requests: &[(usize, Request)]) -> Option<Vec<Answer>> {
+        let instances = self.instances.as_ref().filter(|_| self.computes_instances)?;
+        let mut make = |asked: Option<(usize, &[Term])>| {
+            // What belongs to the load never changes: it is read from where it is.
+            let Ok(Some(InstanceRules { mut rules, made, given, sets, .. })) =
+                instances.rules(inst, &mut |other| other.1.is_empty())
+            else {
+                return Err(No::Never);
+            };
+            let root = made.first().ok_or(No::Never)?.0.clone();
+            for (name, of_load) in given {
+                let store = self.instance(&of_load, &RefCell::new(None)).map_err(|_| No::Now)?;
+                // Tables of the program that are far larger than the sets would be copied for each row of sets.
+                let rows = store.relations.values().map(|rel| rel.rows).sum::<usize>();
+                if rows > 16 * facts(inst) + (1 << 12) {
+                    return Err(No::Now);
+                }
+                rules.given.remove(&name);
+                rules.tables.insert(name, store.rows(&self.device).map_err(|_| No::Now)?.into());
+            }
+            // Here every number has a place, also one that has no code on a device.
+            rules.types.clear();
+            // The rows of a relation argument are flat (§3.6), so its set stands in none of the rules' constants, and the rules are the
+            // same for every set.
+            let table = asked.map(|(g, _)| names(&root, g)[0].clone());
+            match (restrict(&rules, &root, asked, &mut |_, _| true), asked) {
+                (Ok(part), _) => Ok(Made { rules: part.rules, root: part.pred, sets, asked: table }),
+                (Err(_), Some(_)) => Err(No::Never),
+                (Err(_), None) => Ok(Made { rules, root, sets, asked: None }),
+            }
+        };
+        let requests: Vec<&Request> = requests.iter().map(|(_, request)| request).collect();
+        let how = (if self.demand == Demand::Never { Follow::Never } else { self.follow }, self.aside);
+        let (answers, new) = self.followers.answer(inst, &requests, how, &mut make)?;
+        self.computed[5].fetch_add(new as usize, AtomicOrdering::Relaxed);
+        Some(answers)
+    }
+
+    /// How many rows of sets are followed at the moment.
+    pub fn sets_followed(&self) -> usize {
+        self.followers.len()
+    }
+
     /// The number of relation instances kept on the device.
     pub fn instances_kept(&self) -> usize {
         self.kept.len()
@@ -976,9 +1096,9 @@ impl<D: Device> ColumnEngine<D> {
 
     /// How the relation instances this engine asked for so far were computed.
     pub fn instances_computed(&self) -> Computed {
-        let [on_device, dense, on_cpu, in_part, through] =
+        let [on_device, dense, on_cpu, in_part, through, followed] =
             self.computed.each_ref().map(|c| c.load(AtomicOrdering::Relaxed));
-        Computed { on_device, dense, on_cpu, in_part, through }
+        Computed { on_device, dense, on_cpu, in_part, through, followed }
     }
 
     /// The plans of the requests `(slot, request)` on one store.
@@ -1281,9 +1401,22 @@ impl<D: Device> Engine for ColumnEngine<D> {
         for plan in self.plans_on(&self.load, &at_load)? {
             self.run(&self.load, &plan, &mut answers)?;
         }
+        if !at_instances.is_empty() {
+            self.followers.tick();
+        }
         for (inst, requests) in &at_instances {
+            let found = if self.is_there(inst, requests) { None } else { self.followed(inst, requests) };
+            if let Some(found) = found {
+                requests.iter().zip(found).for_each(|((slot, _), answer)| answers[*slot] = answer);
+                continue;
+            }
             let requests = requests.iter().map(|(slot, r)| (*slot, r)).collect();
-            for (store, requests) in self.stores(inst, requests)? {
+            let stores = self.stores(inst, requests);
+            if stores.is_err() {
+                // What the device does not take, the CPU computes from terms.
+                self.followers.computed(inst, Cost::on_the_cpu());
+            }
+            for (store, requests) in stores? {
                 for plan in self.plans_on(&store, &requests)? {
                     self.run(&store, &plan, &mut answers)?;
                 }
@@ -1315,5 +1448,9 @@ impl<D: Device> Engine for ColumnEngine<D> {
 
     fn instances_computed(&self) -> Computed {
         ColumnEngine::instances_computed(self)
+    }
+
+    fn spare(&self) {
+        self.followers.clear();
     }
 }

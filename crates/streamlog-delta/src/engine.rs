@@ -41,6 +41,9 @@ pub trait Engine: Send + Sync {
     fn instances_computed(&self) -> Computed {
         Computed::default()
     }
+
+    /// Memory is short: gives back what is only held to be quicker next time.
+    fn spare(&self) {}
 }
 
 /// Whether an evaluation ended because a program has numbers, or more rows, than the 32 bits of a
@@ -61,6 +64,8 @@ pub struct Computed {
     pub in_part: usize,
     /// Of those on the device, the ones that read only a part of a recursion below them, which was computed for that.
     pub through: usize,
+    /// Those that were not computed, but followed from the one before, which had almost the same sets ([`crate::follow`]).
+    pub followed: usize,
     /// On the CPU, by the machine that runs the program.
     pub on_cpu: usize,
 }
@@ -73,6 +78,7 @@ impl std::ops::Add for Computed {
             dense: self.dense + other.dense,
             in_part: self.in_part + other.in_part,
             through: self.through + other.through,
+            followed: self.followed + other.followed,
             on_cpu: self.on_cpu + other.on_cpu,
         }
     }
@@ -126,6 +132,8 @@ pub struct InstanceRules {
     pub given: Vec<(Symbol, Instance)>,
     /// The predicates of the rules whose extensions belong to the load: they are not computed in part.
     pub at_load: BTreeSet<Symbol>,
+    /// The tables that the rules have of set values, each with its set and what it takes of the elements.
+    pub sets: BTreeMap<Symbol, crate::elements::Elements>,
 }
 
 /// What is kept for relation instances `p[V̄]` (`ext(p)(V̄)`, a store on a device), for as
@@ -157,6 +165,18 @@ struct Held<V> {
     read: u64,
 }
 
+/// Whether the entry was asked for with the sets of `inst` themselves.
+fn known<V>((key, held): (&Instance, &Held<V>), inst: &Instance) -> bool {
+    let same = |(askers, v): (&Vec<std::sync::Weak<[Term]>>, &Term)| match v {
+        Term::Set(set) => askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))),
+        _ => false,
+    };
+    !inst.1.is_empty()
+        && key.0 == inst.0
+        && held.askers.len() == inst.1.len()
+        && held.askers.iter().zip(&inst.1).all(same)
+}
+
 impl<V> Default for Kept<V> {
     fn default() -> Kept<V> {
         Kept { entries: BTreeMap::new(), clock: 0 }
@@ -168,11 +188,25 @@ impl<V> Kept<V> {
         self.entries.contains_key(inst)
     }
 
+    /// Whether it was asked for with these very sets, not only with equal ones: quick to see, where to compare two sets takes a look at each element.
+    pub fn knows(&self, inst: &Instance) -> bool {
+        self.entries.iter().any(|entry| known(entry, inst))
+    }
+
+    fn held(&mut self, inst: &Instance) -> Option<&mut Held<V>> {
+        if self.knows(inst) {
+            self.entries.iter_mut().find(|(key, held)| known((key, held), inst)).map(|(_, held)| held)
+        } else {
+            self.entries.get_mut(inst)
+        }
+    }
+
     /// What is kept for the instance, read with the sets of `inst`: they keep it alive too.
     pub fn read(&mut self, inst: &Instance) -> Option<&V> {
-        let held = self.entries.get_mut(inst)?;
         self.clock += 1;
-        held.read = self.clock;
+        let clock = self.clock;
+        let held = self.held(inst)?;
+        held.read = clock;
         for (askers, v) in held.askers.iter_mut().zip(&inst.1) {
             if let Term::Set(set) = v {
                 if !askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))) {
@@ -186,7 +220,7 @@ impl<V> Kept<V> {
 
     /// As [`read`](Kept::read), by a request: the instance is not aside any more.
     pub fn ask(&mut self, inst: &Instance) -> Option<&V> {
-        if let Some(held) = self.entries.get_mut(inst) {
+        if let Some(held) = self.held(inst) {
             held.aside = None;
         }
         self.read(inst)
@@ -300,6 +334,11 @@ impl<V: Clone> Cache<V> {
     /// What is kept for the instance, for the computation of another one.
     pub fn read(&self, inst: &Instance) -> Option<V> {
         self.lock().kept.read(inst).cloned()
+    }
+
+    /// Whether it is kept, and was asked for with these very sets.
+    pub fn knows(&self, inst: &Instance) -> bool {
+        self.lock().kept.knows(inst)
     }
 
     /// What is kept for the instance, for a request.

@@ -332,7 +332,7 @@ fn offer_more(rt: &Shared, job: &mut Job) {
 pub fn help(rt: &Shared, mut job: Box<Job>, quantum: u32) -> Option<Work> {
     let mut turns = 0;
     loop {
-        if streamlog_memory::exceeded() {
+        if rt.is_out_of_memory() {
             // The run stops; the job goes back on the list and is dropped with it.
             rt.memory_stop();
         }

@@ -245,6 +245,14 @@ impl<T: Send + 'static> Batcher<T> {
         }
     }
 
+    /// Has the engines give back the memory that they hold only to be quicker ([`Engine::spare`]).
+    pub fn spare(&self) {
+        [Some(&self.inner.engine), self.inner.fallback.as_ref()]
+            .into_iter()
+            .flatten()
+            .for_each(|e| e.spare());
+    }
+
     /// Keeps a line per batch from now on (`streamlog run --batches`, C28): read with
     /// [`Batcher::view`].
     pub fn keep_view(&self) {

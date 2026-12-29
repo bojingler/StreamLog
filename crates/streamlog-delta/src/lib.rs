@@ -16,6 +16,9 @@
 //! - [`datalog`]: `ext(p)` itself, computed bottom-up through the primitives of a device.
 //! - [`demand`]: when only a part of an instance is computed, and [`restrict`], how: a recursion only for
 //!   the constants that requests name, or that the rules above it bind.
+//! - [`live`]: relations that follow their facts, corrected when some of these come or go, and [`follow`]: which instances are followed so
+//!   from one set to the next.
+//! - [`elements`]: the tables that calls of `member` make of sets, and how two sets differ.
 //! - [`pace`]: what work costs on a device, and where of several it is finished first.
 //! - [`conformance`]: the differential tests that a device must pass against `cpu`.
 //!
@@ -30,8 +33,12 @@ pub mod cores;
 pub mod datalog;
 pub mod demand;
 pub mod device;
+pub mod elements;
 pub mod engine;
+pub mod follow;
+mod indexed;
 pub mod kernels;
+pub mod live;
 mod matrix;
 pub mod pace;
 pub mod parallel;
@@ -40,6 +47,7 @@ pub mod request;
 pub mod restrict;
 mod shelf;
 pub mod tuples;
+mod walk;
 
 pub use batcher::{Batcher, Delivery, Policy};
 pub use columnar::{ColumnEngine, Dictionary};
@@ -49,6 +57,7 @@ pub use device::{Cpu, Device, Multiplier, Products, Together, WithProduct};
 pub use engine::{
     Cache, Claim, Claimed, Computed, Engine, Instance, InstanceRules, Instances, Kept, RowEngine, Rows,
 };
+pub use follow::Follow;
 pub use pace::{Pace, Trials, Work};
 pub use parallel::{Host, Launcher, Parallel};
 pub use queued::Queued;
