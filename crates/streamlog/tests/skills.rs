@@ -138,6 +138,7 @@ fn every_program_in_the_guides_passes_the_checker_and_shows_its_events() {
     let guides = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/guides");
     let mut files = Vec::new();
     markdown_files(&guides, &mut files);
+    files.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../README.md"));
     files.sort();
     let dir = scratch("guides");
     let mut programs = 0;

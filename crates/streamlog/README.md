@@ -1,8 +1,8 @@
 # streamlog
 
-The command line of [StreamLog](https://github.com/bojingler/StreamLog), a concurrent logic language in the tradition
-of the Fifth Generation project and its language KL1: tasks that communicate over channels, logic variables,
-encapsulated search, and bulk queries that may run on a GPU.
+The command line of [StreamLog](https://github.com/bojingler/StreamLog), a small language in which rules decide and tasks act: logic as in Prolog
+and Datalog, asked by concurrent tasks that talk over channels, in the tradition of the Fifth Generation project and its language KL1. It is
+for study, teaching and experiment; [what for, and what not](https://github.com/bojingler/StreamLog#what-it-is-good-for-and-what-not).
 
 ```
 cargo install streamlog --version 1.0.0-beta.14

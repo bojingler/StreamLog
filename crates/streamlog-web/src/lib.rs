@@ -1,6 +1,6 @@
 //! StreamLog in the browser: the front end, the checker and the reference machine, built
 //! for WebAssembly so that a program can be checked and run without installing anything
-//! (`web/`, README, *In the browser*).
+//! (`web/`; `docs/running.md`, *In the browser*).
 //!
 //! Three calls, each the counterpart of a command of the command line, with its text and
 //! its exit status: [`check`] (`streamlog check`), [`run`] (`streamlog ref run`) and

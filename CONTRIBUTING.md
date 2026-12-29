@@ -49,7 +49,7 @@ cargo test --workspace
 - `unsafe` stays in the four crates that have it (`streamlog-devices`, `streamlog-memory`, `streamlog-signal`,
   `streamlog-web`).
 - A new behaviour has a test that fails without it, and the texts that describe it change with it: README, `docs/`, the skills
-  in `.claude/skills/`. The README says more under [*Building and testing*](README.md#building-and-testing).
+  in `.claude/skills/`. [`docs/building.md`](docs/building.md) says more.
 - The records of the [compatibility corpus](corpus/README.md) are never edited. If one of them fails, the change is wrong.
 
 Your contribution comes under the license of the project, [MIT](LICENSE).

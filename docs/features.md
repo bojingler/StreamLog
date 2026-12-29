@@ -211,4 +211,4 @@ checks), queries and runs that pause at a budget of steps and go on, live runs t
 the inputs offered to them and can be inspected task by task between calls, with their
 counters when they stop, the reference machine one named transition at a time, every
 interleaving, tests, and a transcript you can watch. The Claude Code plugin of this
-repository teaches an assistant to use it (README, *Claude Code*).
+repository teaches an assistant to use it ([`claude-code.md`](claude-code.md)).

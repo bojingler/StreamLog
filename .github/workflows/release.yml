@@ -1,7 +1,7 @@
 # Release binaries: the `streamlog` command line built for Linux (x86-64 and ARM), macOS
 # (Apple silicon) and Windows (x86-64), each checked on an example and packed with the
 # license notices and a SHA-256 checksum, and the browser page with its WebAssembly module
-# (README, "Release binaries" and "In the browser").
+# (docs/building.md, "Release binaries", and docs/running.md, "In the browser").
 #
 # It runs when a tag `v*` is pushed, and by hand (workflow_dispatch). It only builds: the
 # packages are kept as artifacts of the run. Making a GitHub release of them, and attaching

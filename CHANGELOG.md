@@ -21,6 +21,16 @@ the commit message and in this file as it stood at that commit.
 **The answers about knowledge that changes a little are corrected, not computed again; a set that is built or changed is not copied any more; a question computes only what it needs of a recursion below
 it; and recursion on a GPU waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
 
+#### Documents
+
+- **The README says what StreamLog is for, and what not**, how it compares with what else there is, and that the proofs are about the language and not about the code. It follows an assessment by
+  an agent that was given nothing but the address of this repository, and it is a quarter as long. What stood in it is in pages of its own: [what works](docs/status.md), [speed](docs/speed.md),
+  [running programs](docs/running.md), [building and testing](docs/building.md), [Claude Code](docs/claude-code.md) and [what lies where](docs/layout.md). Its example is tested like those of the guides.
+- [`docs/speed.md`](docs/speed.md) names those who used bit matrices for the same questions before (RecStep, 2018), newer numbers of others (SRDatalog, 2026), and what SICStus Prolog
+  publishes for the naive reverse: more than three times ours.
+- Corrected: the table of what works said that Theorems 4 and 5 for v0.13 need hypotheses of their own. They have needed only the standing ones of §4 since they were proved so
+  ([`proofs/README.md`](proofs/README.md)).
+
 #### Fixed
 
 - **Bulk queries could miss rows where a rule names a number beyond the 32 bits of a device.** Such numbers have no place on a device, so the CPU computes the relation. In these three cases

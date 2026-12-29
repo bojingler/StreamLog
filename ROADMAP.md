@@ -2,7 +2,7 @@
 
 This page says where StreamLog is going: from the first beta to `1.0.0`, and what comes after
 it. It also says what the alpha releases opened and what they leave. What exists today is in the
-status table of [`README.md`](README.md); what has been done, with its results and
+status table of [`docs/status.md`](docs/status.md); what has been done, with its results and
 measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page when it is
 done.
 
@@ -14,7 +14,7 @@ the finding goes to `spec/ERRATA.md`.
 
 ## Where StreamLog comes from
 
-StreamLog continues the KL1 line of the Fifth Generation project (README, *Lineage*). That
+StreamLog continues the KL1 line of the Fifth Generation project (README, *Why*). That
 project built three lines of machines, and each stands for something an application does:
 
 | The project's machine | What an application does | In StreamLog |
@@ -93,7 +93,7 @@ suites.
 - **Works today.** Search over declared data and tables, for the first answer or for all of
   them, spread over idle workers; unification with the occurs check; symbolic work on
   terms. Map colouring finds its first colouring and all six; naive reverse runs at
-  23 M LIPS on one core of an M4 Max; the derivative of a polynomial is four clauses. Exact
+  92 M LIPS on one core of an M4 Max; the derivative of a polynomial is four clauses. Exact
   integers and rationals, comparisons, lists of any element type, patterns in clause
   heads, a standard library, and queries asked at a prompt (`streamlog query`). Negated
   calls and the aggregates `count`, `sum`, `min` and `max` of specification v0.12, on both
@@ -381,7 +381,7 @@ v0.11 type parameters, rationals and qualified names; v0.9 the built-in predicat
 The specification puts two things before any further language feature: an executable
 semantics, and checked proofs of the static substitution layer (§6, *Priority*). Both
 exist: the reference machine checks configuration typing after every transition, and the
-static layer is proved in Lean (README, *Status*). So by the specification's own rule the
+static layer is proved in Lean ([`docs/status.md`](docs/status.md)). So by the specification's own rule the
 language may grow. Since Beta it grows by **conservative extensions** only: every program accepted
 before is still accepted and keeps its meaning, and a new form begins where the text is no program
 today (§1.1, *What a later version may take*). The rules that made the foundation trustworthy stay:
@@ -435,7 +435,7 @@ What 0.2 leaves:
   tree-sitter. Listing
   the editor extension in a marketplace is a publication, still to decide; the browser
   page is on the web since 2026-12-17 (<https://bojingler.github.io/StreamLog/>).
-- **Engines** (README, *Speed*), moved with those of 0.3 by the owner's decision
+- **Engines** ([`docs/speed.md`](docs/speed.md)), moved with those of 0.3 by the owner's decision
   at the 0.3.0 round into the beta period (*Beta*, *Engines that scale*), and built there: the hand-over of parts
   on many workers, a tree of a million tasks that hardly loses beyond eight workers any more, a naive reverse as fast under
   Windows as under Linux, and closures on all threads of a large machine (CHANGELOG, `1.0.0-beta.3` and `1.0.0-beta.5`).
@@ -586,7 +586,7 @@ None of this changes the language. In this order:
    the network, and the proofs of Theorems 4 and 5 without extra hypotheses.
 2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
    work. They say what the optimizations gain, and which of them are worth doing. Done on 2026-12-25 for the
-   first of them (README, *Speed*); each further one is timed when it is built.
+   first of them ([`docs/speed.md`](docs/speed.md)); each further one is timed when it is built.
 3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
 4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
    with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it. It is on crates.io since `1.0.0-beta.11` (*Decided*, item 46).
@@ -641,7 +641,7 @@ machine reaches 1 G bottom-up: `ext(p)` of recursive predicates over public grap
 as the README counts it, a head row that a rule derives before the rows already known are removed. **It does, since
 `1.0.0-beta.5`** (2026-12-25): reachability in the Gnutella network of August 2002 takes 2.1 billion inferences, each made by
 itself, at 6.1 G a second on the 128 threads of a Threadripper under Linux and 4.5 G under Windows; and in a mesh the 16
-threads of an M4 Max make 3.5 G (README, *Speed*). It was the cores and not the largest NVIDIA GPU: joins of tables on an
+threads of an M4 Max make 3.5 G ([`docs/speed.md`](docs/speed.md)). It was the cores and not the largest NVIDIA GPU: joins of tables on an
 RTX 5090 come to 533 M. Top-down, where an inference is
 a call in a search, which is what the 1980s counted, one machine passes the billion too, since `1.0.0-beta.7`: 3.6 G on the 128
 threads of the Threadripper under Windows, 3.4 G under Linux, and 1.0 G on the sixteen cores of the M4 Max, each task alone on a worker. Products of bit matrices count the inferences of the joins they

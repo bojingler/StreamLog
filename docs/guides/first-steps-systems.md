@@ -432,6 +432,6 @@ way: `kv-server.kl1` shows how to take a line apart.
 - The [other guides](README.md), if you know Prolog, KL1, Datalog or an actor language, and
   your friends do not.
 - [Highlighting](../../editors/vscode/README.md) for Visual Studio Code, and
-  [skills and a workspace server](../../README.md#claude-code) for Claude Code.
+  [skills and a workspace server](../claude-code.md) for Claude Code.
 - [The specification](../../spec/foundation_specification.md), which decides every question
   that these pages leave open.
