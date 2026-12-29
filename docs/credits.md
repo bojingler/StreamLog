@@ -1,0 +1,71 @@
+# Whose work this rests on
+
+Little in StreamLog is new by itself. This page names the work of others: *built on* where we follow it directly, *inspired by*
+where we took up an idea and went our own way, and *earlier work* where we learned only afterwards that others had published it.
+Methods from the textbooks are named with a source. No code of others is in this repository; the software that a build or a check uses is in
+[`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt).
+
+Something missing, or credited wrongly? Please [say so](https://github.com/bojingler/StreamLog/issues/new/choose): it is a mistake like any
+other here.
+
+## The language
+
+- **KL1 and its machines.** The names, the look of the second syntax, clauses that guard and commit, and the programme of reasoning, coordinating and knowing come from ICOT's
+  Fifth Generation project: K. Ueda and T. Chikayama,
+  [Design of the Kernel Language for the Parallel Inference Machine](https://www.uedalab.jp/AITEC_ICOT_ARCHIVES/ICOT/Museum/TRTM/TR/tr0589.html) (ICOT TR-589, 1990). More of its
+  sources are in the [roadmap](../ROADMAP.md#sources).
+- **Modes for a concurrent logic language.** K. Ueda and M. Morita, [Moded Flat GHC and Its Message-Oriented Implementation Technique](https://www.ueda.info.waseda.ac.jp/~ueda/pub/ngc94.pdf)
+  (New Generation Computing 13, 1994).
+- **Search closed inside a concurrent program.** S. Janson and S. Haridi, Programming Paradigms of the Andorra Kernel Language (1991); C. Schulte and G. Smolka,
+  [Encapsulated Search for Higher-order Concurrent Constraint Programming](https://www.ps.uni-saarland.de/Publications/documents/SS_ilps94.pdf) (1994), for Oz.
+- **What rules mean.** The least model that bulk queries compute is that of M. van Emden and R. Kowalski, The Semantics of Predicate Logic as a Programming Language (Journal of the
+  ACM, 1976).
+
+## Relations that follow their facts
+
+When a set changes by a few elements, what was computed for the one before is corrected ([*From one set to the next*](device-abi.md), `live.rs`, `walk.rs`, `follow.rs`).
+
+- **Built on:** B. Motik, Y. Nenov, R. Piro and I. Horrocks,
+  [Maintenance of Datalog Materialisations Revisited](https://www.cs.ox.ac.uk/boris.motik/pubs/mnph19maintenance-revisited.pdf) (Artificial Intelligence 269, 2019). It sets the known algorithms side by side,
+  counting, delete and rederive, and backward/forward, for rules with recursion and stratified negation, and says where each is weak. Our choice among them began there.
+- **Built on:** A. Gupta, I. S. Mumick and V. S. Subrahmanian, [Maintaining Views Incrementally](https://researchr.org/publication/GuptaMS93) (SIGMOD 1993). Both ways that `live.rs` takes are
+  theirs: rules without recursion count the derivations of a row, and rules with recursion delete and rederive.
+- **Inspired by:** the [Backward/Forward algorithm](https://ojs.aaai.org/index.php/AAAI/article/view/9409/9268) of Motik, Nenov, Piro and Horrocks (AAAI 2015), which looks for another derivation before it deletes;
+  P. Hu, B. Motik and I. Horrocks, [Optimised Maintenance of Datalog Materialisations](https://arxiv.org/abs/1711.03987) (AAAI 2018), which joins counting with both; and M. Budiu and others,
+  [DBSP](https://www.vldb.org/pvldb/vol16/p1601-budiu.pdf) (PVLDB 16), a general theory of incremental queries. We follow none of the three directly. Where delete and rederive would delete far too much, in
+  closures, a form of our own corrects what each key reaches (`walk.rs`); we don't know whether somebody has published it.
+
+## Bulk queries
+
+- **Semi-naive evaluation**, the known method for recursion, as in F. Bancilhon and R. Ramakrishnan,
+  [An Amateur's Introduction to Recursive Query Processing Strategies](https://minds.wisc.edu/items/f190c1ee-0ef0-4605-afec-5c700ae9bcf4) (SIGMOD 1986).
+- **Computing only what a question asks for** (`restrict.rs`): inspired by magic sets, F. Bancilhon, D. Maier, Y. Sagiv and J. D. Ullman,
+  [Magic Sets and Other Strange Ways to Implement Logic Programs](https://doi.org/10.1145/6012.15399) (PODS 1986). We rewrite only a few forms of recursion.
+- **Closures and the same generation as products of bit matrices** (`matrix.rs`): earlier work on the same two questions is by Z. Fan, J. Zhu, Z. Zhang, A. Albarghouthi, P. Koutris and J. Patel,
+  [Scaling-Up In-Memory Datalog Processing: Observations and Techniques](https://arxiv.org/abs/1812.03975) (2018), the paper on RecStep.
+- **Datalog on a GPU.** The questions and graphs of our table are those of Y. Sun, A. R. Shovon, T. Gilray, K. Micinski and S. Kumar,
+  [Optimizing Datalog for the GPU](https://arxiv.org/abs/2311.02206), the paper on GPUlog, and so are the numbers given there for GPUlog and Soufflé. SRDatalog is from Y. Sun, K. Qi, T. Gilray, S. Kumar and K. Micinski,
+  [Scaling Worst-Case Optimal Datalog to GPUs](https://arxiv.org/abs/2604.20073) (2026).
+- **Merging and sorting on a GPU** (`kernels.rs`, `parallel.rs`): to cut a merge into equal parts by a search is inspired by the merge path of O. Green, R. McColl and D. A. Bader,
+  [GPU Merge Path](https://doi.org/10.1145/2304576.2304621) (ICS 2012); to sort digit by digit with counts for each block is the known method, as in N. Satish, M. Harris and M. Garland,
+  [Designing Efficient Sorting Algorithms for Manycore GPUs](https://doi.org/10.1109/IPDPS.2009.5161005) (IPDPS 2009).
+- **The graphs** are from J. Leskovec and A. Krevl, [SNAP Datasets: Stanford Large Network Dataset Collection](https://snap.stanford.edu/data/) (2014), and from the
+  [SuiteSparse Matrix Collection](https://sparse.tamu.edu/).
+
+## The runtime
+
+- **The engine for search** (`streamlog-pim/src/engine.rs`) keeps the arguments of a call in registers, undoes bindings with a trail and leaves no choice point where the first argument decides. It is
+  inspired by D. H. D. Warren, [An Abstract Prolog Instruction Set](https://www.sri.com/publication/cyber-formal-methods-pubs/an-abstract-prolog-instruction-set/) (SRI Technical Note 309, 1983).
+- **Several workers in one search** (`orpar.rs`): inspired by the or-parallel Prologs, among them Muse (K. Ali and R. Karlsson,
+  [The Muse Approach to OR-Parallel Prolog](https://doi.org/10.1007/BF01407834), 1990) and Aurora (E. Lusk, D. H. D. Warren, S. Haridi and others, The Aurora Or-parallel Prolog System, 1990).
+- **Work stealing** (`lanes.rs`): inspired by R. Blumofe and C. Leiserson, Scheduling Multithreaded Computations by Work Stealing (Journal of the ACM, 1999).
+- **A set that nobody reads any more becomes the next one** (`sole.rs`, `sets.rs`): earlier work is in the very line that StreamLog continues. The implementations of KL1 marked references that could be reused at once:
+  T. Chikayama and Y. Kimura, [Multiple Reference Management in Flat GHC](https://bibtex.github.io/ICLP-1987-ChikayamaK87.html) (ICLP 1987). For functional languages it is in S. Ullrich and L. de Moura,
+  [Counting Immutable Beans](https://arxiv.org/abs/1908.05647) (IFL 2019), and in A. Reinking, N. Xie, L. de Moura and D. Leijen,
+  [Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/) (PLDI 2021).
+- **Classics:** strongly connected components after R. Tarjan (1972), and the division of large integers after D. Knuth, The Art of Computer Programming, volume 2 (Algorithm D).
+
+## Checking it
+
+- **The proofs** are written in [Lean 4](https://lean-lang.org/).
+- **The wake protocol** is checked with [loom](https://github.com/tokio-rs/loom), which explores the interleavings of threads.

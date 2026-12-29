@@ -28,6 +28,8 @@ it; and recursion on a GPU waits for the GPU three times in a round instead of t
   [running programs](docs/running.md), [building and testing](docs/building.md), [Claude Code](docs/claude-code.md) and [what lies where](docs/layout.md). Its example is tested like those of the guides.
 - [`docs/speed.md`](docs/speed.md) names those who used bit matrices for the same questions before (RecStep, 2018), newer numbers of others (SRDatalog, 2026), and what SICStus Prolog
   publishes for the naive reverse: more than three times ours.
+- [**Whose work this rests on**](docs/credits.md) is new: the papers and systems that StreamLog uses, and what it took from each. Among them Motik, Nenov, Piro and Horrocks, and Gupta, Mumick and
+  Subrahmanian, for the relations that follow their facts.
 - Corrected: the table of what works said that Theorems 4 and 5 for v0.13 need hypotheses of their own. They have needed only the standing ones of §4 since they were proved so
   ([`proofs/README.md`](proofs/README.md)).
 

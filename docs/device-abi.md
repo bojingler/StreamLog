@@ -149,7 +149,8 @@ at most: after enough of them it is computed whole, and kept for all.
 What a program asked about the last sets it mostly asks about the next (since `1.0.0-beta.14`). If two instances of a predicate in a row have needed the whole, the next one with
 about as many facts, half as many to twice as many, begins with it. It is then counted what is asked of it, and if parts would have done, the one after it begins with parts again.
 
-**From one set to the next** (since `1.0.0-beta.14`, `follow.rs`, `live.rs`). Knowledge that a program adds to or takes from is one set value after the other, and each is mostly the
+**From one set to the next** (since `1.0.0-beta.14`, `follow.rs`, `live.rs`). The algorithms are those of Gupta, Mumick and
+Subrahmanian (1993), chosen after Motik, Nenov, Piro and Horrocks (2019); [*Whose work this rests on*](credits.md#relations-that-follow-their-facts) has the references. Knowledge that a program adds to or takes from is one set value after the other, and each is mostly the
 last one but for a few elements. From the fifth such set in a row on, the engine does not compute the instance: it holds the relations of the last set and corrects them.
 This is done on the host, whatever the device is, and a batch whose requests are all answered so does not reach the device.
 

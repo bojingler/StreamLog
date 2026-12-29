@@ -25,6 +25,9 @@
 //!
 //! That a value is not named twice in the store does not say that nobody else holds the set: another task, a message or the
 //! bulk engine may. That is for the count of its references to say, when the elements are taken.
+//!
+//! The implementations of KL1 had the same aim with a mark on every reference, kept while the program ran (Chikayama and Kimura,
+//! *Multiple Reference Management in Flat GHC*, 1987); `docs/credits.md` has the references.
 
 use crate::code::PredIx;
 use crate::ops::{Asked, Callee, Operand, Step, each_operand};

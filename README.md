@@ -197,8 +197,11 @@ Each in a line; [`docs/features.md`](docs/features.md) describes them in detail:
 | look something up | [`docs/syntax.md`](docs/syntax.md), normative for what the specification leaves open |
 | build and test it, or find your way in the source | [`docs/building.md`](docs/building.md), [`docs/layout.md`](docs/layout.md) |
 | know what exactly is proved | [`proofs/README.md`](proofs/README.md) |
+| know whose ideas it rests on | [`docs/credits.md`](docs/credits.md) |
 
 ## How it was made
+
+Little in it is new by itself: [`docs/credits.md`](docs/credits.md) names the work of others that it rests on, and says what was taken from whom.
 
 The specification is its author's. The code, the proofs and the documents were written by Claude, Anthropic's model, on the author's decisions: that is what
 the line at the top means. We know of no review by an outside expert yet. So don't take our word for it: the specification, the tests, the proofs and the

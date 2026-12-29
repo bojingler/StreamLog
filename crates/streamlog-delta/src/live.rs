@@ -16,6 +16,9 @@
 //! Then each of them that the rows that are left still derive comes back, and with it what follows from it (*delete and
 //! rederive*: Gupta, Mumick and Subrahmanian, 1993). What comes in is followed as in any evaluation.
 //!
+//! Counting is theirs too. Which of the known algorithms to take, and where each is weak, we have from Motik, Nenov, Piro and Horrocks,
+//! *Maintenance of Datalog Materialisations Revisited* (2019); `docs/credits.md` has the references.
+//!
 //! **Closures.** A recursion over two columns that keeps one of them, and whose steps do not read it, has a form of its own ([`crate::walk`]): for
 //! each value of that column it holds what is reached from there, and only the values are searched again that lose something.
 //!
