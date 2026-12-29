@@ -19,7 +19,18 @@ the commit message and in this file as it stood at that commit.
 ### `1.0.0-beta.14`
 
 **A question about a changing relation computes only what it needs of a recursion below it, and recursion on a GPU waits for the GPU three times in a round instead of
-twenty.** Nothing changed in the language, and no answer changed.
+twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
+
+#### Fixed
+
+- **Bulk queries could miss rows where a rule names a number beyond the 32 bits of a device.** Such numbers have no place on a device, so the CPU computes the relation. In these three cases
+  the device passed over the rule instead, and its rows were missing, with `cores`, the default, as on a GPU:
+  - the number is the result of a computation: `five(X) :- t(X), X * 1000000000 = 5000000000`, since `0.3.0`;
+  - or a sum: `5000000000 = sum{Y | u(Y)}`, since `0.3.0`;
+  - or it stands in the head of a clause of a recursive predicate over a set, and the query asks for it: `link(E, 3000000000, 5) :- member(pair(_, 5), E)` and `@gpu all(Y : link(E, 3000000000, Y))`, since
+    `1.0.0-beta.13`.
+
+  Numbers beyond 32 bits in the facts, and results that a variable takes, were not concerned, nor were `--device rows`, `all` and the reference machine.
 
 #### Changed
 

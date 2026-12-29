@@ -45,8 +45,9 @@
 //! them, holds ranks. A variable takes the kind of the columns it occurs in, which typing
 //! makes one; rules in which it would take two are refused. The numbers from −2³¹ to
 //! 2³¹ − 2 have codes (2³² − 1 is `NONE`); a table or a head with a number outside them is an
-//! error, and the evaluation goes to the CPU, by terms, as on any other error. A constant
-//! outside them in a body atom matches no row, and a test against one is decided at once.
+//! error, and the evaluation goes to the CPU, by terms, as on any other error. So is a constant outside them that a computation or
+//! a sum is to give: that may be so, and the device could not tell. In a body atom such a constant matches no row, and a test
+//! against one is decided at once.
 //!
 //! **By components.** The derived predicates are evaluated by the strongly connected
 //! components of their dependency graph (`p` depends on `q` if a rule for `p` has an atom
@@ -1639,11 +1640,13 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
                 let (left, right) = (operand(&atom.args[0])?, operand(&atom.args[1])?);
                 let out = match &atom.args[2] {
                     Slot::Var(v) => HeadSlot::Var(*v),
-                    // A number outside the codes is no result of a computation on the device.
-                    Slot::Const(c) => match coding.code(Kind::Int, c)? {
-                        Some(code) => HeadSlot::Code(code),
-                        None => continue 'rules,
-                    },
+                    // The result may well be that number: then the device cannot tell, and the CPU has to.
+                    Slot::Const(c) => HeadSlot::Code(coding.code(Kind::Int, c)?.ok_or_else(|| {
+                        format!(
+                            "a computation of a rule of `{}` is to give `{c}`, which has no code on the device",
+                            rule.head.pred
+                        )
+                    })?),
                 };
                 let at = steps.len().checked_sub(1).ok_or("a computation before every atom")?;
                 posts.push(Post::Compute(Compute { op, left, right, out, at }));
@@ -1744,6 +1747,13 @@ fn compile(rules: &Rules, coding: &Coding) -> Res<Vec<Compiled>> {
                         Slot::Var(v) => HeadSlot::Var(*v),
                         Slot::Const(c) => match coding.code(kind, c)? {
                             Some(code) => HeadSlot::Code(code),
+                            // A sum may well be that number: then the device cannot tell, and the CPU has to.
+                            None if a.op == SUM => {
+                                return Err(format!(
+                                    "a sum of a rule of `{}` is to be `{c}`, which has no code on the device",
+                                    rule.head.pred
+                                ));
+                            }
                             // A value no row and no count has: the rule derives nothing.
                             None => continue 'rules,
                         },

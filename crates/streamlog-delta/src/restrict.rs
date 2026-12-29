@@ -540,6 +540,15 @@ pub fn restrict(
         return Err(Whole::Always);
     }
     let needed = reached(&rules.rules, root);
+    // A number that a column cannot hold, in a head: to compute the whole fails on the device, and the CPU does it. A part whose rules never come
+    // to this head would only lack the row.
+    let without_code = |atom: &Atom| {
+        let mut slots = atom.args.iter().enumerate();
+        slots.any(|(j, slot)| matches!(slot, Slot::Const(c) if !has_code(rules, &atom.pred, j, c)))
+    };
+    if rules.rules.iter().any(|r| needed.contains(&r.head.pred) && without_code(&r.head)) {
+        return Err(Whole::Always);
+    }
     let mut net = Net::default();
     rules.rules.iter().filter(|r| needed.contains(&r.head.pred)).for_each(|r| net.add(r.clone()));
     let mut out = Rules { rules: Vec::new(), wanted: None, ..rules.clone() };

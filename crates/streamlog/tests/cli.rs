@@ -2201,3 +2201,47 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
         );
     }
 }
+
+/// Numbers beyond the 32 bits of a device, where a rule names one: as the result of a computation, as a sum, in a head. What a device cannot
+/// tell the CPU computes, and the answers are those of the reference machine. (Until 1.0.0-beta.13 the device passed over such rules: no row.)
+#[test]
+fn a_number_beyond_the_codes_of_a_device_is_left_to_the_cpu() {
+    let links =
+        (0..360).filter(|n| n % 9 != 8).map(|n| format!("({n}, {})", n + 1)).collect::<Vec<_>>().join(", ");
+    let file = program(
+        "beyond.kl1",
+        &format!(
+            ":- ext out : ch(set(int)).
+:- table t(-int) = {{(-1), (0), (5)}}.
+:- table u(-int) = {{(1), (2000000000), (2000000001), (999999998)}}.
+:- table edge(-int, -int) = {{{links}}}.
+:- pred least(-int).
+least(X) :- t(X), int::sub(X, -2147483648, 2147483647).
+:- pred five(-int).
+five(X) :- t(X), int::mul(X, 1000000000, 5000000000).
+:- pred all_of(-int).
+all_of(X) :- u(X), 5000000000 = sum{{Y | u(Y)}}.
+:- pred five_of(+set(int), -int).
+five_of(E, X) :- member(X, E), int::mul(X, 1000000000, 5000000000).
+:- pred sum_of(+set(int), -int).
+sum_of(E, X) :- member(X, E), 5000000000 = sum{{Y | member(Y, E)}}.
+:- pred path(+set(pair(int, int)), -int, -int).
+path(E, X, Y) :- member(pair(X, Y), E).
+path(E, 3000000000, 5) :- member(pair(_, 5), E).
+path(E, X, Y) :- member(pair(X, Z), E), path(E, Z, Y).
+main :- T = tabled all(X : t(X)), U = tabled all(X : u(X)), E = tabled all(pair(X, Y) : edge(X, Y)),
+    A = @gpu all(X : least(X)), out ! A, B = @gpu all(X : five(X)), out ! B, C = @gpu all(X : all_of(X)), out ! C,
+    D = @gpu all(X : five_of(T, X)), out ! D, F = @gpu all(X : sum_of(U, X)), out ! F,
+    G = @gpu all(Y : path(E, 3000000000, Y)), out ! G.
+"
+        ),
+    );
+    let all = "out!{1,999999998,2000000000,2000000001}\n";
+    let expected = format!("out!{{-1}}\nout!{{5}}\n{all}out!{{5}}\n{all}out!{{5}}\n");
+    let reference = run(&["ref", "run"], &file, &[], "");
+    assert_eq!((reference.status, &reference.stdout), (0, &expected), "{}", reference.stderr);
+    for device in available() {
+        let ran = run(&["run"], &file, &["--device", &device], "");
+        assert_eq!((ran.status, &ran.stdout), (0, &expected), "{device}: {}", ran.stderr);
+    }
+}

@@ -42,7 +42,7 @@ holds the number `n` itself, as the element `n + 2³¹`, instead of a code: nume
 the elements is the order of the numbers, which is the canonical order of `int`, so every
 primitive works on them as on codes, and a number needs no rank. The numbers from −2³¹ to
 2³¹ − 2 have elements (`NONE` is not one); a table or a rule head with a number outside
-them is evaluated on the CPU instead, with a diagnostic. Columns of every other type,
+them, and a rule in which a computation or a sum is to give one (`5000000000 = X * 1000`), is evaluated on the CPU instead, with a diagnostic. Columns of every other type,
 `rat` and type parameters among them, hold codes. A variable of a rule takes the kind of
 the columns it occurs in; rules in which it would take both are evaluated on the CPU. The
 batches of `@gpu all` read the extensions of the load, and a relation instance that the device
