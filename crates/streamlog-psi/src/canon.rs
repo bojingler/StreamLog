@@ -107,7 +107,7 @@ impl Mapper for Renamer {
             Term::Ctor(c, args) => Term::Ctor(c.clone(), args.iter().map(|a| self.term(a)).collect()),
             Term::Tup(args) => Term::Tup(args.iter().map(|a| self.term(a)).collect()),
             Term::Asc(b) => Term::Asc(Box::new((self.term(&b.0), b.1.clone()))),
-            Term::Set(elems) => Term::Set(elems.iter().map(|e| self.term(e)).collect()),
+            Term::Set(elems) => Term::Set(elems.iter().map(|e| self.term(e)).collect::<Vec<_>>().into()),
             Term::Int(_) | Term::Rat(_) | Term::Str(_) => t.clone(),
         }
     }

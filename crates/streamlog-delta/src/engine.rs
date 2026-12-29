@@ -158,7 +158,7 @@ pub struct Kept<V> {
 struct Held<V> {
     value: V,
     /// Per argument, the sets that asked for the instance with it.
-    askers: Vec<Vec<std::sync::Weak<[Term]>>>,
+    askers: Vec<Vec<std::sync::Weak<Vec<Term>>>>,
     /// Of an instance kept aside, its size.
     aside: Option<usize>,
     /// When it was read last, by the clock.
@@ -167,7 +167,7 @@ struct Held<V> {
 
 /// Whether the entry was asked for with the sets of `inst` themselves.
 fn known<V>((key, held): (&Instance, &Held<V>), inst: &Instance) -> bool {
-    let same = |(askers, v): (&Vec<std::sync::Weak<[Term]>>, &Term)| match v {
+    let same = |(askers, v): (&Vec<std::sync::Weak<Vec<Term>>>, &Term)| match v {
         Term::Set(set) => askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))),
         _ => false,
     };
@@ -239,7 +239,7 @@ impl<V> Kept<V> {
             .collect();
         let copies = vs
             .iter()
-            .map(|v| if let Term::Set(set) = v { Term::Set(Arc::from(&set[..])) } else { v.clone() });
+            .map(|v| if let Term::Set(set) = v { Term::Set(Arc::new(set.to_vec())) } else { v.clone() });
         self.clock += 1;
         let held = Held { value, askers, aside, read: self.clock };
         self.entries.insert((p.clone(), copies.collect()), held);

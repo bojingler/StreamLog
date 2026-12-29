@@ -15,6 +15,7 @@
 use crate::Integer;
 use crate::ids::Symbol;
 use crate::rat::Number;
+use crate::sets::{self, Elems};
 use crate::term::{Ctor, Mode, Term, Ty, canon_cmp};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -185,7 +186,7 @@ pub enum Completions {
     /// One, for a single `−` position.
     One(Term),
     /// Those of `member`: the elements of its set, one completion each.
-    Elements(Arc<[Term]>),
+    Elements(Elems),
 }
 
 /// What an arithmetic built-in or a comparison gives for two small integers ([`Builtin::small`]).
@@ -352,19 +353,12 @@ impl Builtin {
                 Some(x) => one(Term::Int(x)),
                 None => none(),
             },
-            (Op::Insert, [v, Term::Set(s)]) => match s.binary_search_by(|e| canon_cmp(e, v)) {
-                Ok(_) => one(Term::Set(s.clone())),
-                Err(at) => {
-                    let mut elems = Vec::with_capacity(s.len() + 1);
-                    elems.extend_from_slice(&s[..at]);
-                    elems.push(v.clone());
-                    elems.extend_from_slice(&s[at..]);
-                    one(Term::Set(Arc::from(elems)))
-                }
-            },
-            (Op::Union, [Term::Set(x), Term::Set(y)]) => one(merge(x, y, true, true, true)),
-            (Op::Inter, [Term::Set(x), Term::Set(y)]) => one(merge(x, y, false, true, false)),
-            (Op::Diff, [Term::Set(x), Term::Set(y)]) => one(merge(x, y, true, false, false)),
+            (Op::Insert, [v, Term::Set(s)]) => one(Term::Set(sets::insert(v.clone(), s.clone()))),
+            (Op::Union, [Term::Set(x), Term::Set(y)]) => one(Term::Set(sets::union(x.clone(), y.clone()))),
+            (Op::Inter, [Term::Set(x), Term::Set(y)]) => {
+                one(Term::Set(Arc::new(sets::merge(x, y, [false, true, false]))))
+            }
+            (Op::Diff, [Term::Set(x), Term::Set(y)]) => one(Term::Set(sets::diff(x.clone(), y))),
             (Op::Card, [Term::Set(s)]) => one(Term::Int(count(s.len()))),
             (Op::Min, [Term::Set(s)]) => match s.first() {
                 Some(v) => one(v.clone()),
@@ -404,6 +398,37 @@ impl Builtin {
             _ => Err(shape()),
         }
     }
+
+    /// The `+` positions, a bit for each, whose set the value may be made of ([`Builtin::complete_with`]): those of
+    /// an operation that mostly changes a few elements of a set.
+    pub fn changes(&self) -> u8 {
+        match self.op {
+            Op::Insert => 0b10,
+            Op::Union => 0b11,
+            Op::Diff => 0b01,
+            _ => 0,
+        }
+    }
+
+    /// The same as [`Builtin::complete`], but the inputs are handed over: of a set that nobody else holds, the
+    /// elements become those of the value, and none is copied.
+    pub fn complete_with(&self, inputs: &mut [Term]) -> Result<Completions, String> {
+        let take = |t: &mut Term| std::mem::replace(t, Term::Int(Integer::ZERO));
+        // The elements, which the input does not hold any more.
+        let set = |t: &mut Term| {
+            let Term::Set(set) = &*t else { return Elems::default() };
+            let set = set.clone();
+            take(t);
+            set
+        };
+        let value = match (self.op, &mut *inputs) {
+            (Op::Insert, [v, s @ Term::Set(_)]) => sets::insert(take(v), set(s)),
+            (Op::Union, [x @ Term::Set(_), y @ Term::Set(_)]) => sets::union(set(x), set(y)),
+            (Op::Diff, [x @ Term::Set(_), Term::Set(y)]) => sets::diff(set(x), y),
+            _ => return self.complete(inputs),
+        };
+        Ok(Completions::One(Term::Set(value)))
+    }
 }
 
 /// The constant `nil` and the constructor `cons` of the prelude type `list` (§1.9), with
@@ -431,44 +456,6 @@ fn count(n: usize) -> Integer {
 /// outside every string, so the built-ins that take one have no completion there.
 fn index(i: &Integer) -> Option<usize> {
     i.small().and_then(|i| usize::try_from(i).ok())
-}
-
-/// One pass over two ascending sets without duplicates: keeps the elements only in the
-/// first, those in both, and those only in the second, as the flags say. The result is
-/// ascending and has no duplicates, so it is a set value as it stands (§1.3).
-fn merge(x: &[Term], y: &[Term], left: bool, both: bool, right: bool) -> Term {
-    let (mut i, mut j) = (0, 0);
-    let mut out = Vec::new();
-    while i < x.len() && j < y.len() {
-        match canon_cmp(&x[i], &y[j]) {
-            Ordering::Less => {
-                if left {
-                    out.push(x[i].clone());
-                }
-                i += 1;
-            }
-            Ordering::Greater => {
-                if right {
-                    out.push(y[j].clone());
-                }
-                j += 1;
-            }
-            Ordering::Equal => {
-                if both {
-                    out.push(x[i].clone());
-                }
-                i += 1;
-                j += 1;
-            }
-        }
-    }
-    if left {
-        out.extend_from_slice(&x[i..]);
-    }
-    if right {
-        out.extend_from_slice(&y[j..]);
-    }
-    Term::Set(Arc::from(out))
 }
 
 #[cfg(test)]

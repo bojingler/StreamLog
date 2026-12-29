@@ -190,6 +190,9 @@ pub enum Op {
     /// A functional built-in or a test. The value goes to the destination, if there is one; else the last
     /// argument is unified with it.
     Builtin(&'static Builtin, Box<[Arg]>, Option<Dst>),
+    /// The same for one that changes a set. Last the arguments of which nothing reads the value any more, a bit for each:
+    /// the new set may take their elements (`sole`). An operation of its own, so that all others do not ask.
+    Change(&'static Builtin, Box<[Arg]>, Option<Dst>, u8),
     /// A comparison, and a sum, a difference or a product whose value goes to the destination: the
     /// same as [`Op::Builtin`], in a few instructions if both are small integers.
     Compare(IntOp, [Arg; 2], &'static Builtin),
@@ -311,7 +314,7 @@ type V = usize;
 
 /// A term of a clause, its variables resolved.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-enum Tree {
+pub enum Tree {
     Var(V),
     Closed(Term),
     Ctor(Ctor, Vec<Tree>),
@@ -319,7 +322,7 @@ enum Tree {
 
 /// An operand while registers and slots are not given out yet.
 #[derive(Clone, Debug)]
-enum Operand {
+pub enum Operand {
     Var(V),
     /// A variable that nothing has bound yet.
     New(V),
@@ -328,20 +331,20 @@ enum Operand {
 }
 
 #[derive(Clone, Debug)]
-enum Piece {
+pub enum Piece {
     First(V),
     Same(Operand),
 }
 
 #[derive(Debug)]
-struct Asked {
-    callee: Callee,
-    args: Vec<Operand>,
+pub struct Asked {
+    pub callee: Callee,
+    pub args: Vec<Operand>,
     ground: u64,
 }
 
 #[derive(Debug)]
-enum Step {
+pub enum Step {
     Move(V, Operand),
     Take(Operand, u32, Vec<Piece>),
     Match { of: Operand, term: Tree, ctor: u32, parts: Vec<Piece>, check: bool, ground: bool },
@@ -629,7 +632,7 @@ pub fn in_mask(modes: &[Mode]) -> u64 {
 
 /// How an operation uses a variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Use {
+pub enum Use {
     /// It puts something there that was unknown before.
     Put,
     Read,
@@ -654,7 +657,7 @@ fn pieces(parts: &[Piece], f: &mut impl FnMut(V, Use)) {
 }
 
 /// Every variable that the step uses.
-fn each_operand(step: &Step, f: &mut impl FnMut(V, Use)) {
+pub fn each_operand(step: &Step, f: &mut impl FnMut(V, Use)) {
     match step {
         Step::Move(v, from) => {
             operand(from, f);
@@ -924,7 +927,7 @@ impl Writing<'_, '_> {
         call
     }
 
-    fn step(&mut self, step: &Step, last: bool) -> Option<Op> {
+    fn step(&mut self, step: &Step, spent: u8, last: bool) -> Option<Op> {
         Some(match step {
             Step::Move(v, f) => match self.homes.dst(*v) {
                 Dst::Nowhere => return None,
@@ -952,6 +955,7 @@ impl Writing<'_, '_> {
                 match (b.int_op(), &*args, out) {
                     (Some(op), [x, y], None) if b.kind == Kind::Test => Op::Compare(op, [*x, *y], b),
                     (Some(op), [x, y], Some(to)) => Op::Compute(op, [*x, *y], to, b),
+                    _ if spent != 0 => Op::Change(b, args, out, spent),
                     _ => Op::Builtin(b, args, out),
                 }
             }
@@ -969,8 +973,17 @@ impl Writing<'_, '_> {
     }
 }
 
-/// Compiles the clause, and says how many registers it uses.
-pub fn clause(c: &mut Compiler, clause: &PureClause, modes: &[Mode]) -> Result<(ClauseCode, u32), String> {
+/// A clause whose variables are numbered and whose equations are sorted out, and which is no code yet.
+#[derive(Debug)]
+pub struct Read {
+    pub steps: Vec<Step>,
+    /// How many variables it has, the parameters first.
+    pub vars: usize,
+    guard: Option<(u32, u32)>,
+}
+
+/// Reads the clause.
+pub fn read(c: &Compiler, clause: &PureClause, modes: &[Mode]) -> Result<Read, String> {
     let mut reading = Reading {
         c,
         names: HashMap::new(),
@@ -983,21 +996,26 @@ pub fn clause(c: &mut Compiler, clause: &PureClause, modes: &[Mode]) -> Result<(
         let v = reading.bind(y);
         (reading.known[v], reading.ground[v]) = (true, *mode == Mode::In);
     }
-    let params = clause.params.len();
     let guard = guard(&reading, &clause.body)?;
     reading.goal(&clause.body)?;
-    let (steps, vars) = (reading.steps, reading.known.len());
-    let test = test(c, &steps, params);
-    let ins: Vec<bool> = modes.iter().map(|m| *m == Mode::In).collect();
-    let homes = Homes::new(&steps, &ins, vars);
+    Ok(Read { steps: reading.steps, vars: reading.known.len(), guard })
+}
+
+/// Compiles the clause, and says how many registers it uses. `ins`: for each parameter whether it is `+`; `spent`: for each
+/// step the arguments whose values it may take.
+pub fn clause(c: &mut Compiler, read: &Read, ins: &[bool], spent: &[u8]) -> (ClauseCode, u32) {
+    let Read { steps, vars, guard } = read;
+    let params = ins.len();
+    let test = test(c, steps, params);
+    let homes = Homes::new(steps, ins, *vars);
     let slots = homes.slots;
     let regs = homes.free.iter().copied().max().unwrap_or(0);
     let kept: Vec<Op> =
         (0..params).filter_map(|v| Some(Op::Keep(v as u32, homes.slot[v]?))).filter(|_| slots > 0).collect();
     let mut writing = Writing { c, homes, chunk: 0, regs, built: HashMap::new() };
     let mut ops = kept;
-    for (i, step) in steps.iter().enumerate() {
-        ops.extend(writing.step(step, i + 1 == steps.len()));
+    for (i, (step, spent)) in steps.iter().zip(spent).enumerate() {
+        ops.extend(writing.step(step, *spent, i + 1 == steps.len()));
     }
     let regs = writing.regs;
     if !matches!(ops.last(), Some(Op::Last(_))) {
@@ -1006,7 +1024,7 @@ pub fn clause(c: &mut Compiler, clause: &PureClause, modes: &[Mode]) -> Result<(
     let ground = steps.iter().rev().find_map(asked).map_or(0, |call| call.ground);
     early(c, &mut ops, ground);
     let at = c.push_ops(ops);
-    Ok((ClauseCode { at, slots, guard, test }, regs))
+    (ClauseCode { at, slots, guard: *guard, test }, regs)
 }
 
 /// A clause that ends with a call and then an equation `x = c(…)`, as `app(xs, ys, zs) :- xs = cons(x, t) . app(t, ys, r) .
@@ -1061,6 +1079,7 @@ fn puts_into(op: &Op, reg: u32) -> bool {
     let to = Dst::Reg(reg);
     match op {
         Op::Move(dst, _) | Op::Compute(_, _, dst, _) | Op::Builtin(_, _, Some(dst)) => *dst == to,
+        Op::Change(_, _, Some(dst), _) => *dst == to,
         Op::Take { parts, .. } | Op::Match { parts, .. } => parts.contains(&Part::First(to)),
         _ => false,
     }
@@ -1263,7 +1282,7 @@ pub fn each_name(op: &Op, f: &mut impl FnMut(Named)) {
             sides.iter().for_each(|a| arg(*a, f));
             dst(*to, f);
         }
-        Op::Builtin(_, args, out) => {
+        Op::Builtin(_, args, out) | Op::Change(_, args, out, _) => {
             args.iter().for_each(|a| arg(*a, f));
             out.iter().for_each(|to| dst(*to, f));
         }

@@ -22,7 +22,7 @@
 use crate::engine::Instance;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Elems, Symbol, Term};
 
 /// Whether an engine that computes instances on its device may compute a part of one. The answers are the
 /// same.
@@ -266,7 +266,7 @@ struct Known<S, F> {
 type Address = (Symbol, Vec<usize>);
 
 struct Share<S, F> {
-    sets: Vec<Weak<[Term]>>,
+    sets: Vec<Weak<Vec<Term>>>,
     facts: usize,
     parts: Shared<Parts<S, F>>,
 }
@@ -297,7 +297,7 @@ impl<S, F> Default for Shares<S, F> {
 }
 
 /// The sets of an instance; `None` if one of its values is none.
-fn sets(inst: &Instance) -> Option<Vec<&Arc<[Term]>>> {
+fn sets(inst: &Instance) -> Option<Vec<&Elems>> {
     inst.1.iter().map(|v| if let Term::Set(set) = v { Some(set) } else { None }).collect()
 }
 
@@ -307,7 +307,7 @@ pub(crate) fn facts(inst: &Instance) -> usize {
 }
 
 /// An instance as somebody remembers it who does not hold its sets.
-pub(crate) struct Remembered(Symbol, Vec<Weak<[Term]>>);
+pub(crate) struct Remembered(Symbol, Vec<Weak<Vec<Term>>>);
 
 impl Remembered {
     /// `None` if one of the values of the instance is no set.
@@ -322,7 +322,7 @@ impl Remembered {
     }
 }
 
-fn address(p: &Symbol, sets: &[&Arc<[Term]>]) -> Address {
+fn address(p: &Symbol, sets: &[&Elems]) -> Address {
     (p.clone(), sets.iter().map(|set| Arc::as_ptr(set).cast::<Term>().addr()).collect())
 }
 

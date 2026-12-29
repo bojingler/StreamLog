@@ -453,7 +453,7 @@ mod tests {
     /// task finds nothing of it.
     #[test]
     fn an_ended_task_leaves_nothing_but_room() {
-        let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
+        let held: streamlog_core::Elems = vec![Term::int(1), Term::int(2)].into();
         let mut task = new_task(7, 3);
         let cell = task.store.value(Term::Set(held.clone()));
         task.store.cells = vec![cell, int(5)];
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(ROOM.with(|room| room.borrow().capacity()), 0);
         enter(0);
 
-        let held: std::sync::Arc<[Term]> = vec![Term::int(1), Term::int(2)].into();
+        let held: streamlog_core::Elems = vec![Term::int(1), Term::int(2)].into();
         let mut store = store::Store::default();
         store.cells = Vec::with_capacity(50_000);
         let cell = store.value(Term::Set(held.clone()));

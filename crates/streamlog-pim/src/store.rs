@@ -29,7 +29,7 @@
 //! the newest choice point goes away itself, and the mark of an older one is recorded on the
 //! trail like a binding (see `mark`).
 
-use crate::code::{CTerm, Code, TermId};
+use crate::code::{CTerm, Code, NodeId, TermId};
 use crate::lanes;
 use crate::ops::{Arg, Dst, Part};
 use std::collections::{HashMap, HashSet};
@@ -469,6 +469,65 @@ impl Store {
         }
         self.trail.truncate(trail as usize);
         all
+    }
+
+    /// Which of the arguments that `spent` names are sets at a place that nothing names which these nodes will read, each
+    /// in its frame, nor those after it in its body. To find out may not take as long as to copy the sets: then the
+    /// answer is none, and for small ones it is not worth a look.
+    pub fn unread(
+        &self,
+        code: &Code,
+        (args, base): (&[Arg], u32),
+        mut spent: u8,
+        later: impl Iterator<Item = (NodeId, u32)>,
+    ) -> u8 {
+        const SMALL: usize = 16;
+        let mut size = 0;
+        let mut places: Vec<Option<u32>> = vec![None; args.len()];
+        for (i, a) in args.iter().enumerate() {
+            let Content::Val(place) = self.read(code, *a, &[], base).see() else { continue };
+            places[i] = Some(place);
+            if let (1, Term::Set(set)) = (spent >> i & 1, &self.vals[place as usize]) {
+                size = size.max(set.len());
+            }
+        }
+        if size < SMALL {
+            return 0;
+        }
+        let mut steps = size / 4;
+        let mut met = Met::new(steps);
+        let mut todo: Vec<Cell> = Vec::new();
+        for (node, base) in later {
+            let live = &code.live[node as usize];
+            if live.len() > steps {
+                return 0;
+            }
+            todo.extend(live.iter().map(|slot| Cell::to(base + slot)));
+            while let Some(t) = todo.pop() {
+                let Some(left) = steps.checked_sub(1) else { return 0 };
+                steps = left;
+                match t.see() {
+                    Content::Ref(cell) => todo.push(self.cells[cell as usize]),
+                    Content::Code(id, base) | Content::Ground(id, base) => match code.term(id) {
+                        CTerm::Slot(slot) => todo.push(self.cells[base.wrapping_add(*slot) as usize]),
+                        CTerm::Ctor(_, args) if !met.again(|| (id, base)) => {
+                            todo.extend(args.iter().map(|a| Cell::code(*a, base)));
+                        }
+                        CTerm::Ctor(..) | CTerm::Ground(_) | CTerm::Closed(..) => {}
+                    },
+                    Content::Val(place) => {
+                        for i in (0..args.len()).filter(|i| places[*i] == Some(place)) {
+                            spent &= !(1 << i);
+                        }
+                        if spent == 0 {
+                            return 0;
+                        }
+                    }
+                    Content::Unbound | Content::Int(_) | Content::Cap(_) => {}
+                }
+            }
+        }
+        spent
     }
 
     /// Follows the bindings of a cell until it is an unbound variable or has a shape.

@@ -13,7 +13,7 @@ use crate::engine::{self, Found, Search};
 use crate::groups::{self, Group};
 use crate::holders::{Occ, names_in};
 use crate::lanes;
-use crate::ops::Callee;
+use crate::ops::{self, Callee};
 use crate::orpar::{self, Kind};
 use crate::path::Path;
 use crate::rt::{Message, Shared, Stop, lock};
@@ -302,7 +302,13 @@ impl Task {
             }
         }
         if self.search.is_none() {
-            if let Some(holds) = engine::at_once(code, &mut self.store, query, self.base) {
+            let (node, base, frames) = (self.node, self.base, &self.frames);
+            let unread = |store: &Store, args: &[ops::Arg], spent| {
+                let CProc::Once(_, next) = code.node(node) else { return 0 };
+                let later = frames.iter().map(|f| (f.ret, f.base)).chain([(*next, base)]);
+                store.unread(code, (args, base), spent, later)
+            };
+            if let Some(holds) = engine::at_once(code, &mut self.store, query, base, unread) {
                 return Some(Ok(holds));
             }
         }

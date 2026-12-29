@@ -311,7 +311,7 @@ fn operations(preds: &str, pred: &str) -> Vec<String> {
                 Op::Unify(a, b) => format!(" {} is {}", arg(a), arg(b)),
                 Op::Compare(op, sides, _) => format!(" {op:?}({})", args(sides)),
                 Op::Compute(op, sides, to, _) => format!(" {op:?}({}){}", args(sides), dst(to)),
-                Op::Builtin(b, list, to) => {
+                Op::Builtin(b, list, to) | Op::Change(b, list, to, _) => {
                     format!(" {}({}){}", b.name, args(list), to.as_ref().map(dst).unwrap_or_default())
                 }
                 Op::Call(call) => format!(" call({})", args(&call.args)),

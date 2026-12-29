@@ -904,6 +904,11 @@ Arithmetic never wraps around. A result that does not fit in the memory the run 
 a huge integer or string, ends the run with a resource stop (status 5, `--max-memory`),
 never with a wrong value.
 
+A set value never changes. `streamlog run` makes the new set of `set::insert`, `set::union` and `set::diff` out of the old one all the same if nothing in the program reads
+that again: neither the clause or the procedure, nor what a search comes back to, another task, a message or a kept relation. So a set that is built one element after the other
+costs a search for the place and a move for each. If the old set is read again it is copied, once; so it is where a procedure passes its set to a predicate of the program that changes it, instead of
+asking the built-in itself.
+
 ## Operators and lists
 
 Arithmetic, comparisons and lists have a notation in both syntaxes. It is syntax and

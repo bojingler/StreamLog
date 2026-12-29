@@ -3,6 +3,7 @@
 use crate::Integer;
 use crate::ids::{Name, Symbol, Var};
 use crate::rat::{Number, Rational};
+use crate::sets::Elems;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -288,7 +289,7 @@ pub enum Term {
     End(Name, Pole),
     /// A set value: ascending in `≺`, without duplicates, elements name-free values.
     /// Construct with [`Term::set`].
-    Set(Arc<[Term]>),
+    Set(Elems),
     /// The internal tuple constructor `tup` of §3.4. Never written in a program.
     Tup(Args),
     /// A type ascription `(t : τ)` (§1.3). It exists only in the annotated view of a program

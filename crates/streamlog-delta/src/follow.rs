@@ -25,7 +25,7 @@ use crate::request::{Answer, Arg, Request};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Elems, Symbol, Term};
 
 /// Whether an engine follows the sets that a predicate is asked about. The answers are the same.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,7 +180,7 @@ struct Line {
     cost: Cost,
     now: Cost,
     /// Sets before the last ones.
-    recent: Vec<Vec<Weak<[Term]>>>,
+    recent: Vec<Vec<Weak<Vec<Term>>>>,
     turn: u64,
     /// One for each way of asking.
     followed: Vec<Followed>,
@@ -222,12 +222,12 @@ pub(crate) struct Followers {
 }
 
 /// The sets of an instance; `None` if one of its values is none.
-fn sets(inst: &Instance) -> Option<Vec<&Arc<[Term]>>> {
+fn sets(inst: &Instance) -> Option<Vec<&Elems>> {
     inst.1.iter().map(|v| if let Term::Set(set) = v { Some(set) } else { None }).collect()
 }
 
 /// Which of the sets are equal: the rules of an instance make one relation of these.
-fn equal(sets: &[&Arc<[Term]>]) -> Vec<bool> {
+fn equal(sets: &[&Elems]) -> Vec<bool> {
     let pairs = (0..sets.len()).flat_map(|i| (0..i).map(move |j| (i, j)));
     pairs.map(|(i, j)| difference(sets[i], sets[j], 0).is_some()).collect()
 }
@@ -413,7 +413,7 @@ impl Line {
     /// Whether these are among the sets before.
     fn had(&self, inst: &Instance) -> bool {
         let Some(sets) = sets(inst) else { return false };
-        let same = |a: &Weak<[Term]>, b: &&Arc<[Term]>| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b));
+        let same = |a: &Weak<Vec<Term>>, b: &&Elems| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b));
         !self.has(inst) && self.recent.iter().any(|old| old.iter().zip(&sets).all(|(a, b)| same(a, b)))
     }
 
@@ -534,7 +534,7 @@ impl Line {
             // A clause reads no other sets than those passed to it (§3.6).
             let tables = made.sets.into_iter().map(|(name, elements)| {
                 let set = sets.iter().position(|set| Arc::ptr_eq(set, &elements.set))?;
-                Some(Table { name, set, elements: Elements { set: Arc::from([]), ..elements } })
+                Some(Table { name, set, elements: Elements { set: Elems::default(), ..elements } })
             });
             let tables = tables.collect::<Option<Vec<_>>>()?;
             let live = match Live::new(&made.rules, limit) {

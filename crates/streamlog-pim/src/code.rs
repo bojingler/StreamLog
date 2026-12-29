@@ -10,11 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 use streamlog_core::{
     Action, Actual, AllKind, Cap, Ctor, DataDecl, Kind, MEMBER, Mode, Name, ParamTy, PredKind, Proc, Program,
-    Query, Rows, Symbol, TaskId, Term, Ty, Var, builtin,
+    PureClause, Query, Rows, Symbol, TaskId, Term, Ty, Var, builtin,
 };
 
 use crate::ops::{self, Arg, At, Callee, ClauseCode, Entry, Head, Named, Op};
 use crate::relations::Relations;
+use crate::sole::{Clause, Sole};
 use crate::store::Cell;
 use streamlog_delta::{
     Answer, ColumnEngine, Computed, Cores, Cpu, Engine, Extensions, Request, RowEngine, Tuples,
@@ -927,17 +928,39 @@ pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, Strin
     let proc_ix = prog.procs.keys().enumerate().map(|(i, q)| (q.clone(), i as ProcIx)).collect();
     let mut c = Compiler { prog, code, pred_ix, proc_ix, scope: Scope::default() };
 
+    // All clauses are read before the first is compiled: what one may do depends on the others.
+    let ins: Vec<Vec<bool>> =
+        prog.preds.values().map(|sig| sig.params.iter().map(|(m, _)| *m == Mode::In).collect()).collect();
+    let mut read: Vec<Vec<ops::Read>> = Vec::with_capacity(ins.len());
     for (p, sig) in &prog.preds {
+        let modes: Vec<Mode> = sig.params.iter().map(|(m, _)| *m).collect();
+        let clauses = match sig.kind {
+            PredKind::Table => None,
+            PredKind::Pred => prog.clauses.get(p),
+        };
+        let clause = |clause: &PureClause| {
+            if clause.params.len() != sig.params.len() {
+                return Err(format!("a clause of `{p}` has the wrong number of parameters"));
+            }
+            ops::read(&c, clause, &modes)
+        };
+        read.push(clauses.into_iter().flatten().map(clause).collect::<Result<_, _>>()?);
+    }
+    let seen = |p: usize| {
+        let (pred, ins) = (p as PredIx, &ins[p]);
+        read[p].iter().map(move |clause| Clause { pred, ins, steps: &clause.steps, vars: clause.vars })
+    };
+    let all: Vec<Clause> = (0..read.len()).flat_map(seen).collect();
+    let sole = Sole::new(&all, &ins);
+
+    for (ix, (p, sig)) in prog.preds.iter().enumerate() {
         let modes: Vec<Mode> = sig.params.iter().map(|(m, _)| *m).collect();
         let (body, entry) = match sig.kind {
             PredKind::Table => (PredBody::Rows(prog.tables.get(p).cloned().unwrap_or_default()), ops::rows()),
             PredKind::Pred => {
                 let from = c.code.clauses.len() as u32;
-                for clause in prog.clauses.get(p).into_iter().flatten() {
-                    if clause.params.len() != sig.params.len() {
-                        return Err(format!("a clause of `{p}` has the wrong number of parameters"));
-                    }
-                    let (clause, registers) = ops::clause(&mut c, clause, &modes)?;
+                for (clause, uses) in read[ix].iter().zip(seen(ix)) {
+                    let (clause, registers) = ops::clause(&mut c, clause, &ins[ix], &sole.spent(uses));
                     c.code.registers = c.code.registers.max(registers);
                     c.code.clauses.push(clause);
                 }
@@ -989,6 +1012,7 @@ pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, Strin
     }
     c.code.live = liveness(&c.code);
     c.code.term_slots = term_slots_read(&c.code);
+    spend(&mut c.code);
     c.code.op_slots = ops::slots_from(&c.code.ops, &c.code.term_slots);
     c.heads();
     Ok(c.code)
@@ -1089,6 +1113,26 @@ fn liveness(code: &Code) -> Vec<Vec<u32>> {
         live.push(slots);
     }
     live
+}
+
+/// Notes which sets a `once` changes that no later node of its body reads ([`Op::Change`]). Whether anything else names
+/// their places, the task sees when it is there (`Task::first`).
+fn spend(code: &mut Code) {
+    let Code { nodes, goals, ops, live, .. } = code;
+    for node in nodes.iter() {
+        let CProc::Once(goal, next) = node else { continue };
+        let op = &mut ops[goals[*goal as usize].at as usize];
+        let Op::Builtin(b, args, None) = op else { continue };
+        let mut spent = 0;
+        for (i, arg) in args.iter().enumerate().filter(|(i, _)| b.changes() >> i & 1 == 1) {
+            if let Arg::Slot(slot) = arg {
+                spent |= u8::from(live[*next as usize].binary_search(slot).is_err()) << i;
+            }
+        }
+        if spent != 0 {
+            *op = Op::Change(b, std::mem::take(args), None, spent);
+        }
+    }
 }
 
 /// The slots a term of the code reads.

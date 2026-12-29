@@ -34,6 +34,7 @@ pub mod query;
 pub mod relations;
 pub mod report;
 pub mod rt;
+mod sole;
 pub mod store;
 pub mod sync;
 mod table;

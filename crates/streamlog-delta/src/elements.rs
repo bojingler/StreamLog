@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 use streamlog_core::threads::in_parts;
-use streamlog_core::{Ctor, Term, Ty, Var, canon_cmp};
+use streamlog_core::{Ctor, Elems, Term, Ty, Var, canon_cmp};
 
 /// The pattern of a call of `member`, its variables numbered as they first occur, from left to
 /// right.
@@ -58,7 +58,7 @@ impl Pattern {
 /// of `S` that match it.
 #[derive(Clone, Debug)]
 pub struct Elements {
-    pub set: Arc<[Term]>,
+    pub set: Elems,
     pub pattern: Pattern,
     /// The types of the variables.
     pub types: Vec<Ty>,
@@ -113,7 +113,7 @@ pub struct Difference {
 }
 
 /// What of the set `old` is not in `new`, and what is new there; `None` if that is more than `most` elements. Both ascend.
-pub fn difference(old: &Arc<[Term]>, new: &Arc<[Term]>, most: usize) -> Option<Difference> {
+pub fn difference(old: &Elems, new: &Elems, most: usize) -> Option<Difference> {
     let mut found = Difference::default();
     if Arc::ptr_eq(old, new) {
         return Some(found);
@@ -158,7 +158,7 @@ mod tests {
             let mut some = || (0..rng.below(20)).map(|_| rng.below(n) as i64).collect::<BTreeSet<i64>>();
             let (old, new) = (some(), some());
             let set = |of: &BTreeSet<i64>| of.iter().map(|x| Term::int(*x)).collect::<Vec<_>>();
-            let (a, b): (Arc<[Term]>, Arc<[Term]>) = (set(&old).into(), set(&new).into());
+            let (a, b): (Elems, Elems) = (set(&old).into(), set(&new).into());
             let gone: BTreeSet<i64> = old.difference(&new).copied().collect();
             let come: BTreeSet<i64> = new.difference(&old).copied().collect();
             let all = gone.len() + come.len();

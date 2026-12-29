@@ -48,11 +48,10 @@ use crate::ops::{Arg, At, CallCode, Callee, ClauseCode, Dst, Entry, NONE, Op, RO
 use crate::store::{Cell, Content, MARK, Pattern, Store};
 use std::cmp::Ordering as Order;
 use std::collections::VecDeque;
-use std::sync::Arc;
 // The standard atomics also in a model-checking build: this counter is no part of the
 // protocol that is checked there.
 use std::sync::atomic::{AtomicU64, Ordering};
-use streamlog_core::{Builtin, Completions, IntOp, Integer, Kind, Mode, Small, Term, canon_cmp};
+use streamlog_core::{Builtin, Completions, Elems, IntOp, Integer, Kind, Mode, Small, Term, canon_cmp};
 
 const NO_KONT: u32 = u32::MAX;
 
@@ -369,10 +368,56 @@ fn completes(
     }
 }
 
+/// The same for [`Op::Change`]. `spent`: the arguments of which nothing reads the value any more, a bit for each, if it stands
+/// at the place `floor` of the table or above.
+fn changes(
+    code: &Code,
+    store: &mut Store,
+    b: &Builtin,
+    (args, out): (&[Arg], Option<Dst>),
+    (spent, floor): (u8, u32),
+    regs: &mut [Cell],
+    base: u32,
+) -> bool {
+    // One of them is the element or the other set, and the last argument may be the value.
+    let [x, y, last @ ..] = args else { return false };
+    let read = |a: &Arg| store.resolve(code, store.read(code, *a, regs, base));
+    let (Some(first), Some(second)) = (read(x), read(y)) else { return false };
+    let mut inputs = [first, second];
+    // The store lets go of what nothing reads any more, once both inputs are there.
+    for (_, a) in [x, y].into_iter().enumerate().filter(|(i, _)| spent >> i & 1 == 1) {
+        if let Content::Val(place) = store.read(code, *a, regs, base).see() {
+            if place >= floor {
+                store.vals[place as usize] = Term::Int(Integer::ZERO);
+            }
+        }
+    }
+    let Ok(Completions::One(v)) = b.complete_with(&mut inputs) else { return false };
+    match (out, last) {
+        (Some(to), _) => {
+            let v = store.value(v);
+            store.put(to, v, regs, base);
+            true
+        }
+        (None, [last]) => {
+            let last = store.read(code, *last, regs, base);
+            store.unify_value(code, last, &v)
+        }
+        _ => false,
+    }
+}
+
 /// The answer to a query that is one functional built-in or test, without a search: whether it holds, its
 /// value then bound for good. `None` for any other query, and where a failing equation could leave
-/// a part of a term bound: that is for a search, which takes bindings back.
-pub fn at_once(code: &Code, store: &mut Store, query: GoalId, base: u32) -> Option<bool> {
+/// a part of a term bound: that is for a search, which takes bindings back. `unread` says which of some arguments stand at
+/// places that nothing reads after the query; it is asked only about sets that the query changes.
+pub fn at_once(
+    code: &Code,
+    store: &mut Store,
+    query: GoalId,
+    base: u32,
+    unread: impl FnOnce(&Store, &[Arg], u8) -> u8,
+) -> Option<bool> {
     let holds = match code.op(code.goal(query).at) {
         Op::Compare(op, [x, y], b) => {
             match store.read(code, *x, &[], base).ints(store.read(code, *y, &[], base)) {
@@ -387,14 +432,35 @@ pub fn at_once(code: &Code, store: &mut Store, query: GoalId, base: u32) -> Opti
             }
             completes(code, store, b, (args, None), &mut [], base)
         }
+        op @ Op::Change(_, _, None, _) => change_at_once(code, store, op, base, unread)?,
         _ => return None,
     };
     count_calls(1);
     Some(holds)
 }
 
+/// [`at_once`] for a set that is made of another one: apart, so that all other queries do not pay for it.
+#[cold]
+#[inline(never)]
+fn change_at_once(
+    code: &Code,
+    store: &mut Store,
+    op: &Op,
+    base: u32,
+    unread: impl FnOnce(&Store, &[Arg], u8) -> u8,
+) -> Option<bool> {
+    let Op::Change(b, args, _, spent) = op else { return None };
+    let last = store.read(code, *args.last()?, &[], base);
+    if matches!(last.see(), Content::Code(..)) {
+        return None;
+    }
+    // If the value is there already the query may fail, and the message about that shows the set as it is.
+    let spent = if store.whole(code, last).is_none() { unread(store, args, *spent) } else { 0 };
+    Some(changes(code, store, b, (args, None), (spent, 0), &mut [], base))
+}
+
 /// The elements of the set value that the term denotes, if it denotes one.
-fn elements(code: &Code, store: &Store, set: Cell) -> Option<Arc<[Term]>> {
+fn elements(code: &Code, store: &Store, set: Cell) -> Option<Elems> {
     match store.whole(code, set)? {
         Term::Set(elems) => Some(elems.clone()),
         _ => None,
@@ -490,6 +556,21 @@ impl Search {
     /// that is deterministic by the first equations of its clauses leaves none.
     pub fn has_alternatives(&self) -> bool {
         !self.choices.is_empty()
+    }
+
+    /// The first place of the table of values that no choice point can return to: backtracking cuts the table back at
+    /// least to here.
+    fn floor(&self) -> u32 {
+        self.choices.back().map_or(self.vals, |c| c.vals)
+    }
+
+    /// [`Op::Change`]: a set that is made of another one. Not a part of the loop in [`Search::go`]: with it there, programs
+    /// without sets took up to 5 % more instructions.
+    #[cold]
+    #[inline(never)]
+    fn change(&self, code: &Code, store: &mut Store, op: &Op, regs: &mut [Cell], base: u32) -> bool {
+        let Op::Change(b, args, out, spent) = op else { unreachable!("asked for a change only") };
+        changes(code, store, b, (args, *out), (*spent, self.floor()), regs, base)
     }
 
     fn pop_choice(&mut self, store: &mut Store) {
@@ -979,6 +1060,13 @@ impl Search {
                         // an equation fails, the search backtracks (S-BUILTIN, §5).
                         *calls += 1;
                         if completes(code, store, b, (args, *out), regs, base) {
+                            continue;
+                        }
+                        break;
+                    }
+                    Op::Change(..) => {
+                        *calls += 1;
+                        if self.change(code, store, op, regs, base) {
                             continue;
                         }
                         break;

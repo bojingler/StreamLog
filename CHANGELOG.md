@@ -43,6 +43,11 @@ waits for the GPU three times in a round instead of twenty.** Nothing changed in
   10,000 nodes, which nodes reach one of five others: 0.2 ms a round instead of 1.2; whether a given one does: 0.2 instead of 1.0; where 30 nodes lead: 0.9 instead of 6.8. Between 5,000 nodes, where most nodes
   reach most others, it is 0.5 instead of 2.1, 0.3 instead of 1.0 and 7 instead of 15. With 100,000 links 2.5 ms instead of 9.9, half of which is the new set itself. Where every change
   concerns most of a relation nothing is gained, and the attempts to find that out cost up to half as much again over the first 40 sets, and less and less after that.
+- **A set that nobody reads any more becomes the next one.** `set::insert`, `set::union` and `set::diff` copied the whole set for each element, and a loop kept every one of them until it ended. Now the
+  elements are taken along, if the program reads the old set nowhere again; it finds that out when it is loaded, and for a task when it gets there. Compared in turn on an Apple M3 Ultra that was in
+  use: a set of 10,000 pairs, one after the other, takes 0.04 s instead of 0.9 and 16 MB instead of 2.8 GB; one of 50,000 pairs 0.7 s instead of 32 and 33 MB instead of 55 GB; `exposure.kl1` with 8,000 rules, whose
+  sets are made of lists, 0.8 s instead of 6.4. Of a set that is asked about, the engine holds the last version to compare it with the next, and there it is copied as before. Programs without
+  sets take the same number of instructions; a loop of very short `once` queries takes 2 % more. In the crate `streamlog-core` a set value holds an `Arc<Vec<Term>>` now instead of an `Arc<[Term]>`.
 - **What is kept for a set is found at once** if a program asks about the same set again, without a look at each of its elements.
 - **A recursion is computed only where the rules above it read it**, if its relation depends on a set. `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` now computes what leads to a
   sensitive node, and not where every node leads; with `X` known, where this one leads. Until now that held for a question to the recursive
