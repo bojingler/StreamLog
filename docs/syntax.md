@@ -2446,7 +2446,8 @@ standard error (*Plans*).
   The counts of calls, spawns and messages are fixed by the program wherever its
   interleavings agree on them; transitions and turns vary with the schedule. A run with
   relation instances adds a line (0.3.37): ``streamlog: relation instances: N computed on
-  the device `d` (D by the dense plan, K only for the constants asked for), M on the CPU``.
+  the device `d` (D by the dense plan, K only for the constants asked for, L from a part of a
+  recursion below), M on the CPU``.
 - **`--inspect <ms>`** (0.3.22): the inspector. Every `<ms>` milliseconds, at least, the
   run is held at its workers' next safe points, standard error gets a line `streamlog:
   inspect after <t> ms: <n> task(s)` and every task that exists, with its status, where

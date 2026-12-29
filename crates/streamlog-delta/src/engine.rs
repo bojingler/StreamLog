@@ -59,6 +59,8 @@ pub struct Computed {
     pub dense: usize,
     /// Of those on the device, the ones of which only the rows that requests asked for were computed ([`crate::demand`]).
     pub in_part: usize,
+    /// Of those on the device, the ones that read only a part of a recursion below them, which was computed for that.
+    pub through: usize,
     /// On the CPU, by the machine that runs the program.
     pub on_cpu: usize,
 }
@@ -70,6 +72,7 @@ impl std::ops::Add for Computed {
             on_device: self.on_device + other.on_device,
             dense: self.dense + other.dense,
             in_part: self.in_part + other.in_part,
+            through: self.through + other.through,
             on_cpu: self.on_cpu + other.on_cpu,
         }
     }
@@ -121,6 +124,8 @@ pub struct InstanceRules {
     /// The known instances, each with the predicate of the rules that stands for it, in the
     /// order in which `known` was asked about them.
     pub given: Vec<(Symbol, Instance)>,
+    /// The predicates of the rules whose extensions belong to the load: they are not computed in part.
+    pub at_load: BTreeSet<Symbol>,
 }
 
 /// What is kept for relation instances `p[V̄]` (`ext(p)(V̄)`, a store on a device), for as

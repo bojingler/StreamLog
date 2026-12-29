@@ -14,7 +14,8 @@
 //! - [`parallel`]: the primitives built from those kernels, over the launcher of a GPU
 //!   API; and the launcher that runs the kernels on the host.
 //! - [`datalog`]: `ext(p)` itself, computed bottom-up through the primitives of a device.
-//! - [`demand`]: a recursion computed only for the constants that requests name.
+//! - [`demand`]: when only a part of an instance is computed, and [`restrict`], how: a recursion only for
+//!   the constants that requests name, or that the rules above it bind.
 //! - [`pace`]: what work costs on a device, and where of several it is finished first.
 //! - [`conformance`]: the differential tests that a device must pass against `cpu`.
 //!
@@ -36,6 +37,7 @@ pub mod pace;
 pub mod parallel;
 pub mod queued;
 pub mod request;
+pub mod restrict;
 mod shelf;
 pub mod tuples;
 

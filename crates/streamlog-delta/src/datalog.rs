@@ -2156,7 +2156,8 @@ fn run(
     let mut evaluation = Evaluation::default();
     let compiled = compile(rules, coding)?;
     let derived: Vec<Symbol> = rules.derived().cloned().collect();
-    let components = components(&derived, &compiled);
+    let reads = compiled.iter().flat_map(|rule| rule.steps.iter().map(|step| (&rule.head, &step.pred)));
+    let components = components(&derived, reads);
     // The rules of each component, and the relations outside it that they read, found once:
     // a long chain of predicates has as many components, and looking through every rule
     // for each of them took time in the square of its length.
@@ -2571,20 +2572,24 @@ impl<D: Device> Place for Held<'_, D> {
 
 /// A strongly connected component of the derived predicates: its predicates, and the
 /// components (earlier in the list) that its rules read.
-struct Component {
-    preds: Vec<Symbol>,
-    after: Vec<usize>,
+pub(crate) struct Component {
+    pub preds: Vec<Symbol>,
+    pub after: Vec<usize>,
 }
 
 /// The components of the dependency graph, each after every component it depends on
 /// (Tarjan's algorithm, which completes a component only after those it reaches; written
-/// without recursion, so a long chain of predicates cannot exhaust the stack).
-fn components(derived: &[Symbol], compiled: &[Compiled]) -> Vec<Component> {
+/// without recursion, so a long chain of predicates cannot exhaust the stack). `reads` has the head of
+/// each rule with every predicate of its body.
+pub(crate) fn components<'a>(
+    derived: &[Symbol],
+    reads: impl Iterator<Item = (&'a Symbol, &'a Symbol)>,
+) -> Vec<Component> {
     let index: BTreeMap<&Symbol, usize> = derived.iter().enumerate().map(|(i, p)| (p, i)).collect();
     let mut edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); derived.len()];
-    for rule in compiled {
-        if let Some(h) = index.get(&rule.head) {
-            edges[*h].extend(rule.steps.iter().filter_map(|step| index.get(&step.pred).copied()));
+    for (head, read) in reads {
+        if let (Some(h), Some(r)) = (index.get(head), index.get(read)) {
+            edges[*h].insert(*r);
         }
     }
     let next: Vec<Vec<usize>> = edges.into_iter().map(|e| e.into_iter().collect()).collect();

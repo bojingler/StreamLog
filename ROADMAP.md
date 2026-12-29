@@ -616,9 +616,10 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
 - *Recursions that keep an argument.* Built and timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
   argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns, and
   several that call each other.
-- *Only what is asked for.* Built (`1.0.0-beta.13`): a query on a relation that depends on a set, and that names a constant, computes the
-  rows with this constant only, where the recursion has one of the usual forms. Still to do: queries on a predicate that calls the recursive
-  one, `tabled all`, and the general case, in which the constants asked for grow with the recursion. What is computed at load stays whole
+- *Only what is asked for.* Built: a query on a relation that depends on a set, and that names a constant, computes the
+  rows with this constant only, where the recursion has one of the usual forms (`1.0.0-beta.13`); so does a query on a predicate that calls the recursive
+  one, for the values that its rules read, and what was asked about the last sets is expected of the next (`1.0.0-beta.14`). Still to
+  do: `tabled all`, and the general case, in which the constants asked for grow with the recursion. What is computed at load stays whole
   (*Decided*, item 48).
 - *The parallel runtime.* Built and timed: the hand-over of parts on up to 128 workers, a
   search that gives back the frames it cannot reach, and tasks that are worked off branch by branch without

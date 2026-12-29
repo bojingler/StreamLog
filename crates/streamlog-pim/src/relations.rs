@@ -292,7 +292,9 @@ impl Relations {
         let named = |inst: &Instance| (names[inst].clone(), inst.clone());
         let others = graph.keys().filter(|inst| *inst != root && self.shared.contains(&inst.0));
         let made = [root].into_iter().chain(others).map(named).collect();
-        Ok(InstanceRules { rules, made, given: given.iter().map(named).collect() })
+        let at_load = names.iter().filter(|(inst, _)| inst.1.is_empty()).map(|(_, name)| name.clone());
+        let at_load = at_load.collect();
+        Ok(InstanceRules { rules, made, given: given.iter().map(named).collect(), at_load })
     }
 
     fn rel(&self, q: &Symbol) -> Result<&Rel, String> {

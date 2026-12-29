@@ -2172,11 +2172,11 @@ fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_pl
         &["--device", "cores", "--counters"],
         large,
         trace,
-        "6 computed on the device `cores` (3 by the dense plan, 0 only for the constants asked for), 0 on the CPU",
+        "6 computed on the device `cores` (3 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 on the CPU",
     );
     let small = "net?run(8, 16, 20, 4, 1)\n";
     let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";
-    let on_cores = "8 computed on the device `cores` (4 by the dense plan, 0 only for the constants asked for), 0 on the CPU";
+    let on_cores = "8 computed on the device `cores` (4 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 on the CPU";
     counted(&["--counters"], small, trace, on_cores);
     counted(&["--device", "cores", "--counters"], small, trace, on_cores);
     let on_rows = run(&["run"], file, &["--device", "rows"], small);

@@ -375,8 +375,8 @@ fn xpu_evaluates_each_batch_on_one_member_and_survives_a_failing_member() {
 }
 
 /// Questions that name a constant, on graphs large enough for that alone to be computed (`streamlog_delta::demand`):
-/// the closure by a step before it and by one behind it, and a recursion of both kinds with three columns. Every device
-/// gives the rows of the definition, and has computed parts.
+/// the closure by a step before it and by one behind it, a recursion of both kinds with three columns, and a rule above
+/// that. Every device gives the rows of the definition, and has computed parts.
 #[test]
 fn a_question_about_a_constant_gives_the_same_on_every_device() {
     use streamlog_delta::{Arg, Request, RowEngine};
@@ -391,13 +391,15 @@ fn a_question_about_a_constant_gives_the_same_on_every_device() {
         walk(S, X, Y, 0) :- member(pair(X, Y), S).
         walk(S, X, Z, 1) :- walk(S, X, Y, 0), member(pair(Y, Z), S).
         walk(S, X, Z, C) :- member(pair(X, Y), S), walk(S, Y, Z, C).
+        :- pred ends(+set(pair(int, int)), -int, -int).
+        ends(S, X, C) :- walk(S, X, Y, C), member(pair(Y, Z), S), Z < 1.
         :- ext out : ch(int).
         main :- _A = @gpu all(Y : down({}, {}, 1, Y)), _B = @gpu all(Y : reach({}, 1, Y)),
-            _C = @gpu all(Y : walk({}, 1, Y, _)), out ! 0.
+            _C = @gpu all(Y : walk({}, 1, Y, _)), _D = @gpu all(X : ends({}, X, 1)), out ! 0.
         ";
     let mut prog = streamlog_syntax::load_kl1(source).unwrap_or_else(|d| panic!("{d:?}"));
     streamlog_check::elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}"));
-    let roots = ["down", "reach", "walk"].map(streamlog_core::Symbol::new);
+    let roots = ["down", "reach", "walk", "ends"].map(streamlog_core::Symbol::new);
     let relations = || Some(Arc::new(streamlog_pim::relations::Relations::new(&prog, &roots)) as Arc<_>);
     let value = |text: &str| streamlog_syntax::parse_value(&prog, text).unwrap_or_else(|e| panic!("{e:?}"));
     let rng = &mut Rng::new(29);
@@ -412,14 +414,18 @@ fn a_question_about_a_constant_gives_the_same_on_every_device() {
         let links = pairs(&|x, y| format!("pair({x}, {y})"));
         let to = pairs(&|x, l| format!("pair({x}, \"n{l}\")"));
         let from = pairs(&|l, y| format!("pair(\"n{l}\", {y})"));
-        for k in 0..12 {
-            let (sets, pred, columns) =
-                [(vec![&to, &from], "down", 2), (vec![&links], "reach", 2), (vec![&links], "walk", 3)][k % 3]
-                    .clone();
+        for k in 0..15 {
+            let (sets, pred, columns) = [
+                (vec![&links], "ends", 2),
+                (vec![&to, &from], "down", 2),
+                (vec![&links], "reach", 2),
+                (vec![&links], "walk", 3),
+            ][k % 4]
+                .clone();
             let first = sets.len();
             let mut args: Vec<Arg> = sets.into_iter().map(|set| Arg::Const(set.clone())).collect();
             args.extend((first..first + columns).map(Arg::Var));
-            args[first + k % 2] = Arg::Const(value(&rng.below(n).to_string()));
+            args[first + (k + k / 4) % 2] = Arg::Const(value(&rng.below(n).to_string()));
             let project = (0..args.len()).filter(|j| args[*j] == Arg::Var(*j)).collect();
             questions.push(Request { pred: streamlog_core::Symbol::new(pred), args, project });
         }
@@ -438,5 +444,7 @@ fn a_question_about_a_constant_gives_the_same_on_every_device() {
         let computed = engine.instances_computed();
         eprintln!("`{device}`: {computed:?}");
         assert!(computed.in_part > 15 && computed.on_cpu == 0, "`{device}`: {computed:?}");
+        // About the third graph the last two say that `walk` will be needed whole.
+        assert!(computed.through >= 2, "`{device}`: {computed:?}");
     }
 }

@@ -746,6 +746,12 @@ fn a_part_that_fits_answers_where_the_whole_does_not() {
         assert_eq!(rows(&engine, &[one(&s, name, 0)]), [199 - i]);
     }
     assert_eq!((engine.instances_computed().in_part, engine.instances_kept()), (191, 0));
+    // Nor is it for the next sets, unless they are asked for as many names at once.
+    let sets: Vec<Term> = (0..4).map(|_| long_chain(&prog)).collect();
+    for s in &sets {
+        assert_eq!(rows(&engine, &[one(s, &names[0], 0)]), [199]);
+    }
+    assert_eq!((engine.instances_computed().in_part, engine.instances_kept()), (195, 0));
     // All of them were asked for, and that is an error: the engine that stands in computes them.
     let all = Request { args: vec![Arg::Const(s.clone()), Arg::Var(1), Arg::Var(2)], ..one(&s, "n000", 0) };
     let why = engine.evaluate(&[all]).unwrap_err();
@@ -757,7 +763,7 @@ fn a_part_that_fits_answers_where_the_whole_does_not() {
 #[test]
 fn an_answer_does_not_depend_on_which_parts_are_there() {
     let prog = program(SOURCE);
-    let mut in_part = 0;
+    let (mut in_part, mut through) = (0, 0);
     for seed in 0..6 {
         let rng = &mut Rng::new(seed);
         let (on_cpu, _) = engine_on(Cpu, &prog);
@@ -767,15 +773,25 @@ fn an_answer_does_not_depend_on_which_parts_are_there() {
         let reference = RowEngine::new(Default::default()).with_instances(Some(Arc::new(relations(&prog))));
         let of = [60, 90, 150][rng.below(3)];
         let name = |rng: &mut Rng| format!("n{:03}", rng.below(of));
-        let graphs: Vec<Term> = (0..3)
-            .map(|_| {
-                let pairs: Vec<_> = (0..130 + rng.below(100)).map(|_| (name(rng), name(rng))).collect();
-                arcs(&prog, &pairs)
-            })
-            .collect();
-        for step in 0..40 {
+        let graph = |rng: &mut Rng| {
+            let pairs: Vec<_> = (0..130 + rng.below(100)).map(|_| (name(rng), name(rng))).collect();
+            arcs(&prog, &pairs)
+        };
+        let few = |rng: &mut Rng| Term::set((0..1 + rng.below(3)).map(|_| string(&name(rng))).collect());
+        let mut graphs: Vec<Term> = (0..3).map(|_| graph(rng)).collect();
+        for step in 0..50 {
+            // The knowledge changes.
+            if step % 8 == 7 {
+                graphs[rng.below(3)] = graph(rng);
+            }
             let batch: Vec<Request> = (0..1 + rng.below(3) / 2)
                 .map(|_| {
+                    if rng.chance(40) {
+                        // Through a rule above the closure.
+                        let pred = ["from", "lost", "zoned", "both"][rng.below(4)];
+                        let sets = [&graphs[rng.below(3)], &graphs[rng.below(3)], &few(rng), &few(rng)];
+                        return request(rng, pred, sets);
+                    }
                     let mut request = one(&graphs[rng.below(3)], &name(rng), rng.below(2));
                     match rng.below(40) {
                         0 => request.args[1..].clone_from_slice(&[Arg::Var(1), Arg::Var(2)]),
@@ -791,10 +807,12 @@ fn an_answer_does_not_depend_on_which_parts_are_there() {
                 assert_eq!(engine.evaluate(&batch).unwrap(), expected, "seed {seed}, step {step}: {batch:?}");
             }
         }
-        in_part += engines.map(|engine| engine.instances_computed().in_part).iter().sum::<usize>();
+        for computed in engines.map(|engine| engine.instances_computed()) {
+            (in_part, through) = (in_part + computed.in_part, through + computed.through);
+        }
     }
-    eprintln!("{in_part} parts computed");
-    assert!(in_part > 100, "{in_part}");
+    eprintln!("{in_part} parts computed, {through} times a part was enough for the rules above");
+    assert!(in_part > 50 && through > 15, "{in_part}, {through}");
 }
 
 /// Several threads ask at once about one set, for constants and for all.
@@ -822,4 +840,160 @@ fn threads_that_ask_for_parts_at_once_get_their_answers() {
         });
         assert_eq!(engine.instances_kept(), 1, "the whole one");
     }
+}
+
+/// `from`: where the names lead over the arcs.
+fn led(engine: &dyn Engine, s: &Term, names: &[&str]) -> usize {
+    ask(engine, "from", &[s, &Term::set(names.iter().map(|name| string(name)).collect())], 1).len()
+}
+
+/// A question through a rule above the closure computes only the part of it that the rule reads, which nobody takes for the
+/// closure; after some of them the closure is there for all.
+#[test]
+fn a_rule_above_a_closure_reads_a_part_of_it() {
+    let prog = program(SOURCE);
+    let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+    let (s, names) = (long_chain(&prog), long());
+    assert_eq!(led(&engine, &s, &["n150"]), 49);
+    let computed = engine.instances_computed();
+    assert_eq!((computed.on_device, computed.through, computed.in_part), (1, 1, 0));
+    assert_eq!(engine.instances_kept(), 1, "`from`, not `reach`");
+    // For many names a part does not pay.
+    assert_eq!(led(&engine, &s, &["n150", "n170", "nobody"]), 49);
+    assert_eq!((engine.instances_computed().through, engine.instances_kept()), (1, 2));
+    // One end of the arcs, by a constant: the closure is asked for what leads to it.
+    let (engine, counted) = engine_on(Cores::with(3, 1), &prog);
+    let (t, some) = (long_chain(&prog), Term::set(vec![string("n100"), string("n150")]));
+    let to = |t: &Term, name: &str| {
+        let args = vec![Arg::Const(t.clone()), Arg::Const(some.clone()), Arg::Const(string(name))];
+        engine.evaluate(&[Request { pred: Symbol::new("from"), args, project: vec![] }]).unwrap()[0].len()
+    };
+    assert_eq!((to(&t, "n120"), to(&t, "n090"), to(&t, "n199")), (1, 0, 1));
+    let computed = engine.instances_computed();
+    assert_eq!(
+        (computed.on_device, computed.through, computed.in_part, engine.instances_kept()),
+        (3, 3, 3, 0)
+    );
+    assert_eq!(counted.ruled.load(SeqCst), 2, "the third question reads the facts that the second one left");
+    // When the closure is there, the next question reads it.
+    assert_eq!(ask(&engine, "reach", &[&t], 2).len(), 199 * 200 / 2);
+    let (through, shared) = (engine.instances_computed().through, counted.shared.load(SeqCst));
+    assert_eq!(to(&t, "n151"), 1);
+    assert_eq!((engine.instances_computed().through, counted.shared.load(SeqCst)), (through, shared + 1));
+    // Once the sets are gone, nothing of them stays, the facts neither.
+    let (engine, counted) = engine_on(Cores::with(3, 1), &prog);
+    for (k, last) in [199, 149, 179].into_iter().enumerate() {
+        let t = chain(&prog, &names[..=last].iter().map(String::as_str).collect::<Vec<_>>());
+        for name in ["n120", "n090", "n101"] {
+            let args = vec![Arg::Const(t.clone()), Arg::Const(some.clone()), Arg::Const(string(name))];
+            let request = Request { pred: Symbol::new("from"), args, project: vec![] };
+            assert_eq!(engine.evaluate(&[request]).unwrap()[0].len(), usize::from(name != "n090"));
+        }
+        assert_eq!(counted.ruled.load(SeqCst), 2 * (k + 1), "the third question reads the facts");
+        assert_eq!(engine.instances_in_part(), 2, "`from` and `reach` of the one set that is there");
+    }
+    let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+    // More and more questions, each about names of its own.
+    for (i, name) in names[..100].iter().enumerate() {
+        assert_eq!(led(&engine, &s, &[name]), 199 - i);
+    }
+    let computed = engine.instances_computed();
+    assert!((3..60).contains(&computed.through), "{computed:?}");
+    assert_eq!(engine.instances_kept(), 2, "the last `from`, and `reach`");
+    // All rows are needed: of `reach` for `size`, and of `above`, which belongs to the load, for `zoned`.
+    let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+    assert_eq!(ask(&engine, "size", &[&s], 1), [[Term::Int((199 * 200 / 2).into())]]);
+    assert_eq!((engine.instances_computed().through, engine.instances_kept()), (0, 2));
+    let engine = engine.by_demand(Demand::Always);
+    let t = chain(&prog, &["x", "b", "d"]);
+    assert_eq!(ask(&engine, "zoned", &[&t], 2).len(), 3);
+    assert_eq!(engine.instances_computed().through, 1);
+    assert_eq!(engine.instances_kept(), 5, "with `zoned`, `zone` and `above`");
+}
+
+/// If all sets are asked about so much that they need the whole closure, the next one begins with it; and with a part again
+/// when one is asked about little.
+#[test]
+fn what_the_last_sets_needed_is_expected_of_the_next() {
+    let prog = program(SOURCE);
+    let names = long();
+    // Chains of the same names but one, so that no two are the same.
+    let set = |k: usize| {
+        let extra = format!("m{k:03}");
+        chain(&prog, &names.iter().chain([&extra]).map(String::as_str).collect::<Vec<_>>())
+    };
+    // Asked for one name after the other, or through a rule.
+    for through in [false, true] {
+        let (engine, _) = engine_on(Cores::with(3, 1), &prog);
+        let mut k = 0;
+        // How many parts were computed for a set that is asked about so often.
+        let mut parts = |questions: usize| {
+            k += 1;
+            let s = set(k);
+            let before = engine.instances_computed();
+            for (i, name) in names[..questions].iter().enumerate() {
+                let rows = if through {
+                    led(&engine, &s, &[name])
+                } else {
+                    engine.evaluate(&[one(&s, name, 0)]).unwrap()[0].len()
+                };
+                assert_eq!(rows, 200 - i, "set {k}");
+            }
+            let after = engine.instances_computed();
+            if through { after.through - before.through } else { after.in_part - before.in_part }
+        };
+        let first = parts(100);
+        assert!((2..60).contains(&first), "{first}");
+        assert_eq!([parts(100), parts(100), parts(100)], [first, 0, 0], "through: {through}");
+        // The first set that needs little loses the whole, the next one does not.
+        assert_eq!([parts(1), parts(1), parts(2)], [0, 1, 2], "through: {through}");
+        // One set that needs much says nothing yet.
+        assert_eq!([parts(100), parts(1), parts(100), parts(100), parts(100)], [first, 1, first, first, 0]);
+        // About as many facts are as good, and more than twice as many another matter.
+        let parts_of = |s: &Term, facts: usize, asked: &[String]| {
+            let before = engine.instances_computed().in_part;
+            for (i, name) in asked.iter().enumerate() {
+                assert_eq!(engine.evaluate(&[one(s, name, 0)]).unwrap()[0].len(), facts - i);
+            }
+            engine.instances_computed().in_part - before
+        };
+        if !through {
+            let small = chain(&prog, &names[..140].iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(parts_of(&small, 139, &names[..100]), 0);
+            let many: Vec<String> = (0..400).map(|i| format!("p{i:03}")).collect();
+            let large = chain(&prog, &many.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(parts_of(&large, 399, &many[..1]), 1);
+        }
+    }
+}
+
+/// What belongs to the load is computed whole, also the recursion that only another predicate of the load reads.
+#[test]
+fn a_recursion_of_the_load_is_never_computed_in_part() {
+    let source = "
+        :- table next(-int, -int) = {(1, 2), (2, 3), (3, 4), (7, 8)}.
+        :- pred above(-int, -int).
+        above(X, Y) :- next(X, Y).
+        above(X, Z) :- next(X, Y), above(Y, Z).
+        :- pred far(-int, -int).
+        far(X, Y) :- next(X, Z), above(Z, Y).
+        :- pred led(+set(int), -int, -int).
+        led(S, X, Y) :- member(X, S), far(X, Y).
+        :- pred closed(+set(int), -int, -int).
+        closed(S, X, Y) :- led(S, X, Y).
+        closed(S, X, Z) :- closed(S, X, Y), led(S, Y, Z).
+        :- pred reads(+set(int), -int, -int).
+        reads(S, X, Y) :- member(X, S), closed(S, X, Y).
+        :- ext out : ch(int).
+        main :- _A = @gpu all(pair(X, Y) : led({}, X, Y)), _B = @gpu all(pair(X, Y) : reads({}, X, Y)), out ! 0.
+    ";
+    let prog = program(source);
+    let relations = Arc::new(Relations::new(&prog, &["led", "reads"].map(Symbol::new)));
+    let engine = ColumnEngine::new(Cpu, &Default::default()).unwrap().with_instances(Some(relations));
+    let engine = engine.computing_instances().by_demand(Demand::Always);
+    let s = Term::set((1..3).map(Term::int).collect());
+    assert_eq!(ask(&engine, "led", &[&s], 2).len(), 3);
+    assert_eq!(engine.instances_computed().through, 0, "`above` belongs to the load");
+    assert_eq!(ask(&engine, "reads", &[&s], 2).len(), 3);
+    assert_eq!(engine.instances_computed().through, 1, "`closed` does not");
 }

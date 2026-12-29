@@ -106,7 +106,7 @@ request has asked for by name may take 2²⁷ elements (512 MiB) in all; beyond 
 instances that were read longest ago are released, and computed again when needed. None of
 this shows in an answer: what is read from a kept instance is what computing it gives.
 
-**Only what is asked for** (since `1.0.0-beta.13`, `demand.rs`). A question about a relation mostly names a
+**Only what is asked for** (since `1.0.0-beta.13`, `restrict.rs` and `demand.rs`). A question about a relation mostly names a
 constant: where one node leads to. If all requests of a batch on one instance name a constant at the same argument `g`, the rules
 are rewritten so that they give the rows with these constants only, where the recursion allows it. The instance's predicate `p` has
 to be a component of its own, and each recursive rule does one of two things:
@@ -120,21 +120,42 @@ to be a component of its own, and each recursive rule does one of two things:
 Rules of both kinds go together if those that keep `g` have one atom of `p` and read the variable at `g` nowhere else. Every other
 instance is computed whole, and so is everything that is computed at load.
 
-What is computed so is a store of its own, which is never taken for the instance: a request reads it if its constant is one of
+**Through the rules above a recursion** (since `1.0.0-beta.14`). Mostly a question goes to a predicate that calls the recursive one:
+`exposed(x) :- reach(x, y), sensitive(y)`. The rules of an instance are gone through from the predicate asked for downwards, and of every
+recursion below it (another instance, on sets of its own) only the rows are computed that the rules above can read. Every atom of `p` outside its own rules has to say
+which values it reads at one argument `g`: by a constant, or by a variable that other atoms of its rule bind, none of which depends on `p`. The rules for these
+values, `p=g(y) :- sensitive(y)`, are evaluated first, and take the place of the table of constants. A constant that was asked for goes down
+in the same way, as an atom more in the rules of the predicates between. Taken are
+
+- the atoms before that of `p` which have to do with the variable, as the rule is evaluated from left to right, and the tests on them; if a computation or an aggregate
+  gives the value, all atoms before;
+- if none of these binds the variable, the ones after it that do, and what these alone lead to.
+
+Whatever part of a body is taken, it has every value for which the whole body holds, so no row is missing. A negated atom, and the group of an aggregate, are
+asked only for values that the atoms before them bind; the variables of an aggregate's tuple range over all rows, and restrict nothing. If several arguments are
+possible, the one is taken for which the tables say the fewest values. Such a part is not kept: `p?g`, as it is called, is no instance, and
+another question computes a part of its own.
+
+**When.** What is computed for constants is a store of its own, which is never taken for the instance: a request reads it if its constant is one of
 those it was computed for. It goes when the sets do. The part is computed if the sets of the instance have at least 128 elements for each constant that is
 asked for and not there yet; and with further questions about the same sets, as long as the parts have taken less time together than the whole
 would take. The first of these numbers is an estimate from the rows and inferences that the parts had, the second one from a sample of all
 constants, which the second part draws; both look at counts, so a program takes the same way on every run on a machine. If the
 whole has more rows than a table may have, there are only parts. A program that asks for a few nodes of a large graph so gets answers where the
 whole closure would not fit. From the second part on the tables of the sets stay on the device too, for the parts after it, unless the rules read tables of
-the program that are far larger than the sets, or compute other instances on the way.
+the program that are far larger than the sets, or other instances that are there. The same account is kept for a recursion of which other rules read parts, by how many values these ask for
+at most: after enough of them it is computed whole, and kept for all.
+
+What a program asked about the last sets it mostly asks about the next (since `1.0.0-beta.14`). If two instances of a predicate in a row have needed the whole, the next one with
+about as many facts, half as many to twice as many, begins with it. It is then counted what is asked of it, and if parts would have done, the one after it begins with parts again.
 
 The engine that stands in for a device on a batch it fails takes the rows from the machine, which
 computes them on the CPU (`streamlog-pim`, `relations.rs`); so does every engine for an
 instance whose rules cannot be given (a value the device does not compute, a `member` of
 what is no set value, a column whose type is not closed). An evaluation that fails on the
 device fails the batch, as any device failure does. `run --counters` reports how many
-instances were computed where, and of how many only the constants asked for.
+instances were computed where, of how many only the rows with the constants asked for, and how many read only a part of a
+recursion below.
 
 ## Requests
 

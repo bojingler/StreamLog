@@ -197,10 +197,12 @@ The extension of `link` is computed for each set when a query first passes it, o
 device of the run (`cores` without `--device`), joins and the dense plan included. A query that names a constant, as `link(E, X, Y)`
 does with `X` known, needs few of its rows, and mostly only these are computed: write the constant into the query, and do not
 filter the set afterwards. That holds if every recursive clause passes the argument on as it is, or passes all *other* arguments on
-and reads them nowhere else, as `link` does; and only for a query on the recursive predicate itself, not on one that calls it.
+and reads them nowhere else, as `link` does. It holds for a predicate that calls the recursive one too, constant or not, if another
+atom of the same clause says which values it reads: `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` computes what leads to a sensitive node, not
+all of `reach`. Such an atom must not depend on the recursion itself. If the recursion is only counted, `N = count{X, Y | reach(P, X, Y)}`, all of it is needed.
 With many constants at once, or many queries on the same set, the whole is computed after all. `run --counters`
 ends with how many instances were computed on the device, how many of them by the dense
-plan and how many only for the constants asked for, and how many on the CPU. What is computed is kept while some task holds the set, so
+plan, how many only for the constants asked for and how many from a part of a recursion below, and how many on the CPU. What is computed is kept while some task holds the set, so
 asking again about the same links costs nothing, and released once none does, so a
 service that runs long with ever new links does not grow with them. The program above is
 complete; the StreamLog repository has the same service with four nodes, as

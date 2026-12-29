@@ -18,10 +18,21 @@ the commit message and in this file as it stood at that commit.
 
 ### `1.0.0-beta.14`
 
-**Recursion on a GPU waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed.
+**A question about a changing relation computes only what it needs of a recursion below it, and recursion on a GPU waits for the GPU three times in a round instead of
+twenty.** Nothing changed in the language, and no answer changed.
 
 #### Changed
 
+- **A recursion is computed only where the rules above it read it**, if its relation depends on a set. `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` now computes what leads to a
+  sensitive node, and not where every node leads; with `X` known, where this one leads. Until now that held for a question to the recursive
+  predicate itself. The recursion needs one of the forms of `1.0.0-beta.13`, and another atom of the clause has to say which values it reads. Negated calls and
+  the group of an aggregate count too. After enough such questions about the same sets the whole is computed, and kept for all.
+  ([`docs/device-abi.md`](docs/device-abi.md), *Through the rules above a recursion*.)
+- **What a program asked about the last sets is expected of the next.** If the last two needed the whole relation, the next one begins with it. Until now each new set
+  was asked in parts first, and then computed whole as well, which took up to twice as long as it had to.
+- Compared in turn with the state before on an Apple M3 Ultra that was in use, so these are no measurements yet. A service adds a link in every round and asks, with
+  10,000 links between 5,000 nodes, which nodes reach one of five others: 2.1 ms a round instead of 34; whether a given one does: 1.0 ms instead of 36. Between 10,000 nodes it is
+  1.4 ms instead of 3.9, and 1.0 instead of 3.8. With 100 questions about each set, where a node leads, a round takes 54 ms instead of 67. A set of a few links takes as long as before.
 - **A round of joins on `metal`, `opencl` and `cuda` is waited for only where the host needs a number**: the digits of a sort, the size of a join, how many rows are new.
   Until now it waited after every step. The relations had stayed on the GPU before, and the loop itself stays on the host: a loop on the GPU would hardly gain more
   ([`docs/device-abi.md`](docs/device-abi.md), *What is waited for*).
@@ -37,6 +48,7 @@ the commit message and in this file as it stood at that commit.
 
 #### Added
 
+- `run --counters` also counts the instances that were computed from a part of a recursion below them.
 - A failure of a GPU that shows only when nobody waits for that step any more is still told to everyone whose result it touches, also where a relation stays on the GPU
   and is read much later. The tests run every evaluation and batch once for each of its steps, and let that step fail.
 - `device check` compares two more steps with their definition, `fresh` and `join_ascending`.
