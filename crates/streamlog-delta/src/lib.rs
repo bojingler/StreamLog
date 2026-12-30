@@ -27,6 +27,7 @@
 
 mod apart;
 pub mod batcher;
+mod chains;
 pub mod columnar;
 pub mod conformance;
 pub mod cores;

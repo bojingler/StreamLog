@@ -16,6 +16,36 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.17`
+
+**Recursions of several predicates that call each other are evaluated without joins.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **Predicates with two arguments that call each other go row by row.** The rules of a points-to analysis, `va(X, Y) :- vf(Z, X), ma(Z, W), vf(W, Y)` and others like it, are chains: each atom leads to the next by one variable. Until now
+  such a component joined, sorted and compared in every round. Now each first argument belongs to one thread, which marks what is there and follows the chain from what is new. The rows, the rounds and the
+  inferences are the same as before, on every device. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
+- A closure by squares, `p(X, Z) :- p(X, Y), p(Y, Z)`, and the same generation go this way too, until a round is large enough for the bit matrices.
+- In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_rows`), and tests may ask for it (`Dense::Chains`) or for joins until the matrices pay (`Dense::Joined`).
+
+#### Measured
+
+On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians of five. The points-to analysis has three predicates over the assignments and dereferences of a made-up program: the time of its evaluation, and the memory of the whole run.
+
+| Program | `1.0.0-beta.16` | now |
+| --- | ---: | ---: |
+| points-to, 8,000 variables, 1.9 million inferences | 34 ms, 84 MiB | 9 ms, 26 MiB |
+| 30,000 variables, 7.2 million | 93 ms, 269 MiB | 21 ms, 65 MiB |
+| 200,000 variables | 470 ms, 1,953 MiB | 98 ms, 346 MiB |
+| 30,000 variables that share more | 1,630 ms, 15,722 MiB | 111 ms, 287 MiB |
+| the same generation, 100,000 nodes, 90,000 links | 39 ms, 64 MiB | 17 ms, 62 MiB |
+| a closure by squares of that graph | 42 ms, 159 MiB | 16 ms, 77 MiB |
+| of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 612 ms, 1,101 MiB | 624 ms, 1,119 MiB |
+
+#### Verified
+
+@@VERIFIED17@@
+
 ## [1.0.0-beta.16] - 2026-12-31
 
 The tenth published beta, with the pushes `1.0.0-beta.15` and `1.0.0-beta.16`. **Knowledge that changes a little costs what the change costs: a changed set shares all but a small part with the last one, a large answer is made from

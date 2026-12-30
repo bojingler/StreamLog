@@ -1037,7 +1037,7 @@ fn a_sample_of_the_values_decides_between_them_and_the_matrices() {
 }
 
 /// By itself a component goes over to the dense plan between any two of its rounds, as soon as that pays: with
-/// few pairs to start from after some rounds of joins, with many at once. Every round is what the
+/// few pairs to start from after some rounds of joins or row by row, with many at once. Every round is what the
 /// joins make of it, also if the component moved to another device before.
 #[test]
 fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
@@ -1061,7 +1061,8 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
         found.components.iter().flat_map(|c| &c.rounds).map(|r| (r.added[0].1, r.inferences)).collect()
     };
     let joining = Cores::new();
-    let (mut joins_first, mut at_once, mut never, mut moved, mut on_a_device) = (0, 0, 0, 0, 0);
+    let (mut joins_first, mut rows_first, mut at_once) = (0, 0, 0);
+    let (mut never, mut moved, mut on_a_device) = (0, 0, 0);
     // (constants, pairs of `b`, of `e` and `f`)
     for (n, b, e) in [
         (80, 60, 100),
@@ -1109,6 +1110,7 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
             rules.tables.insert(Symbol::new("g"), of_three.collect::<Vec<_>>().into());
             let what = format!("{what}, n = {n}");
             let expected = evaluate(&joining, &Rules { dense: Dense::Never, ..rules.clone() }).unwrap();
+            let joined = Rules { dense: Dense::Joined, ..rules.clone() };
             // The first site is the faster one for a few rows only.
             let slower = Pace::measured(&[(0, 0.0), (10, 10.0)]);
             let steady = Pace::measured(&[(0, 2.5), (10, 2.5)]);
@@ -1118,6 +1120,8 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                 ("cpu", evaluate(&Cpu, &rules)),
                 ("cores", evaluate(&cores, &rules)),
                 ("moving", evaluate_spread(&moving, &rules)),
+                ("cores, joined", evaluate(&cores, &joined)),
+                ("moving, joined", evaluate_spread(&moving, &joined)),
             ] {
                 let found = found.unwrap();
                 assert_eq!(found, expected, "{what}, {device}: rows, rounds or inferences");
@@ -1155,9 +1159,24 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                     let elements = (dense.n * dense.n.div_ceil(32)) as f64;
                     8.0 * held + 32.0 * last * derived / dense.n as f64 >= elements || multiplied >= elements
                 };
-                let from = (1..=dense.from).find(|after| pays(*after));
+                // Where no argument is kept, the rounds after the first go row by row until one has many inferences.
+                let keeps = |j: usize| {
+                    rules.rules[1..].iter().all(|rule| {
+                        let own = rule.body.iter().filter(|a| a.pred == rule.head.pred);
+                        own.map(|a| a.args[j] == rule.head.args[j]).eq([true])
+                    })
+                };
+                let by_rows = !device.ends_with("joined") && !keeps(0) && !keeps(1);
+                let heavy = |after: usize| {
+                    let next = expected.components[0].rounds[after].inferences;
+                    next > (dense.n * dense.n.div_ceil(32)) as u64 / 2
+                };
+                let from = (1..=dense.from).find(|after| {
+                    if by_rows { *after == 1 && pays(1) || heavy(*after) } else { pays(*after) }
+                });
+                rows_first += usize::from(by_rows && dense.from > 1);
                 assert_eq!(from, Some(dense.from), "{what}, {device}: {dense:?}");
-                joins_first += usize::from(dense.from > 1);
+                joins_first += usize::from(!by_rows && dense.from > 1);
                 at_once += usize::from(dense.from == 1);
                 moved += usize::from(!component.moves.is_empty());
                 // Of a relation with so few pairs every product is computed on the host. `p` itself
@@ -1169,8 +1188,10 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
             }
         }
     }
-    let kinds = [joins_first, at_once, never, moved, on_a_device];
-    eprintln!("after some joins, at once, never, after a move, products on a device: {kinds:?}");
+    let kinds = [joins_first, rows_first, at_once, never, moved, on_a_device];
+    eprintln!(
+        "after some joins, after some rounds row by row, at once, never, after a move, products on a device: {kinds:?}"
+    );
     assert!(kinds.iter().all(|k| *k > 0), "{kinds:?}");
 }
 

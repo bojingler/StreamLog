@@ -135,13 +135,15 @@ How to restructure:
   recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, `p(x, z) :-
   p(x, y), p(y, z)`, or `p(x, z) :- e(x, u), p(u, v), f(v, z)`) if you want it to qualify. In place of `e(y, z)` one atom with constants, more
   columns and tests on its own variables does as well (`road(y, open, w, z), w \== toll`), and the clause may ask that the
-  two ends differ (`x \== z`); two atoms on one side, or any other test that compares variables of two atoms, keep the
-  joins, so give two atoms a predicate of their own.
+  two ends differ (`x \== z`). Two atoms on one side don't fit the matrices, but they do make a chain (next point); any other test
+  that compares variables of two atoms keeps the joins.
   The answers are the same either way, and the columns may be constants of a data type,
   strings or integers. With any number of constants, millions among them, a recursion is fast if every recursive clause passes the
   same argument on (`p(x, z) :- p(x, y), e(y, z)` keeps `x`, its mirror `z`): it is evaluated for each value of that
   argument by itself, and the plan says `for each value`. So write a closure of a large relation in one of
-  these two forms, not as `p(x, y), p(y, z)`. On a Mac with Apple silicon, `--device ane` puts
+  these two forms, not as `p(x, y), p(y, z)`. Several predicates that call each other, as in a points-to analysis, are fast if they have two
+  arguments and each recursive clause is a chain, whose atoms lead from the first argument of the head to the second by one variable each
+  (`va(x, y) :- vf(z, x), ma(z, w), vf(w, y)`): the plan says `row by row` then, and there is no join. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
   form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.05 s with the
   products and 13 s with joins. Where a GPU pays

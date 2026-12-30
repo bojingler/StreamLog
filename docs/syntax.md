@@ -1836,6 +1836,11 @@ constants than the dense plan takes, or if a sample of its values says that it w
 Rows, rounds and inferences are those of the joins here too. A value goes through all rounds before the next one
 begins, so the rounds have no time of their own: that of the second is the time of all rounds after the first.
 
+A component of one or several predicates with two arguments whose recursive clauses are chains is evaluated **row by row** after its first round (since `1.0.0-beta.17`), with 64 constants or more. In a
+chain the atoms lead from the first argument of the head to the second, each to the next by one variable: `alias(x, w) :- points(y, x), same(y, z), points(z, w)`. They may be read in either direction, atoms
+of other components may be as for the dense plan, and the clause may ask that the two ends differ. The component says `row by row: after the first round …` under its first line. Rows,
+rounds and inferences are those of the joins, and each round has its time. If it is one predicate that the dense plan takes, it goes over to that as soon as a round is large enough.
+
 **What it shows.** The derived predicates the query reaches, by the strongly connected
 components of their dependency graph, in the order they were evaluated; a component is
 recursive if a rule of it reads a predicate of it. Each rule is written as the engine sees

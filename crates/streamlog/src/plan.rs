@@ -261,6 +261,13 @@ pub fn report(
                 "  for each value: after the first round, all others for one value of the {which} argument after the other, on the host; {values} values have rows; every recursive rule keeps this argument, so nothing is sorted or merged (the time of round 2 is that of all rounds after the first)",
             );
         }
+        // The rounds as the joins would have them, without a join.
+        if component.by_rows {
+            let _ = writeln!(
+                out,
+                "  row by row: after the first round the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
+            );
+        }
         for i in own {
             let rule = &rules.rules[i];
             let (p, index) = &origins[i];

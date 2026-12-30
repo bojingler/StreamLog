@@ -70,6 +70,7 @@
 //! the same rows on every device.
 
 use crate::apart::{Steps, Takes, for_each_value, sampled, values_with_rows};
+use crate::chains::{Chain, Chains, Fixed, Link};
 use crate::columnar::Dictionary;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
@@ -226,6 +227,11 @@ pub enum Dense {
     /// Never; but where every recursive rule keeps the same argument, the component is evaluated for
     /// each of its values, which [`Dense::Auto`] does beyond 65,536 constants (tests).
     Apart,
+    /// Never; but where every recursive rule is a chain of binary atoms, the component is evaluated row by row ([`crate::chains`]), however
+    /// many predicates and constants it has (tests).
+    Chains,
+    /// As [`Dense::Auto`], but by joins until the matrices pay: neither row by row nor for each value (tests).
+    Joined,
 }
 
 /// The most constants that every device multiplies matrices of, and the most with
@@ -246,6 +252,9 @@ const DENSE_MOST: usize = 65_536;
 /// with joins and go over: its closure is often a large part of all pairs.
 const HELD: f64 = 8.0;
 const DERIVED: f64 = 32.0;
+
+/// An inference row by row, where nothing is sorted, counts as so many elements.
+const BY_ROWS: u64 = 2;
 
 impl Rules {
     /// The derived predicates: those that are no tables and not given.
@@ -875,6 +884,8 @@ pub struct ComponentReport {
     /// Its evaluation value by value, if it was evaluated so. The time of all rounds after the first is
     /// that of the second then: a value goes through all of them before the next one begins.
     pub apart: Option<ApartReport>,
+    /// Whether it was evaluated row by row from the second round on.
+    pub by_rows: bool,
 }
 
 /// The evaluation of a component for each value of the argument that its recursive rules keep, as it ran.
@@ -895,6 +906,7 @@ pub struct ApartReport {
 enum Took {
     Dense(DenseReport),
     Apart(ApartReport),
+    Rows,
 }
 
 /// The dense plan of a component as it ran (A8).
@@ -2266,10 +2278,11 @@ fn run(
         let mut next = Vec::new();
         for (c, result) in ready.iter().zip(results) {
             let (site, moves, (r, i, report, took)) = result?;
+            let by_rows = matches!(took, Some(Took::Rows));
             let (dense, apart) = match took {
                 Some(Took::Dense(report)) => (Some(report), None),
                 Some(Took::Apart(report)) => (None, Some(report)),
-                None => (None, None),
+                Some(Took::Rows) | None => (None, None),
             };
             for p in &components[*c].preds {
                 owner.insert(p.clone(), site);
@@ -2286,6 +2299,7 @@ fn run(
                 moves,
                 dense,
                 apart,
+                by_rows,
             });
             for d in &dependents[*c] {
                 waiting[*d] -= 1;
@@ -2689,6 +2703,14 @@ fn component<D: Device>(
         [p] if rules.dense != Dense::Never => recursion(rules, own, p).map(|form| (p, form)),
         _ => None,
     };
+    // Its rules as chains, unless they keep an argument: then it falls apart into the values of that.
+    let mut chains = match rules.dense {
+        Dense::Chains => chained(rules, own, preds),
+        Dense::Auto if form.as_ref().is_none_or(|(_, form)| form.keeps().is_none()) => {
+            chained(rules, own, preds)
+        }
+        _ => None,
+    };
     let mut ahead: Option<Ahead> = None;
     let mut run = Evaluator { device, limit, inferences: 0 };
     let empty = |p: &Symbol| -> Res<Table<D>> {
@@ -2802,7 +2824,12 @@ fn component<D: Device>(
             if let (Some(ahead), Some(argument)) = (&ahead, form.keeps()) {
                 let first = columns(device, &full[*p].tables[0])?;
                 let values = Values::of(form, argument, ahead, &first);
-                if rules.dense != Dense::Always && (rules.dense == Dense::Apart || values.pay()) {
+                let apart = match rules.dense {
+                    Dense::Apart => true,
+                    Dense::Auto => values.pay(),
+                    _ => false,
+                };
+                if apart {
                     let constants = &ahead.domain.constants;
                     let ended = value_by_value(&run, p, &values, rules.weigh, constants, report, started)?;
                     return Ok(Ended::Whole(ended));
@@ -2824,6 +2851,31 @@ fn component<D: Device>(
             }
             if ahead.is_none() {
                 form = None;
+            }
+        }
+        if let (1, Some(chains)) = (rounds, chains.take()) {
+            // Whether a round is large enough for the matrices, if it may become products and there is memory for them.
+            let heavy = |inferences: u64| match (&ahead, &form) {
+                (Some(ahead), Some((_, form))) => {
+                    inferences > ahead.elements() as u64 / BY_ROWS && ahead.fits(&form.shapes)
+                }
+                _ => false,
+            };
+            let forced = rules.dense == Dense::Chains;
+            match row_by_row(&run, preds, &chains, known, &full, (forced, &heavy), &mut report)? {
+                None => {}
+                Some(ByRows::Whole(ended)) => return Ok(Ended::Whole(ended)),
+                Some(ByRows::Left { full, delta, inferences }) => {
+                    let here = |t: Vec<u32>| -> Res<Table<D>> {
+                        Ok(run.table_that(true, device.upload(&t)?, t.len() / 3, 3))
+                    };
+                    let (full, delta, rounds) = (here(full)?, here(delta)?, report.len());
+                    let from = Joined { full, delta, rounds, inferences, report };
+                    let (Some((p, form)), Some(ahead)) = (form.take(), ahead.take()) else {
+                        unreachable!("only a component that may become products is left")
+                    };
+                    return Ok(Ended::Whole(dense(&run, p, &form, ahead, from, false, placed)?));
+                }
             }
         }
         let tables = full.values().flat_map(|held| &held.tables);
@@ -2878,6 +2930,186 @@ enum Pairs {
     /// Two of the columns of an atom, by a rule that has this atom alone and the tests on its
     /// variables. A pair is there as often as the atom has rows for it: so often the joins meet it.
     Of(Compiled),
+}
+
+impl Pairs {
+    /// The pairs, ascending, as a table. `None` if there is no memory for them.
+    fn read<D: Device>(
+        &self,
+        on: &Evaluator<'_, D>,
+        known: &BTreeMap<Symbol, Table<D>>,
+    ) -> Res<Option<Vec<u32>>> {
+        let read = |e: &Symbol| known.get(e).ok_or(format!("`{e}` was read before it was computed"));
+        Ok(Some(match self {
+            Pairs::All(e) => columns(on.device, read(e)?)?,
+            Pairs::Of(rule) => {
+                // Its pairs, and their order, are what the joins do not need: without memory
+                // for them the component stays with the joins.
+                if on.sized(read(&rule.head)?.rows, 3, 4).is_err() {
+                    return Ok(None);
+                }
+                // Its rows are no inferences.
+                let mut aside = Evaluator { device: on.device, limit: on.limit, inferences: 0 };
+                match aside.fire(rule, &[read(&rule.head)?])? {
+                    Some(found) => columns(on.device, &aside.sorted(found)?)?,
+                    None => Vec::new(),
+                }
+            }
+        }))
+    }
+}
+
+/// The recursive rules of a component of binary predicates, as chains of pairs.
+struct Chained {
+    rules: Vec<Chain>,
+    pairs: Vec<Pairs>,
+}
+
+/// The recursive rules of the component of these predicates, if all of them are chains: the atoms lead from the first variable of the head to the
+/// second, each to the next by one variable that stands in no other atom; so an atom on the component has two distinct variables. One of another
+/// component may have constants, more columns and tests on its own variables. All columns are of one kind.
+fn chained(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Chained> {
+    let kind = kinds(rules, &preds[0]).first().copied()?;
+    if preds.iter().any(|p| kinds(rules, p) != [kind; 2]) {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    let recursive = own.iter().filter(|rule| rule.steps.iter().any(|s| preds.contains(&s.pred)));
+    let rules = recursive.map(|rule| chain(rule, preds, rules, &mut pairs)).collect::<Option<Vec<_>>>()?;
+    (!rules.is_empty()).then_some(Chained { rules, pairs })
+}
+
+fn chain(rule: &Compiled, preds: &[Symbol], rules: &Rules, pairs: &mut Vec<Pairs>) -> Option<Chain> {
+    let head = preds.iter().position(|p| *p == rule.head)?;
+    let (x, z) = match rule.slots.as_slice() {
+        [HeadSlot::Var(x), HeadSlot::Var(z)] if x != z => (*x, *z),
+        _ => return None,
+    };
+    if rule.steps.iter().any(|s| s.negated || s.aggregate.is_some()) {
+        return None;
+    }
+    let is_own = |s: &Step| preds.contains(&s.pred);
+    let has = |s: &Step, v: usize| s.vars.iter().any(|(w, _)| *w == v);
+    // Each test goes with an atom of another component that has all its variables, or asks that the ends differ.
+    let mut differ = false;
+    let mut tests: Vec<Vec<Post>> = rule.steps.iter().map(|_| Vec::new()).collect();
+    for post in &rule.posts {
+        let Post::Test(test) = post else { return None };
+        if let Check { op: NE, left: Operand::Var(a), right: Operand::Var(b), .. } = test {
+            if (*a, *b) == (x, z) || (*a, *b) == (z, x) {
+                differ = true;
+                continue;
+            }
+        }
+        let within = |s: &Step| {
+            [&test.left, &test.right].iter().all(|o| match o {
+                Operand::Code(_) => true,
+                Operand::Var(v) => has(s, *v),
+            })
+        };
+        let at = rule.steps.iter().position(|s| !is_own(s) && within(s))?;
+        tests[at].push(Post::Test(Check { at: 0, ..test.clone() }));
+    }
+    // From one end to the other.
+    let mut left: Vec<usize> = (0..rule.steps.len()).collect();
+    let mut links = Vec::with_capacity(left.len());
+    let mut at = x;
+    while !left.is_empty() {
+        let mut here = left.iter().copied().filter(|i| has(&rule.steps[*i], at));
+        let (Some(i), None) = (here.next(), here.next()) else { return None };
+        left.retain(|other| *other != i);
+        let atom = &rule.steps[i];
+        // What it has in common with the atoms that are left, or at last the other end. An end that stands in a second atom gives two ways to
+        // go on somewhere, or none.
+        let mut ahead = atom.vars.iter().map(|(v, _)| *v).filter(|v| {
+            *v != at && if left.is_empty() { *v == z } else { left.iter().any(|j| has(&rule.steps[*j], *v)) }
+        });
+        let (Some(to), None) = (ahead.next(), ahead.next()) else { return None };
+        let column = |v: usize| atom.vars.iter().find(|(w, _)| *w == v).map(|(_, c)| *c);
+        let back = column(at)? > column(to)?;
+        links.push(match preds.iter().position(|p| *p == atom.pred) {
+            Some(pred) => Link::Own { pred, back },
+            None => {
+                let ends = if back { (to, at) } else { (at, to) };
+                let of_atom = std::mem::take(&mut tests[i]);
+                Link::Fixed { relation: side(atom, ends, of_atom, &preds[head], rules, pairs)?, back }
+            }
+        });
+        at = to;
+    }
+    Some(Chain { head, links, differ })
+}
+
+/// The component of these predicates after its first round, whose rows are `first`, row by row ([`crate::chains`]), on the host. Its rows, its
+/// rounds and its inferences are those of the joins. `None` if it has too few constants for that, unless it is `forced`, or if there is no memory for
+/// what is read. It is left before a round whose inferences are `heavy`.
+fn row_by_row<D: Device>(
+    on: &Evaluator<'_, D>,
+    preds: &[Symbol],
+    form: &Chained,
+    known: &BTreeMap<Symbol, Table<D>>,
+    first: &BTreeMap<Symbol, Layers<D>>,
+    (forced, heavy): (bool, &dyn Fn(u64) -> bool),
+    report: &mut Vec<RoundReport>,
+) -> Res<Option<ByRows<D>>> {
+    let first =
+        preds.iter().map(|p| columns(on.device, &first[p].tables[0])).collect::<Res<Vec<Vec<u32>>>>()?;
+    let mut others = Vec::with_capacity(form.pairs.len());
+    for pairs in &form.pairs {
+        let Some(table) = pairs.read(on, known)? else { return Ok(None) };
+        others.push(table);
+    }
+    let tables = first.iter().chain(&others).map(|t| both(t));
+    let domain = Domain::of(tables.flat_map(|(first, second)| [first, second]));
+    let n = domain.constants.len();
+    if !forced && n < DENSE_LEAST {
+        return Ok(None);
+    }
+    let lists: Vec<List> = first.iter().map(|table| List::of(n, domain.pairs(both(table)))).collect();
+    let fixed = others.iter().map(|table| Fixed::of(n, domain.pairs(both(table)))).collect();
+    drop((first, others));
+    let mut component = Chains::new(n, &form.rules, fixed, &lists);
+    drop(lists);
+    let room = on.device.room().map_or(usize::MAX, |bytes| bytes / (5 * size_of::<u32>()));
+    let most = on.limit.min(NONE as usize / 3).min(room);
+    let mut inferences = on.inferences;
+    let mut started = std::time::Instant::now();
+    let ended = component.run(most, heavy, &mut |round| {
+        inferences += round.inferences;
+        report.push(RoundReport {
+            added: preds.iter().cloned().zip(round.added).collect(),
+            inferences: round.inferences,
+            time: std::mem::replace(&mut started, std::time::Instant::now()).elapsed(),
+        });
+    });
+    let too_large =
+        |()| format!("a table of more than {most} rows and 3 columns is too large for the device");
+    if ended.map_err(too_large)? {
+        let (delta, full) =
+            (component.added_tables(&domain.constants).pop(), component.tables(&domain.constants).pop());
+        let (delta, full) = (delta.unwrap_or_default(), full.unwrap_or_default());
+        return Ok(Some(ByRows::Left { full, delta, inferences }));
+    }
+    let tables = component.tables(&domain.constants).into_iter().zip(preds);
+    let relations = tables
+        .map(|(data, p)| {
+            let rows = data.len() / 3;
+            (p.clone(), Lies::Host(Coded { data: Arc::new(data), rows, cols: 3 }))
+        })
+        .collect();
+    let took = Some(Took::Rows);
+    Ok(Some(ByRows::Whole((relations, report.len(), inferences, std::mem::take(report), took))))
+}
+
+/// What came of a component that was evaluated row by row.
+enum ByRows<D: Device> {
+    Whole(Evaluated<D>),
+    /// The only predicate between two rounds: its rows, and those that the last round added. The next rounds are for the matrices.
+    Left {
+        full: Vec<u32>,
+        delta: Vec<u32>,
+        inferences: u64,
+    },
 }
 
 /// The recursive rules of a component of one binary predicate, as products.
@@ -3071,9 +3303,9 @@ impl Ahead {
         let constants = match plan {
             Dense::Always => 0..=DENSE_MAX,
             Dense::Auto if form.keeps().is_some() => DENSE_LEAST..=usize::MAX,
-            Dense::Auto => DENSE_LEAST..=DENSE_MOST,
+            Dense::Auto | Dense::Joined => DENSE_LEAST..=DENSE_MOST,
             Dense::Apart if form.keeps().is_some() => 0..=usize::MAX,
-            Dense::Never | Dense::Apart => return Ok(None),
+            Dense::Never | Dense::Apart | Dense::Chains => return Ok(None),
         };
         let few = |table: &[u32]| {
             let most = *constants.end();
@@ -3083,25 +3315,9 @@ impl Ahead {
         if !few(&rows) {
             return Ok(None);
         }
-        let read = |e: &Symbol| known.get(e).ok_or(format!("`{e}` was read before it was computed"));
         let mut others = Vec::with_capacity(form.pairs.len());
         for pairs in &form.pairs {
-            let table = match pairs {
-                Pairs::All(e) => columns(on.device, read(e)?)?,
-                Pairs::Of(rule) => {
-                    // Its pairs, and their order, are what the joins do not need: without memory
-                    // for them the component stays with the joins.
-                    if on.sized(read(&rule.head)?.rows, 3, 4).is_err() {
-                        return Ok(None);
-                    }
-                    // Its rows are no inferences.
-                    let mut aside = Evaluator { device: on.device, limit: on.limit, inferences: 0 };
-                    match aside.fire(rule, &[read(&rule.head)?])? {
-                        Some(found) => columns(on.device, &aside.sorted(found)?)?,
-                        None => Vec::new(),
-                    }
-                }
-            };
+            let Some(table) = pairs.read(on, known)? else { return Ok(None) };
             if !few(&table) {
                 return Ok(None);
             }
@@ -3114,19 +3330,29 @@ impl Ahead {
         Ok(constants.contains(&domain.constants.len()).then_some(Ahead { domain, others }))
     }
 
+    /// The words of a matrix of its constants.
+    fn elements(&self) -> usize {
+        let n = self.domain.constants.len();
+        n * n.div_ceil(32)
+    }
+
+    /// Whether the matrices take less than half of the memory left.
+    fn fits(&self, shapes: &[Shape]) -> bool {
+        // Three matrices for the pairs and one of a relation; for two products in a row what lies between them.
+        let two = shapes.iter().any(|s| matches!(s, Shape::Both(..)));
+        let bytes = if two { 8 } else { 4 } * size_of::<u32>() * self.elements();
+        streamlog_memory::room().is_none_or(|room| bytes < room / 2)
+    }
+
     /// Whether the next rounds are to be products. `first` are the rows of the first round, `held`
     /// all rows of `p`, and `added` those of the last round.
     fn pays(&self, plan: Dense, shapes: &[Shape], first: usize, held: usize, added: usize) -> bool {
-        let n = self.domain.constants.len();
-        let elements = n * n.div_ceil(32);
+        let (n, elements) = (self.domain.constants.len(), self.elements());
         let rows = |e: &usize| self.others[*e].len() / 3;
-        // Three matrices for the pairs and one of a relation; for two products in a row what lies between them.
-        let two = shapes.iter().any(|s| matches!(s, Shape::Both(..)));
-        let matrices = if two { 8 } else { 4 };
         match plan {
             Dense::Always => true,
-            Dense::Never | Dense::Apart => false,
-            Dense::Auto => {
+            Dense::Never | Dense::Apart | Dense::Chains => false,
+            Dense::Auto | Dense::Joined => {
                 let multiplied = shapes.iter().map(|s| match s {
                     Shape::Right(e) | Shape::Left(e) => rows(e),
                     Shape::Both(e, f) => rows(e) + rows(f),
@@ -3139,9 +3365,7 @@ impl Ahead {
                     Shape::Square => 2.0 * added as f64 * held as f64,
                 });
                 let round = HELD * held as f64 + DERIVED * derived.sum::<f64>() / n.max(1) as f64;
-                let bytes = matrices * size_of::<u32>() * elements;
-                (round >= elements as f64 || multiplied.sum::<usize>() >= elements)
-                    && streamlog_memory::room().is_none_or(|room| bytes < room / 2)
+                (round >= elements as f64 || multiplied.sum::<usize>() >= elements) && self.fits(shapes)
             }
         }
     }

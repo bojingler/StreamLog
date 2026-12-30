@@ -45,6 +45,9 @@ When a set changes by a few elements, what was computed for the one before is co
   [Optimizing Existential Datalog Queries](https://doi.org/10.1145/308386.308420) (PODS 1988), who leave arguments out of a recursion that are only asked to be there. We do it for one argument, by a constant in its place.
 - **Closures and the same generation as products of bit matrices** (`matrix.rs`): earlier work on the same two questions is by Z. Fan, J. Zhu, Z. Zhang, A. Albarghouthi, P. Koutris and J. Patel,
   [Scaling-Up In-Memory Datalog Processing: Observations and Techniques](https://arxiv.org/abs/1812.03975) (2018), the paper on RecStep.
+- **Predicates that call each other, row by row** (`chains.rs`): a row of the result is put together at once, with marks for what is there and a list of it, as F. Gustavson multiplies sparse matrices,
+  [Two Fast Algorithms for Sparse Matrices](https://doi.org/10.1145/355791.355796) (ACM Transactions on Mathematical Software 4, 1978). Earlier work on the points-to analysis that we time is by K. Wang, A. Hussain,
+  Z. Zuo, G. Xu and A. Amiri Sani, [Graspan](https://aftabhussain.github.io/documents/pubs/asplos17-graspan.pdf) (ASPLOS 2017), who add the edges to a graph on a disk.
 - **Datalog on a GPU.** The questions and graphs of our table are those of Y. Sun, A. R. Shovon, T. Gilray, K. Micinski and S. Kumar,
   [Optimizing Datalog for the GPU](https://arxiv.org/abs/2311.02206), the paper on GPUlog, and so are the numbers given there for GPUlog and Soufflé. SRDatalog is from Y. Sun, K. Qi, T. Gilray, S. Kumar and K. Micinski,
   [Scaling Worst-Case Optimal Datalog to GPUs](https://arxiv.org/abs/2604.20073) (2026).

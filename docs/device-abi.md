@@ -387,6 +387,19 @@ value on 128 threads and by matrices on 16, and that of a long chain, which has 
 needed for few values: the most that they can take is less. The rule looks at counts and at the number of threads, so a program always takes the same way on
 a machine. With more constants, or without memory for the matrices, the component is always evaluated value by value.
 
+**Predicates that call each other** (since `1.0.0-beta.17`, `chains.rs`). A points-to analysis has rules like `va(x, y) :- vf(z, x), ma(z, w), vf(w, y)` over three predicates, each of which needs the others. If
+all predicates of a component have two columns of one kind, and in every recursive rule the atoms are a *chain* that leads from the first argument of the head to the second, each to the next by one
+variable, the rounds after the first need no joins and no sorting. They run on the host, whatever the device is. The rows of each predicate lie in lists by the first constant, and by the second one where a
+chain is gone through that way; what the last round added stands at the end of each list. A round takes each rule once for each of its atoms on the component:
+
+- *Backwards.* From the last round's rows of this atom the chain is gone back to the first argument of the head. What is found, this constant and the place where the chain goes on, is put into buckets by the constant.
+- *Forwards.* Each first constant belongs to one thread. That one marks which rows are there, and goes on from every place to the end of the chain: what is not marked is new. In the middle of a chain it
+  marks where it has been, since from there it would find the same again.
+
+At the end each list is sorted once. The rows, the rounds and the rows that each adds are those of the joins, and so are the inferences: they are counted by the lengths of the lists. An atom of another component may
+have constants, more columns and tests on its own variables, and a rule may ask that its two ends differ. A component with fewer than 64 constants stays with the joins, and one whose rules keep an argument goes value by value.
+One that the dense plan takes goes over to the matrices before the first round with more inferences than half the words of a matrix.
+
 **Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
 the same generation of a tree, adds `E · Δ · F` in a round: the first product goes to a matrix of its own, whose bits are
 counted, and the second takes them. A pair of the first product that several `u` give is met once there, where
