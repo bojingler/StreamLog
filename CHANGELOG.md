@@ -16,11 +16,11 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.17`
+## [1.0.0-beta.17] - 2026-12-31
 
-**Recursions of several predicates that call each other are evaluated without joins, and a program may walk through a long text character by character.** Nothing changed in the language, and no answer changed.
+The eleventh published beta. **Recursions of several predicates that call each other are evaluated without joins, and a program may walk through a long text character by character.** Nothing changed in the language, and no answer changed.
 
-#### Changed
+### Changed
 
 - **Predicates with two arguments that call each other go row by row.** The rules of a points-to analysis, `va(X, Y) :- vf(Z, X), ma(Z, W), vf(W, Y)` and others like it, are chains: each atom leads to the next by one variable. Until now
   such a component joined, sorted and compared in every round. Now each first argument belongs to one thread, which marks what is there and follows the chain from what is new. The rows, the rounds and the
@@ -28,32 +28,36 @@ the commit message and in this file as it stood at that commit.
   So a recursion that finds few rows twice still ends with joins, above all on a graphics card, and so does a small one over a large table. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
 - A closure by squares, `p(X, Z) :- p(X, Y), p(Y, Z)`, and the same generation go this way too, until a round is large enough for the bit matrices.
 - **A round that is too large for the joins is no error any more** in such a component. It begins again row by row, which needs memory for the rows and not for each way to find them.
-- **A character of a long text is found at once.** `string::code`, `string::slice` and `string::length` counted from the front at each call, so a walk through a text of 1.3 million characters took 15 s. A string of more than 256 bytes now
+- **A character of a long text is found at once.** `string::code`, `string::slice` and `string::length` counted from the front at each call, so a walk through a text of 1.3 million characters took 12 s. A string of more than 256 bytes now
   notes where its characters begin when somebody first asks for one. In the crate `streamlog-core` the strings of terms have a type of their own for that, `Text`, which is made from a `&str`, a `String` or an `Arc<str>` as before and reads as a `str`.
 - The task of a `host::alarm` may begin after the work that it bounds is done, on a machine with much to do; a `cancel` finds nothing then, and the alarm stands. That was always so, and [`docs/syntax.md`](docs/syntax.md) says it now.
 - When a graphics card has no memory for a buffer, the message says so (`a buffer of 13312 MiB is too large for the device`) instead of the number of an error.
 - In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_rows`), and tests may ask for it (`Dense::Chains`) or for joins until the matrices pay (`Dense::Joined`).
 
-#### Measured
+### Measured
 
-On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians of five, from start to exit. The points-to analysis has three predicates over the assignments and dereferences of a made-up program.
+On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five, from start to exit. The points-to analysis has three predicates over the assignments and dereferences of a made-up program.
 
 | Program | `1.0.0-beta.16` | now |
 | --- | ---: | ---: |
-| points-to, 8,000 variables, 1.9 million inferences | 0.04 s, 84 MiB | 0.01 s, 26 MiB |
-| 30,000 variables, 7.2 million | 0.10 s, 269 MiB | 0.03 s, 65 MiB |
-| 200,000 variables | 0.51 s, 1,953 MiB | 0.17 s, 346 MiB |
-| 30,000 variables that share more | 1.72 s, 15,722 MiB | 0.14 s, 287 MiB |
-| the same generation, 100,000 nodes, 90,000 links | 0.06 s, 64 MiB | 0.04 s, 62 MiB |
-| a closure by squares of that graph | 0.06 s, 159 MiB | 0.04 s, 77 MiB |
-| of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 0.65 s, 1,101 MiB | 0.66 s, 1,119 MiB |
+| points-to, 8,000 variables, 1.9 million inferences | 0.04 s, 82 MiB | 0.02 s, 36 MiB |
+| 30,000 variables, 7.2 million | 0.10 s, 275 MiB | 0.04 s, 99 MiB |
+| 200,000 variables | 0.51 s, 1,956 MiB | 0.20 s, 544 MiB |
+| 30,000 variables that share more | 1.70 s, 15,725 MiB | 0.15 s, 337 MiB |
+| the same generation, 100,000 nodes, 90,000 links | 0.05 s, 63 MiB | 0.04 s, 69 MiB |
+| a closure by squares of that graph | 0.06 s, 161 MiB | 0.06 s, 169 MiB |
+| of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 0.63 s, 1,100 MiB | 0.63 s, 1,101 MiB |
+| of 4 million nodes and 2.8 million links, 8.4 million pairs that mostly come once | 0.80 s, 2,109 MiB | 0.87 s, 2,421 MiB |
+| the same with `metal` | 0.55 s, 1,573 MiB | 0.54 s, 1,579 MiB |
+| a small recursion over a table of two million rows, three programs | 0.45, 0.49 and 0.41 s | 0.44, 0.61 and 0.41 s |
+| a walk with `string::code` through 1.3 million characters | 12.5 s (once) | 0.10 s |
 
-A walk with `string::code` through 1.3 million characters, from start to exit, on an Apple M3 Ultra that had other work too, so only roughly: 15 s before and 0.12 s now; with letters of several bytes among them 17 s and 0.19 s. Reading a table with
-a million rows of strings takes as long as before.
+So a recursion may take somewhat longer than before, if it ends soon after the joins were left. On Linux with an RTX 4090, which was not reserved for this, so only roughly: the closure by squares of 2.8 million links takes 0.09 s of the engine's time with `cuda`, as before, since it ends with joins, and a points-to analysis with
+a million variables 0.8 s instead of 2.4 with `cores`.
 
-#### Verified
+### Verified
 
-On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and two RTX 5090 has not seen this version yet.
+On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows, with two RTX 5090, is in the notes of the release.
 
 - 855 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
 - 30,000 random programs whose predicates call each other, some of them with a flaw that keeps the joins, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
@@ -61,58 +65,15 @@ On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and
 
 ## [1.0.0-beta.16] - 2026-12-31
 
-The tenth published beta, with the pushes `1.0.0-beta.15` and `1.0.0-beta.16`. **Knowledge that changes a little costs what the change costs: a changed set shares all but a small part with the last one, a large answer is made from
-the last answer, and a question about any of many values is one search.** Nothing changed in the language, and no answer changed.
+The tenth published beta, with the pushes `1.0.0-beta.15` and `1.0.0-beta.16`. **Knowledge that changes a little costs what the change costs.** Nothing changed in the language, and no answer changed.
 
-### Changed
+In short: a changed set shares all but a small part with the last one, also if another task, a message or the bulk engine still holds that. A large answer is made from the last one: with 10,000 links and one changed in every
+round, a question about all that a node reaches took 0.080 ms a round instead of 0.37 on the M4 Max. A question about any of many values, `exposed(X) :- reach(X, Y), sensitive(Y)`, is one search. A clause with a constant or a repeated variable in its head may have an aggregate again, which
+had been refused since `0.2.23`.
 
-- **Sets share what they have in common.** Since `1.0.0-beta.14` a set that nobody reads any more becomes the next one. But a set that is asked about is held by the bulk engine, which compares it with
-  the next one, and one that another task or a message has is held too, and so is one that a procedure passes to a predicate: it was copied whole. Now a set of more than 512 elements is cut into pieces of some hundred when it is changed for the first time, and
-  a change makes one of them anew. To compare two such sets the engine passes by the pieces that both have. How a set is cut shows nowhere: not in its order, nor in its text, nor in what it is equal to.
-- **An answer is made from the last one.** Since `1.0.0-beta.14` the engine corrects the relations over a set that changes a little, but it sorted and built the answer anew in every round, and with thousands
-  of rows that was nearly all of the time. Now what comes into a relation and goes is put into the last answer or taken out. This holds for one column and for several, whatever the template makes of
-  a row, and for up to 2²⁰ rows instead of 2¹⁶. The answers share their pieces with each other; an answer that has not changed is the same set as before.
-- **Many values are one search, if the rule does not say which one it was.** `exposed(X) :- reach(X, Y), sensitive(Y)` asked the recursion what reaches each sensitive node, one search for every `Y`, and with many of them
-  computed the whole closure. Now a single search begins at all of them. A constant stands for the values in the rules, on every device, wherever `Y` stands in no other place of the clause
-  ([`docs/device-abi.md`](docs/device-abi.md), *One search for all values*). The idea is from Ramakrishnan, Beeri and Krishnamurthy (1988).
-- **Sets are compared faster.** Two names are the same if they stand at the same place, which was not looked at when terms were put in order, and constructors over numbers and strings are compared without the machinery for terms of
-  any depth. Building and changing sets of pairs takes 14 to 16 % fewer instructions.
-- The crates behind `streamlog-host`, which promise nothing: in `streamlog-core` the elements of a set are a type of their own, `Elems`, and no slice any more (`iter`, `get`, `find` and `stretches` read them), and `Term::subterms` gives an iterator; in
-  `streamlog-delta` a request may say what its template makes of a row (`Request::template`), and an answer may come as that set (`Tuples::as_set`).
-
-### Fixed
-
-- **A clause with a constant or a repeated variable in its head may have an aggregate**: `total(1, N) :- N = count{X, Y | e(X, Y)}` was refused, "the tuple variable `X` of an aggregate has no type", since `0.2.23`.
-  `total(K, N) :- K = 1, N = …` was the way around it. No program changes its meaning.
-- What was said about `1.0.0-beta.14`: the rows that it mended were missing in the answers of `tabled all` too, and not only in those of `@gpu all`, with every version from `0.3.0` to `1.0.0-beta.13`.
-
-### Measured
-
-On the silent M4 Max on 2026-12-30, in two runs, each version in turn with the one before, medians of three; the answers were the same. A service holds a graph as a set, changes one link in every round and asks about the new
-graph; milliseconds a round after the first hundred, with `cores`:
-
-| Asked in every round | 10,000 links, 5,000 nodes | | 100,000 links, 100,000 nodes | |
-| --- | ---: | ---: | ---: | ---: |
-| | `beta.14` | `beta.16` | `beta.14` | `beta.16` |
-| the direct neighbours of a node | 0.10 | 0.009 | 0.72 | 0.020 |
-| every node that it reaches | 0.37 | 0.080 | 0.75 | 0.027 |
-| what a node reaches, for 10 nodes one after the other | 2.3 | 0.59 | 0.86 | 0.14 |
-| through a rule: which nodes reach one of five sensitive ones | 0.30 | 0.009 | 0.78 | 0.012 |
-| through a rule: which nodes one of three others reaches | 1.2 | 0.086 | 0.77 | 0.042 |
-
-- All pairs of nodes two links apart, 20,000 rows of 10,000 links, take 0.012 ms a round instead of 2.1 with `1.0.0-beta.15`, and 400,000 rows of 200,000 links 0.077 ms instead of 46.
-- One question by itself, which of 10,000 nodes with 20,000 links reach one of 1,000 sensitive ones, takes under 1 ms and 22 MiB instead of 180 ms and 2.2 GiB; of 100,000 nodes 7 ms and 148 MiB instead of 348 ms and 3.5 GiB.
-- A round of `exposure.kl1` with 8,000 hosts and 4,000 rules takes 2.2 ms instead of 4.8. From start to exit, 512 hosts on `cpu`: 0.029 s, with `1.0.0-beta.15` 0.096; 4,096 hosts on `cores`: 0.319 s and 200 MiB, before 0.362 s and 827 MiB.
-- To build a set of 50,000 pairs, twice, takes 0.04 s instead of 0.56. The classics, the pure engine, tasks and a table of a million rows take as long as with `1.0.0-beta.14`, within a few percent.
-
-More is in [`docs/speed.md`](docs/speed.md).
-
-### Verified
-
-- On an Apple M4 Max: 844 tests, and once more all of them with sets and thresholds cut small (`--cfg small_pieces`, [`docs/building.md`](docs/building.md)), which continuous integration does from now on for the runtime and the bulk engine; 385 conformance
-  cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `ane` and `xpu`, 375 on the reference machine, and every device check. What ran on the commit of this release, on Linux with an RTX 4090 and under Windows too, is in its notes.
-- Random programs ask for one constant that stands for all values, 3,234 times in the longest run, and get the 17.5 million rows that the joins give.
-- Of 77 faults that were put into the new code on purpose, the tests find all.
+It passed with 844 tests on macOS, 842 on Linux and 831 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.16`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.16/CHANGELOG.md).
 
 ## [1.0.0-beta.14] - 2026-12-30
 
