@@ -16,24 +16,15 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.14`
+## [1.0.0-beta.14] - 2026-12-30
+
+The ninth published beta. **It mends bulk queries that could miss rows where a rule names a number beyond 32 bits**, since `0.3.0` (*Fixed*). If your programs have such rules, use this version
+or a later one.
 
 **The answers about knowledge that changes a little are corrected, not computed again; a set that is built or changed is not copied any more; a question computes only what it needs of a recursion below
 it; and recursion on a GPU waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
 
-#### Documents
-
-- **The README says what StreamLog is for, and what not**, how it compares with what else there is, and that the proofs are about the language and not about the code. It follows an assessment by
-  an agent that was given nothing but the address of this repository, and it is a quarter as long. What stood in it is in pages of its own: [what works](docs/status.md), [speed](docs/speed.md),
-  [running programs](docs/running.md), [building and testing](docs/building.md), [Claude Code](docs/claude-code.md) and [what lies where](docs/layout.md). Its example is tested like those of the guides.
-- [`docs/speed.md`](docs/speed.md) names those who used bit matrices for the same questions before (RecStep, 2018), newer numbers of others (SRDatalog, 2026), and what SICStus Prolog
-  publishes for the naive reverse: more than three times ours.
-- [**Whose work this rests on**](docs/credits.md) is new: the papers and systems that StreamLog uses, and what it took from each. Among them Motik, Nenov, Piro and Horrocks, and Gupta, Mumick and
-  Subrahmanian, for the relations that follow their facts.
-- Corrected: the table of what works said that Theorems 4 and 5 for v0.13 need hypotheses of their own. They have needed only the standing ones of §4 since they were proved so
-  ([`proofs/README.md`](proofs/README.md)).
-
-#### Fixed
+### Fixed
 
 - **Bulk queries could miss rows where a rule names a number beyond the 32 bits of a device.** Such numbers have no place on a device, so the CPU computes the relation. In these three cases
   the device passed over the rule instead, and its rows were missing, with `cores`, the default, as on a GPU:
@@ -45,20 +36,16 @@ it; and recursion on a GPU waits for the GPU three times in a round instead of t
   Numbers beyond 32 bits in the facts, and results that a variable takes, were not concerned, nor were `--device rows`, `all` and the reference machine. New tests make random programs with such numbers and
   compare them with the machine's own evaluation.
 
-#### Changed
+### Changed
 
 - **Relations follow their sets.** A program that adds a fact to a set, or takes one out, and asks again gets its answer from the relations of the last set, in which only
   what the change touches is corrected: recursions, negated calls, counts, sums, least and greatest values. That begins with the fifth set in a row that differs from the one before in a few
   elements, if they have 256 facts or more. A change that touches much is computed as before, and so are answers with more than 65,536 rows. The engine holds the last sets of up to four such rows for each
   predicate. This runs on the CPU, whatever the device is. ([`docs/device-abi.md`](docs/device-abi.md), *From one set to the next*.)
-  Compared in turn with the same version without it on an Apple M3 Ultra that was in use, so these are no measurements yet: a service adds a link in every round and asks, with 10,000 links between
-  10,000 nodes, which nodes reach one of five others: 0.2 ms a round instead of 1.2; whether a given one does: 0.2 instead of 1.0; where 30 nodes lead: 0.9 instead of 6.8. Between 5,000 nodes, where most nodes
-  reach most others, it is 0.5 instead of 2.1, 0.3 instead of 1.0 and 7 instead of 15. With 100,000 links 2.5 ms instead of 9.9, half of which is the new set itself. Where every change
-  concerns most of a relation nothing is gained, and the attempts to find that out cost up to half as much again over the first 40 sets, and less and less after that.
+  Where every change concerns most of a relation nothing is gained, and the attempts to find that out cost up to half as much again over the first 40 sets, and less and less after that.
 - **A set that nobody reads any more becomes the next one.** `set::insert`, `set::union` and `set::diff` copied the whole set for each element, and a loop kept every one of them until it ended. Now the
-  elements are taken along, if the program reads the old set nowhere again; it finds that out when it is loaded, and for a task when it gets there. Compared in turn on an Apple M3 Ultra that was in
-  use: a set of 10,000 pairs, one after the other, takes 0.04 s instead of 0.9 and 16 MB instead of 2.8 GB; one of 50,000 pairs 0.7 s instead of 32 and 33 MB instead of 55 GB; `exposure.kl1` with 8,000 rules, whose
-  sets are made of lists, 0.8 s instead of 6.4. Of a set that is asked about, the engine holds the last version to compare it with the next, and there it is copied as before. Programs without
+  elements are taken along, if the program reads the old set nowhere again; it finds that out when it is loaded, and for a task when it gets there. Of a set that is asked about, the engine holds the last
+  version to compare it with the next, and there it is copied as before. Programs without
   sets take the same number of instructions; a loop of very short `once` queries takes 2 % more. In the crate `streamlog-core` a set value holds an `Arc<Vec<Term>>` now instead of an `Arc<[Term]>`.
 - **What is kept for a set is found at once** if a program asks about the same set again, without a look at each of its elements.
 - **A recursion is computed only where the rules above it read it**, if its relation depends on a set. `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` now computes what leads to a
@@ -68,9 +55,6 @@ it; and recursion on a GPU waits for the GPU three times in a round instead of t
   ([`docs/device-abi.md`](docs/device-abi.md), *Through the rules above a recursion*.)
 - **What a program asked about the last sets is expected of the next.** If the last two needed the whole relation, the next one begins with it. Until now each new set
   was asked in parts first, and then computed whole as well, which took up to twice as long as it had to.
-- Compared in turn with the state before on an Apple M3 Ultra that was in use, so these are no measurements yet. A service adds a link in every round and asks, with
-  10,000 links between 5,000 nodes, which nodes reach one of five others: 2.1 ms a round instead of 34; whether a given one does: 1.0 ms instead of 36. Between 10,000 nodes it is
-  1.4 ms instead of 3.9, and 1.0 instead of 3.8. With 100 questions about each set, where a node leads, a round takes 54 ms instead of 67. A set of a few links takes as long as before.
 - **A round of joins on `metal`, `opencl` and `cuda` is waited for only where the host needs a number**: the digits of a sort, the size of a join, how many rows are new.
   Until now it waited after every step. The relations had stayed on the GPU before, and the loop itself stays on the host: a loop on the GPU would hardly gain more
   ([`docs/device-abi.md`](docs/device-abi.md), *What is waited for*).
@@ -78,76 +62,79 @@ it; and recursion on a GPU waits for the GPU three times in a round instead of t
 - **What ascends is not sorted again**, on any device: the second relation of a join is in order already where it is joined on its first
   columns, as in most recursions.
 - **The parameters of a kernel go with its launch.** Each had a buffer of its own, and CUDA waits for all kernels before it fills one.
-- Compared in turn with `1.0.0-beta.13`, on machines that were in use, so these are no measurements yet: a round took 1.5 to 3.7 times less on an RTX 4090, and
-  2.2 to 4.1 times less on an Apple M3 Ultra with 80 GPU cores, for recursions that no other plan takes: over three columns, with 60,000 to 44 million rows. From some 10 million rows on
-  the RTX 4090 is ahead of the 128 threads beside it there. Closures over two columns are matrices or go value by value, as before, and `cores` stays the default.
-  On the M3 Ultra batches took a third to a half less, and `exposure.kl1` with 512 hosts 0.27 s instead of 0.53; on the RTX 4090 the batches took
-  as long as before, and the program 0.37 s instead of 0.43. On `cores` nothing changed.
+- What these four gain on an NVIDIA GPU was compared in turn, but on a machine in use, so it is no measurement: a round of a recursion that only the joins take, over three columns, took 1.5 to 3.7 times
+  less on an RTX 4090, and from some 10 million rows on that GPU was ahead of the 128 threads beside it. Batches took as long as before there. Closures over two columns are matrices or go value
+  by value, as before, and `cores` stays the default.
 
-#### Added
+### Added
 
 - `run --counters` also counts the instances that were computed from a part of a recursion below them, and those that were followed from the one before.
 - A failure of a GPU that shows only when nobody waits for that step any more is still told to everyone whose result it touches, also where a relation stays on the GPU
   and is read much later. The tests run every evaluation and batch once for each of its steps, and let that step fail.
 - `device check` compares two more steps with their definition, `fresh` and `join_ascending`.
 
-## [1.0.0-beta.13] - 2026-12-27
+### Documents
 
-The eighth published beta. **A question about a changing relation is answered without computing all of it, and the memory limit is that of the
-machine.** Nothing changed in the language, and no answer changed.
-
-### Added
-
-- **Only what a query asks for is computed**, if it names a constant and its relation depends on a set: `@gpu all(Y : link(E, X, Y))` with `X` known.
-  Until now the engine computed `link` from every node for each new set `E`. Now it computes what this one leads to, if each recursive
-  clause passes the argument on as it is or passes all the others on. With many constants at once, or after enough questions about the
-  same set, it computes the whole, which is then the cheaper way. A closure that has more rows than a table may have
-  can be asked about in this way. What does not depend on a set is computed when the program is loaded, as the specification
-  says, and whole. `run --counters` counts the instances computed in part. (`docs/device-abi.md`, *Only what is asked for*.)
-
-### Changed
-
-- **The memory limit is four fifths of what the machine has**, or of the container if that is less, instead of 8 GiB everywhere. `streamlog mcp` keeps to
-  2 GiB, or to the same part of a smaller machine. `--max-memory` sets another limit or none, as before. A program that grows by mistake
-  is stopped later on a large machine: set a lower limit while you develop.
-- **The limit counts what the system's allocator takes** for each block, not only the bytes asked for, and the buffers of a GPU that shares the memory of
-  the machine. With the same `--max-memory` a program with long lists stops some 10 % earlier than before under Linux, and stays within the limit.
-- *A set is turned into a relation in one pass*, and calls of `member` that ask it by the same pattern share the result. Every query on a relation
-  that depends on a set gains, whether it is recursive or not.
-- *Closures with many rounds* go value by value where matrices were chosen before: a chain, a grid, a road map.
-
-### Fixed
-
-- *Releasing a long list took more memory*, two fifths of what the list had, at the moment at which the program let go of it.
+- **The README says what StreamLog is for, and what not**, how it compares with what else there is, and that the proofs are about the language and not about the code. It follows an assessment by
+  an agent that was given nothing but the address of this repository, and it is a quarter as long. What stood in it is in pages of its own: [what works](docs/status.md), [speed](docs/speed.md),
+  [running programs](docs/running.md), [building and testing](docs/building.md), [Claude Code](docs/claude-code.md) and [what lies where](docs/layout.md). Its example is tested like those of the guides.
+- [`docs/speed.md`](docs/speed.md) names those who used bit matrices for the same questions before (RecStep, 2018), newer numbers of others (SRDatalog, 2026), and what SICStus Prolog
+  publishes for the naive reverse: more than three times ours.
+- [**Whose work this rests on**](docs/credits.md) is new: the papers and systems that StreamLog uses, and what it took from each. Among them Motik, Nenov, Piro and Horrocks, and Gupta, Mumick and
+  Subrahmanian, for the relations that follow their facts.
+- Corrected: the table of what works said that Theorems 4 and 5 for v0.13 need hypotheses of their own. They have needed only the standing ones of §4 since they were proved so
+  ([`proofs/README.md`](proofs/README.md)).
 
 ### Measured
 
-A service that holds a graph as a set, adds a link in every round and asks about the new graph. Milliseconds a round on the M4 Max
-with `cores`, `1.0.0-beta.12` and this version in turn on the silent machine:
+On the silent M4 Max, `1.0.0-beta.13` and this version in turn, two passes of three or five runs each; both gave the same answers. A service holds a graph as a set, adds a link in every round and asks
+about the new graph. Milliseconds a round, with `cores`:
 
 | Asked in every round | 10,000 links, 5,000 nodes | | 100,000 links, 100,000 nodes | |
 | --- | ---: | ---: | ---: | ---: |
-| | `beta.12` | `beta.13` | `beta.12` | `beta.13` |
-| the direct neighbours of a node | 3.63 | 0.84 | 38.6 | 6.0 |
-| every node that it reaches | 20.99 | 0.86 | 93.8 | 5.8 |
-| every node that reaches it | 21.45 | 0.86 | 96.1 | 5.4 |
-| what a node reaches, for 10 nodes one after the other | 23.81 | 4.68 | 103.7 | 41.5 |
-| the same for 30 nodes | 28.60 | 11.42 | | |
-| the same for 100 nodes | 45.82 | 44.04 | | |
+| | `beta.13` | `beta.14` | `beta.13` | `beta.14` |
+| the direct neighbours of a node | 0.79 | 0.16 | 5.3 | 2.1 |
+| every node that it reaches | 0.83 | 0.41 | 5.1 | 2.0 |
+| what a node reaches, for 10 nodes one after the other | 4.5 | 2.5 | 40 | 7.1 |
+| the same for 100 nodes | 43 | 22 | | |
+| through a rule: which nodes reach one of five sensitive ones | 26 | 0.40 | 31 | 3.7 |
+| through a rule: whether a given node does | 26 | 0.24 | 30 | 3.2 |
+| through a rule: which nodes one of three others reaches | 17 | 1.2 | 27 | 3.5 |
 
-With 100 questions about each graph there is little to gain: the first ones are answered one by one, then the closure is computed after all.
-Programs without such questions are as fast as before: the classics of `examples/`, the batches of `streamlog bench` and `exposure.kl1` need as many
-instructions or up to 5 % fewer, and the times of six public graphs, of closures and of a table of a million rows differ by a few percent, either way.
+| Program | `beta.13` | `beta.14` |
+| --- | ---: | ---: |
+| `exposure.kl1`, 8,000 hosts and 4,000 rules, a round, `cores` | 157 ms | 7.1 ms |
+| the same, `metal` | 252 ms | 10.4 ms |
+| `exposure.kl1`, 512 hosts, 10 rounds from start to exit, `metal` | 0.33 s | 0.14 s |
+| a set of 10,000 pairs, built twice, one pair after the other | 0.70 s, 2.7 GiB | 0.04 s, 11 MiB |
+| a recursion over three columns, 19.8 million rows, `metal` | 3.0 s | 2.2 s |
+| the same, 49.5 million rows, `metal` | 3.9 s | 2.8 s |
+| 64 batches of 256 requests against 5.1 million rows, `metal` | 0.106 s | 0.083 s |
+
+On `cores` that recursion takes 1.1 and 2.1 s with either version. The classics of `examples/`, closures and batches on `cores`, and a table of a million rows differ by a few percent, either way.
+More is in [`docs/speed.md`](docs/speed.md).
 
 ### Verified
 
-- On Linux with an RTX 4090: 790 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, 375 on the
-  reference machine, and every device check. On an Apple M4 Max: 791 tests, the cases and the device checks, `metal`, `opencl` and `ane` included; after that only
-  the release of values changed, and the tests of the crates concerned were run again. The model check of the scheduler
-  and the Lean build: by continuous integration. What ran on the commit of this release, under Windows too, is in the notes of the release.
-- What a query asks for is compared with the definition: 24,000 random recursions, some 35,600 of them computed in part, on every plan, gave no wrong answer.
-  Of 13 faults that were put into the new code on purpose, the tests find all.
-- Programs that grow without end were stopped by the default limit inside Linux containers of 512 MiB, 1 GiB and 4 GiB.
+- On Linux with an RTX 4090: 824 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, 375 on the reference machine, every device check, and the
+  model check of the scheduler. On an Apple M3 Ultra: 826 tests, the cases and the device checks on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl` and `xpu`. The Lean build: by continuous
+  integration. What ran on the commit of this release is in its notes.
+- Random programs, compared with the definition: 60,000 with rules of every kind over sets, 42,400 of the forms that are computed in part, 10,000 that build and change sets, and 29 million rows of relations that followed their
+  sets. Such programs found the missing rows (*Fixed*).
+- Of 40 faults that were put into the code for relations that follow their sets, and of 15 into that for sets in place, the tests find all.
+
+## [1.0.0-beta.13] - 2026-12-27
+
+The eighth published beta. **A question about a changing relation is answered without computing all of it, and the memory limit is that of the
+machine.** Nothing changed in the language. **Bulk queries of this version and of those before can miss rows** where a rule names a number beyond 32 bits, since `0.3.0`: `1.0.0-beta.14` mended it.
+
+In short: if a query names a constant and its relation depends on a set, only what it asks for is computed: a service that adds a link to a graph of 10,000 links in every round and asks what
+a node reaches took 0.86 ms a round instead of 21 on the M4 Max. A set is turned into a relation in one pass. The memory limit is four fifths of what the machine or the container has, instead of 8 GiB
+everywhere, and counts what the system's allocator takes and the buffers of a GPU that shares the machine's memory; `streamlog mcp` keeps to 2 GiB.
+
+It passed with 792 tests on macOS, 790 on Linux and 779 under Windows, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.13`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.13/CHANGELOG.md).
 
 ## [1.0.0-beta.12] - 2026-12-26
 

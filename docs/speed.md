@@ -4,7 +4,9 @@
 StreamLog alone for the run. Each number is the median of five runs, of three for the graphs and the largest
 sizes. Only the latest numbers of each machine are here; what each change gained is in
 [`CHANGELOG.md`](../CHANGELOG.md). Bulk queries were timed with `1.0.0-beta.5` (`4059cda`), and what searches top-down with
-`1.0.0-beta.7` (`b57e2b5`), which changed nothing in the bulk engine: all on 2026-12-25.
+`1.0.0-beta.7` (`b57e2b5`), which changed nothing in the bulk engine: all on 2026-12-25. The M4 Max was timed again on 2026-12-30 with
+`1.0.0-beta.14` (`92bc66e`): closures, batches, the classics but the board of twelve, whole programs, and questions about a relation that changes. A number from two passes
+is the mean of their medians.
 
 | Machine | Processor | GPU | System |
 | --- | --- | --- | --- |
@@ -58,16 +60,16 @@ value, on the host whatever the device (105,207,411 inferences: the head rows th
 
 | Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 826,330 | M4 Max | 0.001 | 0.001 | 0.008 | 0.009 | | | 0.001 | 0.002 |
+| 826,330 | M4 Max | 0.001 | 0.001 | 0.002 | 0.004 | | | 0.001 | 0.002 |
 | | Linux | 0.003 | 0.003 | | 0.005 | 0.004 | | | 0.004 |
 | | Windows | 0.003 | 0.003 | | 0.005 | 0.005 | 0.005 | | 0.004 |
-| 5,100,800 | M4 Max | 0.006 | 0.005 | 0.013 | 0.015 | | | 0.005 | 0.006 |
+| 5,100,800 | M4 Max | 0.006 | 0.005 | 0.006 | 0.007 | | | 0.005 | 0.006 |
 | | Linux | 0.008 | 0.008 | | 0.011 | 0.011 | | | 0.010 |
 | | Windows | 0.008 | 0.007 | | 0.010 | 0.010 | 0.010 | | 0.010 |
-| 20,403,599 | M4 Max | 0.014 | 0.009 | 0.020 | | | | | 0.014 |
+| 20,403,599 | M4 Max | 0.014 | 0.010 | 0.011 | | | | | 0.013 |
 | | Linux | 0.015 | 0.021 | | | 0.018 | | | 0.022 |
 | | Windows | 0.015 | 0.015 | | | 0.019 | 0.019 | | 0.021 |
-| 99,420,876 | M4 Max | | 0.114 | 0.125 | | | | | 0.111 |
+| 99,420,876 | M4 Max | | 0.121 | 0.118 | | | | | 0.110 |
 | | Linux | | 0.080 | | | 0.080 | | | 0.074 |
 | | Windows | | 0.112 | | | 0.114 | 0.113 | | 0.109 |
 
@@ -75,24 +77,29 @@ value, on the host whatever the device (105,207,411 inferences: the head rows th
 
 | Rows of `ext(path)` | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 826,330 | M4 Max | 0.065 | 0.037 | 0.080 | 0.105 | | | 0.037 | 0.038 |
+| 826,330 | M4 Max | 0.063 | 0.035 | 0.056 | 0.079 | | | 0.034 | 0.036 |
 | | Linux | 0.077 | 0.069 | | 0.079 | 0.060 | | | 0.063 |
 | | Windows | 0.072 | 0.081 | | 0.088 | 0.074 | 0.067 | | 0.068 |
-| 5,100,800 | M4 Max | 0.167 | 0.083 | 0.110 | 0.149 | | | 0.083 | 0.083 |
+| 5,100,800 | M4 Max | 0.157 | 0.077 | 0.083 | 0.103 | | | 0.077 | 0.076 |
 | | Linux | 0.186 | 0.146 | | 0.137 | 0.126 | | | 0.130 |
 | | Windows | 0.183 | 0.202 | | 0.163 | 0.147 | 0.131 | | 0.135 |
-| 20,403,599 | M4 Max | 0.321 | 0.149 | 0.163 | | | | | 0.148 |
+| 20,403,599 | M4 Max | 0.303 | 0.140 | 0.130 | | | | | 0.136 |
 | | Linux | 0.375 | 0.285 | | | 0.246 | | | 0.259 |
 | | Windows | 0.360 | 0.335 | | | 0.230 | 0.229 | | 0.229 |
-| 99,420,876 | M4 Max | | 0.049 | 0.087 | | | | | 0.051 |
+| 99,420,876 | M4 Max | | 0.044 | 0.061 | | | | | 0.047 |
 | | Linux | | 0.083 | | | 0.081 | | | 0.086 |
 | | Windows | | 0.096 | | | 0.097 | 0.092 | | 0.104 |
 
 **Where a GPU pays.** Seldom, on these machines. At these closures no GPU was ahead of the processor beside it by more than
 three thousandths of a second. One was ahead in three cases: at one public graph, `ego-Facebook`, by 4 to 30 %; at the batches
-against 5 and 20 million rows, by 14 to 35 % on the NVIDIA cards; and at joins over a dense relation, where the RTX 5090 was 1.3 to 2.4 times as fast as the cores, but there
+against 5 and 20 million rows, by 14 to 35 % on the NVIDIA cards, and by 7 % on the M4 Max against 20 million; and at joins over a dense relation, where the RTX 5090 was 1.3 to 2.4 times as fast as the cores
+and the GPU of the M4 Max 1.8 times at 1,024 constants and no faster at 4,096, but there
 the products of bit matrices are 20 to 170 times as fast as the joins of either. So the default, `cores`, is a good choice
 everywhere, and `xpu`, which places each step by what it cost so far, stays close to it.
+
+Since `1.0.0-beta.14` the host waits for a GPU three times in a round of joins and not twenty times. The first two closures of the table took 7 and 13 ms with `metal` before and take 2 and 6
+now. A recursion that only the joins take, because its relation has three columns, still belongs on the cores of this machine: for 19.8 million rows 1.1 s on the cores and 2.2 with `metal` (3.0 before),
+for 49.5 million 2.1 and 2.8 (3.9 before).
 
 **Top-down**: the pure engine on the benchmark the numbers of the 1980s were given in, the naive reverse of a list of
 thirty elements (496 calls). An inference is a call of a pure predicate; each task does the same work, alone on a worker.
@@ -141,31 +148,31 @@ command from its start to its exit, reading and checking the program included. I
 | `nrev.kl1`, 20,000 lists of 30 | M4 Max | 0.316 | | | | | | | |
 | | Linux | 0.442 | | | | | | | |
 | | Windows | 0.395 | | | | | | | |
-| `nrev.kl1`, 10 lists of 1,000 | M4 Max | 0.059 | | | | | | | |
+| `nrev.kl1`, 10 lists of 1,000 | M4 Max | 0.058 | | | | | | | |
 | | Linux | 0.085 | | | | | | | |
 | | Windows | 0.080 | | | | | | | |
-| `queens.kl1`, `size 11` (2,680 solutions) | M4 Max | 0.212 | 0.110 | 0.059 | 0.034 | 0.025 | | | |
+| `queens.kl1`, `size 11` (2,680 solutions) | M4 Max | 0.201 | 0.105 | 0.057 | 0.034 | 0.024 | | | |
 | | Linux | 0.274 | 0.141 | 0.074 | 0.042 | 0.026 | 0.019 | 0.020 | 0.027 |
 | | Windows | 0.227 | 0.121 | 0.067 | 0.041 | 0.031 | 0.027 | 0.031 | 0.040 |
 | `queens.kl1`, `size 12` (14,200 solutions) | M4 Max | 1.222 | 0.626 | 0.330 | 0.180 | 0.118 | | | |
 | | Linux | 1.599 | 0.818 | 0.429 | 0.233 | 0.138 | 0.093 | 0.078 | 0.090 |
 | | Windows | 1.299 | 0.681 | 0.368 | 0.207 | 0.139 | 0.101 | 0.094 | 0.105 |
-| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | M4 Max | 0.269 | 0.269 | 0.273 | 0.282 | 0.285 | | | |
+| `ring.kl1`, `size 10000`, `rounds 100` (a million passes) | M4 Max | 0.277 | 0.279 | 0.285 | 0.297 | 0.296 | | | |
 | | Linux | 0.451 | 0.501 | 0.545 | 0.552 | 0.571 | 0.552 | 0.561 | 0.567 |
 | | Windows | 0.432 | 0.433 | 0.436 | 0.450 | 0.462 | 0.473 | 0.474 | 0.494 |
-| `tree.kl1`, `leaves 500000` (999,999 tasks) | M4 Max | 0.331 | 0.187 | 0.115 | 0.102 | 0.111 | | | |
+| `tree.kl1`, `leaves 500000` (999,999 tasks) | M4 Max | 0.343 | 0.189 | 0.122 | 0.110 | 0.106 | | | |
 | | Linux | 0.641 | 0.400 | 0.355 | 0.253 | 0.226 | 0.229 | 0.223 | 0.251 |
 | | Windows | 0.531 | 0.297 | 0.207 | 0.158 | 0.184 | 0.200 | 0.218 | 0.241 |
 
 - **The queens** are one `all` over the whole search, which the workers without a task share. The board of twelve ran 10
   times as fast on the sixteen cores of the M4 Max as on one, 20 times on 64 threads under Linux and 14 times on 64
   under Windows; it takes a tenth of a second there, and more workers don't help.
-- **The ring** has one token, so one task can run at a time: 3.7 million passes a second on the M4 Max, 1.8 to 2.3 million on the
+- **The ring** has one token, so one task can run at a time: 3.6 million passes a second on the M4 Max, 1.8 to 2.3 million on the
   Threadripper. More workers don't help: under Linux 128 of them pass the token a quarter more slowly than one.
 - **The tree** gains up to eight or sixteen workers: each task is short, and there is little to do beside spawning. A million tasks
   take about 40 MiB.
 - **The naive reverse** of `nrev.kl1` is one task, and each list comes in and goes out through the channels: 31 M LIPS for
-  the short lists and 85 M for the long ones on the M4 Max, 22 M and 59 M under Linux.
+  the short lists and 86 M for the long ones on the M4 Max, 22 M and 59 M under Linux.
 
 **Whole programs with bulk queries**: `examples/knowledge/exposure.kl1`, which evaluates a new instance of its rules in every
 round, over a network of 512 hosts and one of 4,096; and a program that reads a million rows of strings. Seconds from start to
@@ -173,31 +180,46 @@ exit:
 
 | Program and input | Machine | `cpu` | `cores` | `metal` | `opencl` | `cuda` | `cuda:1` | `ane` | `xpu` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `exposure.kl1`, 10 rounds, small | M4 Max | 0.171 | 0.037 | 0.318 | | | | | 0.037 |
+| `exposure.kl1`, 10 rounds, small | M4 Max | 0.099 | 0.032 | 0.144 | | | | | 0.032 |
 | | Linux | 0.170 | 0.066 | | | 0.418 | | | 0.067 |
 | | Windows | 0.247 | 0.095 | | | 0.368 | 0.363 | | 0.094 |
-| `exposure.kl1`, 5 rounds, large | M4 Max | | 0.415 | 0.670 | | | | | 0.414 |
+| `exposure.kl1`, 5 rounds, large | M4 Max | | 0.368 | 0.485 | | | | | 0.366 |
 | | Linux | | 0.879 | | | 1.249 | | | 0.884 |
 | | Windows | | 0.993 | | | 1.162 | 1.171 | | 1.003 |
-| a table of 1,000,000 facts | M4 Max | 0.151 | 0.147 | | | | | | |
+| a table of 1,000,000 facts | M4 Max | 0.146 | 0.146 | | | | | | |
 | | Linux | 0.397 | 0.391 | | | | | | |
 | | Windows | 0.345 | 0.342 | | | | | | |
 
 **Questions about a relation that changes**: a task holds a graph as a set, adds a link in every round and asks about the new graph,
-as `examples/knowledge/reachability.kl1` does. Since `1.0.0-beta.13` only what a question asks for is computed, not the closure of
-the whole graph. In milliseconds a round, the new link included, on the M4 Max with `cores` (2026-12-27, medians of three or five runs):
+as `examples/knowledge/reachability.kl1` does. Only what a question asks for is computed, and since `1.0.0-beta.14` that is not computed anew: the relations of
+the last graph are corrected where the new link touches them. In milliseconds a round, the new link included, on the M4 Max with `cores` (2026-12-30,
+medians of three or five runs):
 
 | Asked in every round | 10,000 links, 5,000 nodes | 100,000 links, 100,000 nodes |
 | --- | ---: | ---: |
-| the direct neighbours of a node | 0.84 | 6.0 |
-| every node that it reaches | 0.86 | 5.8 |
-| every node that reaches it | 0.86 | 5.4 |
-| what a node reaches, for 10 nodes one after the other | 4.7 | 41 |
-| the same for 30 nodes | 11.4 | |
-| the same for 100 nodes | 44.0 | |
+| nothing: the link alone | | 0.07 |
+| the direct neighbours of a node | 0.16 | 2.1 |
+| every node that it reaches | 0.41 | 2.0 |
+| every node that reaches it | 0.35 | 2.0 |
+| what a node reaches, for 10 nodes one after the other | 2.5 | 7.1 |
+| the same for 30 nodes | 6.9 | |
+| the same for 100 nodes | 22 | |
 
-What a node reaches takes about as long as its neighbours: most of a round goes into the set, not into the recursion. With many
-questions about the same graph the whole closure is the cheaper way in the end, and the engine goes over to it.
+Mostly a question goes to a rule above the recursion, as `exposed(X) :- reach(X, Y), sensitive(Y)`, and only what this rule reads of the recursion is computed:
+
+| Asked in every round | 10,000 links, 5,000 nodes | 10,000 links, 10,000 nodes | 100,000 links, 100,000 nodes |
+| --- | ---: | ---: | ---: |
+| which nodes reach one of five sensitive ones | 0.40 | 0.19 | 3.7 |
+| whether a given node does | 0.24 | 0.17 | 3.2 |
+| which nodes one of three others reaches | 1.2 | 0.19 | 3.5 |
+| the first and the third | 1.6 | 0.49 | 12 |
+
+With twice as many links as nodes most nodes reach most others, so the answers of the first column are large. With 100,000 links most of a round goes into the set itself: the
+engine holds it to compare it with the next one, so it is copied. `exposure.kl1` with 8,000 hosts and 4,000 rules, of which one changes in every
+round, takes 7.1 ms a round.
+
+**Sets that are built**: a program puts pairs into a set one after the other, first in a predicate and then in a loop of a task. Since `1.0.0-beta.14` a set that nobody reads again becomes the
+next one, without a copy. For 10,000 pairs that took 0.04 s from start to exit and 11 MiB, for 50,000 pairs 0.58 s and 25 MiB.
 
 **Arithmetic**: one task sums a thousand consecutive integers from a start, 300 times, by a pure predicate; each number
 costs a call, two comparisons and two additions, and in the second column of each machine also the square of the number.
