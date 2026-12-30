@@ -16,197 +16,72 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.16`
+## [1.0.0-beta.16] - 2026-12-30
 
-**Large answers follow the facts as the relations do, and a question about any of many values is one search.** Nothing changed in the language, and no answer changed.
+The tenth published beta, with the pushes `1.0.0-beta.15` and `1.0.0-beta.16`. **Knowledge that changes a little costs what the change costs: a changed set shares all but a small part with the last one, a large answer is made from
+the last answer, and a question about any of many values is one search.** Nothing changed in the language, and no answer changed.
 
-#### Changed
+### Changed
 
+- **Sets share what they have in common.** Since `1.0.0-beta.14` a set that nobody reads any more becomes the next one. But a set that is asked about is held by the bulk engine, which compares it with
+  the next one, and one that another task or a message has is held too, and so is one that a procedure passes to a predicate: it was copied whole. Now a set of more than 512 elements is cut into pieces of some hundred when it is changed for the first time, and
+  a change makes one of them anew. To compare two such sets the engine passes by the pieces that both have. How a set is cut shows nowhere: not in its order, nor in its text, nor in what it is equal to.
 - **An answer is made from the last one.** Since `1.0.0-beta.14` the engine corrects the relations over a set that changes a little, but it sorted and built the answer anew in every round, and with thousands
   of rows that was nearly all of the time. Now what comes into a relation and goes is put into the last answer or taken out. This holds for one column and for several, whatever the template makes of
-  a row, and for up to 2²⁰ rows instead of 2¹⁶. The answers share their pieces with each other, so what is asked about them next has little to compare; an answer that has not changed is the same set as before.
+  a row, and for up to 2²⁰ rows instead of 2¹⁶. The answers share their pieces with each other; an answer that has not changed is the same set as before.
 - **Many values are one search, if the rule does not say which one it was.** `exposed(X) :- reach(X, Y), sensitive(Y)` asked the recursion what reaches each sensitive node, one search for every `Y`, and with many of them
   computed the whole closure. Now a single search begins at all of them. A constant stands for the values in the rules, on every device, wherever `Y` stands in no other place of the clause
   ([`docs/device-abi.md`](docs/device-abi.md), *One search for all values*). The idea is from Ramakrishnan, Beeri and Krishnamurthy (1988).
 - **Sets are compared faster.** Two names are the same if they stand at the same place, which was not looked at when terms were put in order, and constructors over numbers and strings are compared without the machinery for terms of
   any depth. Building and changing sets of pairs takes 14 to 16 % fewer instructions.
-- In the crate `streamlog-delta` a request may say what its template makes of a row (`Request::template`), and an answer may come as that set (`Tuples::as_set`).
-
-#### Fixed
-
-- **A clause with a constant or a repeated variable in its head may have an aggregate**: `total(1, N) :- N = count{X, Y | e(X, Y)}` was refused, "the tuple variable `X` of an aggregate has no type", since `0.2.23`.
-  `total(K, N) :- K = 1, N = …` was the way around it. No program changes its meaning.
-- The test `a_grant_of_a_single_file` failed if the target directory was below a linked one, as `/tmp` is on macOS.
-
-#### Measured
-
-On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians. A program holds a graph as a set, changes one link in every round, and asks. Microseconds a round:
-
-| Asked in every round | `1.0.0-beta.15` | `1.0.0-beta.16` |
-| --- | ---: | ---: |
-| 10,000 links, 5,000 nodes: what a node reaches | 212 | 80 |
-| which nodes reach one of five sensitive ones | 142 | 9 |
-| which nodes reach one of 1,000 | 193 | 9 |
-| what one of three others reaches | 886 | 86 |
-| all pairs two links apart (20,000 rows) | 2,053 | 12 |
-| 100,000 links, 100,000 nodes: what a node reaches | 31 | 27 |
-| which nodes reach one of five sensitive ones | 47 | 12 |
-| 200,000 links, 100,000 nodes: all pairs two links apart (400,000 rows) | 46,323 | 77 |
-
-- One question by itself, which of 10,000 nodes with 20,000 links reach one of 1,000 sensitive ones: 180 ms and 2.2 GiB before, under 1 ms and 22 MiB now. Of 100,000 nodes: 348 ms and 3.5 GiB, now 7 ms and 148 MiB.
-- `exposure.kl1`, from start to exit, 512 hosts: on `cpu` 0.096 s before and 0.029 s now, on `cores` 0.030 and 0.023 s. 4,096 hosts on `cores`: 0.362 s and 827 MiB, now 0.319 s and 200 MiB. With 8,000 hosts a round takes 2.2 ms instead of 2.8.
-- The classics take as long as before, some a few percent less. What a node's direct neighbours are, and whether one given node reaches a sensitive one, takes as long as before.
-
-#### Verified
-
-On the M4 Max, on a fresh clone:
-
-- 844 tests, and once more all of them with sets and thresholds cut small (`--cfg small_pieces`), and the 385 conformance cases on every device, the Neural Engine included. The Linux machine with its RTX 4090 has not seen this version yet, nor
-  has the one with Windows.
-- Random programs ask for one constant that stands for all values, 3,234 times in the longest run, and get the 17.5 million rows that the joins give.
-- Of 54 faults that were put into the new code on purpose, the tests find all.
-
-### `1.0.0-beta.15`
-
-**A change of a large set copies a small part of it, also if somebody else holds the set.** Nothing changed in the language, and no answer changed.
-
-#### Changed
-
-- **Sets share what they have in common.** Since `1.0.0-beta.14` a set that nobody reads any more becomes the next one. But a set that is asked about is held by the bulk engine, which compares it with
-  the next one, and one that another task or a message has is held too, and so is one that a procedure passes to a predicate: it was copied whole. Now a set of more than 512 elements is cut into pieces of some hundred when it is changed for the first time, and
-  a change makes one of them anew. To compare two such sets the engine passes by the pieces that both have. How a set is cut shows nowhere: not in its order, nor in its text, nor in what it is equal to.
-- **An answer is put in order as numbers**, and not sorted again when it becomes a set. That was most of what was left of a round in which the engine corrects its relations.
-- In the crate `streamlog-core` the elements of a set are a type of their own, `Elems`, and no slice any more: `iter`, `get`, `find` and `stretches` read them. `Term::subterms` gives an iterator.
-
-#### Measured
-
-On the silent M4 Max, `1.0.0-beta.14` and this version in turn, medians of three runs, with the same answers. A service holds a graph as a set, adds a link in every round and asks about the new graph; milliseconds a
-round after the first hundred, with `cores`:
-
-| Asked in every round | 10,000 links, 5,000 nodes | | 100,000 links, 100,000 nodes | |
-| --- | ---: | ---: | ---: | ---: |
-| | `beta.14` | `beta.15` | `beta.14` | `beta.15` |
-| the direct neighbours of a node | 0.10 | 0.009 | 0.72 | 0.019 |
-| every node that it reaches | 0.37 | 0.21 | 0.75 | 0.030 |
-| what a node reaches, for 10 nodes one after the other | 2.3 | 1.6 | 0.86 | 0.17 |
-| through a rule: which nodes reach one of five sensitive ones | 0.30 | 0.14 | 0.78 | 0.046 |
-| through a rule: which nodes one of three others reaches | 1.2 | 0.89 | 0.77 | 0.044 |
-
-A round of `exposure.kl1` with 8,000 hosts and 4,000 rules takes 2.8 ms instead of 4.8, and to build a set of 50,000 pairs, twice, 0.04 s instead of 0.56. **There is a price**: the queens take 2 % longer, and so do short
-naive reversals of `nrev.kl1`; the pure engine of `streamlog bench`, tasks, the ring, a table of a million rows and small sets are as fast as before, within 2 %.
-
-#### Verified
-
-- 837 tests, and once more all of them with nearly every set that a program changes in pieces of four elements (`--cfg small_pieces`, [`docs/building.md`](docs/building.md)), which continuous integration does from now on for the
-  runtime and the bulk engine. Without this no random program had sets large enough to be cut.
-- Of 23 faults that were put into the new code on purpose, the tests find all.
-
-## [1.0.0-beta.14] - 2026-12-30
-
-The ninth published beta. **It mends bulk queries that could miss rows where a rule names a number beyond 32 bits**, since `0.3.0` (*Fixed*). If your programs have such rules, use this version
-or a later one.
-
-**The answers about knowledge that changes a little are corrected, not computed again; a set that is built or changed is not copied any more; a question computes only what it needs of a recursion below
-it; and recursion on a GPU waits for the GPU three times in a round instead of twenty.** Nothing changed in the language, and no answer changed but some that were wrong (*Fixed*).
+- The crates behind `streamlog-host`, which promise nothing: in `streamlog-core` the elements of a set are a type of their own, `Elems`, and no slice any more (`iter`, `get`, `find` and `stretches` read them), and `Term::subterms` gives an iterator; in
+  `streamlog-delta` a request may say what its template makes of a row (`Request::template`), and an answer may come as that set (`Tuples::as_set`).
 
 ### Fixed
 
-- **Bulk queries could miss rows where a rule names a number beyond the 32 bits of a device.** Such numbers have no place on a device, so the CPU computes the relation. In these three cases
-  the device passed over the rule instead, and its rows were missing, with `cores`, the default, as on a GPU:
-  - the number is the result of a computation: `five(X) :- t(X), X * 1000000000 = 5000000000`, since `0.3.0`;
-  - or a sum: `5000000000 = sum{Y | u(Y)}`, since `0.3.0`;
-  - or it stands in the head of a clause of a recursive predicate over a set, and the query asks for it: `link(E, 3000000000, 5) :- member(pair(_, 5), E)` and `@gpu all(Y : link(E, 3000000000, Y))`, since
-    `1.0.0-beta.13`.
-
-  Numbers beyond 32 bits in the facts, and results that a variable takes, were not concerned, nor were `--device rows`, `all` and the reference machine. New tests make random programs with such numbers and
-  compare them with the machine's own evaluation.
-
-### Changed
-
-- **Relations follow their sets.** A program that adds a fact to a set, or takes one out, and asks again gets its answer from the relations of the last set, in which only
-  what the change touches is corrected: recursions, negated calls, counts, sums, least and greatest values. That begins with the fifth set in a row that differs from the one before in a few
-  elements, if they have 256 facts or more. A change that touches much is computed as before, and so are answers with more than 65,536 rows. The engine holds the last sets of up to four such rows for each
-  predicate. This runs on the CPU, whatever the device is. ([`docs/device-abi.md`](docs/device-abi.md), *From one set to the next*.)
-  Where every change concerns most of a relation nothing is gained, and the attempts to find that out cost up to half as much again over the first 40 sets, and less and less after that.
-- **A set that nobody reads any more becomes the next one.** `set::insert`, `set::union` and `set::diff` copied the whole set for each element, and a loop kept every one of them until it ended. Now the
-  elements are taken along, if the program reads the old set nowhere again; it finds that out when it is loaded, and for a task when it gets there. Of a set that is asked about, the engine holds the last
-  version to compare it with the next, and there it is copied as before. Programs without
-  sets take the same number of instructions; a loop of very short `once` queries takes 2 % more. In the crate `streamlog-core` a set value holds an `Arc<Vec<Term>>` now instead of an `Arc<[Term]>`.
-- **What is kept for a set is found at once** if a program asks about the same set again, without a look at each of its elements.
-- **A recursion is computed only where the rules above it read it**, if its relation depends on a set. `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` now computes what leads to a
-  sensitive node, and not where every node leads; with `X` known, where this one leads. Until now that held for a question to the recursive
-  predicate itself. The recursion needs one of the forms of `1.0.0-beta.13`, and another atom of the clause has to say which values it reads. Negated calls and
-  the group of an aggregate count too. After enough such questions about the same sets the whole is computed, and kept for all.
-  ([`docs/device-abi.md`](docs/device-abi.md), *Through the rules above a recursion*.)
-- **What a program asked about the last sets is expected of the next.** If the last two needed the whole relation, the next one begins with it. Until now each new set
-  was asked in parts first, and then computed whole as well, which took up to twice as long as it had to.
-- **A round of joins on `metal`, `opencl` and `cuda` is waited for only where the host needs a number**: the digits of a sort, the size of a join, how many rows are new.
-  Until now it waited after every step. The relations had stayed on the GPU before, and the loop itself stays on the host: a loop on the GPU would hardly gain more
-  ([`docs/device-abi.md`](docs/device-abi.md), *What is waited for*).
-- **The GPUs use their buffers again**, as `cores` has done since `1.0.0-beta.3`, and give them back when an evaluation or a batch is done.
-- **What ascends is not sorted again**, on any device: the second relation of a join is in order already where it is joined on its first
-  columns, as in most recursions.
-- **The parameters of a kernel go with its launch.** Each had a buffer of its own, and CUDA waits for all kernels before it fills one.
-- What these four gain on an NVIDIA GPU was compared in turn, but on a machine in use, so it is no measurement: a round of a recursion that only the joins take, over three columns, took 1.5 to 3.7 times
-  less on an RTX 4090, and from some 10 million rows on that GPU was ahead of the 128 threads beside it. Batches took as long as before there. Closures over two columns are matrices or go value
-  by value, as before, and `cores` stays the default.
-
-### Added
-
-- `run --counters` also counts the instances that were computed from a part of a recursion below them, and those that were followed from the one before.
-- A failure of a GPU that shows only when nobody waits for that step any more is still told to everyone whose result it touches, also where a relation stays on the GPU
-  and is read much later. The tests run every evaluation and batch once for each of its steps, and let that step fail.
-- `device check` compares two more steps with their definition, `fresh` and `join_ascending`.
-
-### Documents
-
-- **The README says what StreamLog is for, and what not**, how it compares with what else there is, and that the proofs are about the language and not about the code. It follows an assessment by
-  an agent that was given nothing but the address of this repository, and it is a quarter as long. What stood in it is in pages of its own: [what works](docs/status.md), [speed](docs/speed.md),
-  [running programs](docs/running.md), [building and testing](docs/building.md), [Claude Code](docs/claude-code.md) and [what lies where](docs/layout.md). Its example is tested like those of the guides.
-- [`docs/speed.md`](docs/speed.md) names those who used bit matrices for the same questions before (RecStep, 2018), newer numbers of others (SRDatalog, 2026), and what SICStus Prolog
-  publishes for the naive reverse: more than three times ours.
-- [**Whose work this rests on**](docs/credits.md) is new: the papers and systems that StreamLog uses, and what it took from each. Among them Motik, Nenov, Piro and Horrocks, and Gupta, Mumick and
-  Subrahmanian, for the relations that follow their facts.
-- Corrected: the table of what works said that Theorems 4 and 5 for v0.13 need hypotheses of their own. They have needed only the standing ones of §4 since they were proved so
-  ([`proofs/README.md`](proofs/README.md)).
+- **A clause with a constant or a repeated variable in its head may have an aggregate**: `total(1, N) :- N = count{X, Y | e(X, Y)}` was refused, "the tuple variable `X` of an aggregate has no type", since `0.2.23`.
+  `total(K, N) :- K = 1, N = …` was the way around it. No program changes its meaning.
+- What was said about `1.0.0-beta.14`: the rows that it mended were missing in the answers of `tabled all` too, and not only in those of `@gpu all`, with every version from `0.3.0` to `1.0.0-beta.13`.
 
 ### Measured
 
-On the silent M4 Max, `1.0.0-beta.13` and this version in turn, two passes of three or five runs each; both gave the same answers. A service holds a graph as a set, adds a link in every round and asks
-about the new graph. Milliseconds a round, with `cores`:
+On the silent M4 Max on 2026-12-30, in two runs, each version in turn with the one before, medians of three; the answers were the same. A service holds a graph as a set, changes one link in every round and asks about the new
+graph; milliseconds a round after the first hundred, with `cores`:
 
 | Asked in every round | 10,000 links, 5,000 nodes | | 100,000 links, 100,000 nodes | |
 | --- | ---: | ---: | ---: | ---: |
-| | `beta.13` | `beta.14` | `beta.13` | `beta.14` |
-| the direct neighbours of a node | 0.79 | 0.16 | 5.3 | 2.1 |
-| every node that it reaches | 0.83 | 0.41 | 5.1 | 2.0 |
-| what a node reaches, for 10 nodes one after the other | 4.5 | 2.5 | 40 | 7.1 |
-| the same for 100 nodes | 43 | 22 | | |
-| through a rule: which nodes reach one of five sensitive ones | 26 | 0.40 | 31 | 3.7 |
-| through a rule: whether a given node does | 26 | 0.24 | 30 | 3.2 |
-| through a rule: which nodes one of three others reaches | 17 | 1.2 | 27 | 3.5 |
+| | `beta.14` | `beta.16` | `beta.14` | `beta.16` |
+| the direct neighbours of a node | 0.10 | 0.009 | 0.72 | 0.020 |
+| every node that it reaches | 0.37 | 0.080 | 0.75 | 0.027 |
+| what a node reaches, for 10 nodes one after the other | 2.3 | 0.59 | 0.86 | 0.14 |
+| through a rule: which nodes reach one of five sensitive ones | 0.30 | 0.009 | 0.78 | 0.012 |
+| through a rule: which nodes one of three others reaches | 1.2 | 0.086 | 0.77 | 0.042 |
 
-| Program | `beta.13` | `beta.14` |
-| --- | ---: | ---: |
-| `exposure.kl1`, 8,000 hosts and 4,000 rules, a round, `cores` | 157 ms | 7.1 ms |
-| the same, `metal` | 252 ms | 10.4 ms |
-| `exposure.kl1`, 512 hosts, 10 rounds from start to exit, `metal` | 0.33 s | 0.14 s |
-| a set of 10,000 pairs, built twice, one pair after the other | 0.70 s, 2.7 GiB | 0.04 s, 11 MiB |
-| a recursion over three columns, 19.8 million rows, `metal` | 3.0 s | 2.2 s |
-| the same, 49.5 million rows, `metal` | 3.9 s | 2.8 s |
-| 64 batches of 256 requests against 5.1 million rows, `metal` | 0.106 s | 0.083 s |
+- All pairs of nodes two links apart, 20,000 rows of 10,000 links, take 0.012 ms a round instead of 2.1 with `1.0.0-beta.15`, and 400,000 rows of 200,000 links 0.077 ms instead of 46.
+- One question by itself, which of 10,000 nodes with 20,000 links reach one of 1,000 sensitive ones, takes under 1 ms and 22 MiB instead of 180 ms and 2.2 GiB; of 100,000 nodes 7 ms and 148 MiB instead of 348 ms and 3.5 GiB.
+- A round of `exposure.kl1` with 8,000 hosts and 4,000 rules takes 2.2 ms instead of 4.8. From start to exit, 512 hosts on `cpu`: 0.029 s, with `1.0.0-beta.15` 0.096; 4,096 hosts on `cores`: 0.319 s and 200 MiB, before 0.362 s and 827 MiB.
+- To build a set of 50,000 pairs, twice, takes 0.04 s instead of 0.56. The classics, the pure engine, tasks and a table of a million rows take as long as with `1.0.0-beta.14`, within a few percent.
 
-On `cores` that recursion takes 1.1 and 2.1 s with either version. The classics of `examples/`, closures and batches on `cores`, and a table of a million rows differ by a few percent, either way.
 More is in [`docs/speed.md`](docs/speed.md).
 
 ### Verified
 
-- On Linux with an RTX 4090: 824 tests, 385 conformance cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `opencl`, `cuda` and `xpu`, 375 on the reference machine, every device check, and the
-  model check of the scheduler. On an Apple M3 Ultra: 826 tests, the cases and the device checks on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl` and `xpu`. The Lean build: by continuous
-  integration. What ran on the commit of this release is in its notes.
-- Random programs, compared with the definition: 60,000 with rules of every kind over sets, 42,400 of the forms that are computed in part, 10,000 that build and change sets, and 29 million rows of relations that followed their
-  sets. Such programs found the missing rows (*Fixed*).
-- Of 40 faults that were put into the code for relations that follow their sets, and of 15 into that for sets in place, the tests find all.
+- On an Apple M4 Max: 844 tests, and once more all of them with sets and thresholds cut small (`--cfg small_pieces`, [`docs/building.md`](docs/building.md)), which continuous integration does from now on for the runtime and the bulk engine; 385 conformance
+  cases on the runtime and on `cpu`, `rows`, `host`, `cores`, `metal`, `opencl`, `ane` and `xpu`, 375 on the reference machine, and every device check. What ran on the commit of this release, on Linux with an RTX 4090 and under Windows too, is in its notes.
+- Random programs ask for one constant that stands for all values, 3,234 times in the longest run, and get the 17.5 million rows that the joins give.
+- Of 77 faults that were put into the new code on purpose, the tests find all.
+
+## [1.0.0-beta.14] - 2026-12-30
+
+The ninth published beta. **It mended bulk queries that could miss rows where a rule names a number beyond 32 bits** as the result of a computation or of a sum, since `0.3.0`, or in the head of a clause of a recursive predicate over a set that the query
+asks for, since `1.0.0-beta.13`. `@gpu all` and `tabled all` were concerned, `all` and `--device rows` not. Nothing changed in the language.
+
+In short: relations follow their sets. A program that adds a fact to a set, or takes one out, and asks again gets its answer from the relations of the last set, corrected where the change touches them: with 8,000 hosts a round of `exposure.kl1` took 7.1 ms
+instead of 157 on the M4 Max. A set that nobody reads any more becomes the next one instead of being copied. A question to a rule above a recursion computes only what the rule reads of it. A round of joins waits three times for a GPU instead of twenty. The README says what
+StreamLog is for, and what not, after an assessment by an agent that knew nothing but the repository; the rest of it went to pages of its own, and [`docs/credits.md`](docs/credits.md) says whose work this rests on.
+
+It passed with 826 tests on macOS and 824 on Linux, and 385 conformance cases on the runtime and every device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.14`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.14/CHANGELOG.md).
 
 ## [1.0.0-beta.13] - 2026-12-27
 
