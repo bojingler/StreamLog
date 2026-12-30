@@ -711,9 +711,9 @@ fn a_rule_above_a_closure_reads_a_part_of_it() {
     let computed = engine.instances_computed();
     assert_eq!((computed.on_device, computed.through, computed.in_part), (1, 1, 0));
     assert_eq!(engine.instances_kept(), 1, "`from`, not `reach`");
-    // For many names a part does not pay.
+    // Nobody asks which of the names it was, so they are one search, and a part pays for many of them, too.
     assert_eq!(led(&engine, &s, &["n150", "n170", "nobody"]), 49);
-    assert_eq!((engine.instances_computed().through, engine.instances_kept()), (1, 2));
+    assert_eq!((engine.instances_computed().through, engine.instances_kept()), (2, 1));
     // One end of the arcs, by a constant: the closure is asked for what leads to it.
     let (engine, counted) = engine_on(Cores::with(3, 1), &prog);
     let (t, some) = (long_chain(&prog), Term::set(vec![string("n100"), string("n150")]));

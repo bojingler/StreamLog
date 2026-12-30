@@ -152,6 +152,8 @@ fn a_part_by_constants_needs_a_recursion_that_reads_them() {
         let part = restrict(rules, &Symbol::new("r"), asked, &mut |_, _| may);
         part.map(|part| {
             let p = part.restricted[&Symbol::new("p")];
+            // One constant for all is one that the program does not ask for.
+            assert!(!p.any || asked.is_none());
             (p.argument, p.most, part.restricted.contains_key(&Symbol::new("r")))
         })
     };
@@ -174,6 +176,19 @@ fn a_part_by_constants_needs_a_recursion_that_reads_them() {
     let apart = with(vec![atom("e", &[X, Y]), atom("u", &[Z]), atom("p", &[Z, Z])]);
     assert_eq!(ask(&apart, Some((0, &numbers[..1])), true), Err(Whole::Always));
     assert_eq!(ask(&apart, None, true), Ok((0, 2, false)));
+    // One search from the rows of `u`, or one from the constant: that one is what was asked for.
+    let any = with(vec![atom("u", &[Z]), atom("p", &[Z, X]), atom("e", &[X, Y])]);
+    assert_eq!(ask(&any, None, true), Ok((0, 1, false)), "one constant for the rows of `u`");
+    assert_eq!(ask(&any, Some((0, &numbers[..1])), true), Ok((1, 1, true)));
+    // Two that call each other above the recursion: what one of them says of its values depends on the recursion.
+    let mut each_other = rules.clone();
+    each_other.arity.extend([("m", 1), ("r", 1)].map(|(p, columns)| (Symbol::new(p), columns)));
+    let mut add = |head: &str, body: Vec<Atom>| each_other.rules.push(Rule { head: atom(head, &[X]), body });
+    add("r", vec![atom("u", &[X])]);
+    add("r", vec![atom("m", &[Y]), atom("p", &[Y, X])]);
+    add("m", vec![atom("r", &[X])]);
+    let part = restrict(&each_other, &Symbol::new("r"), None, &mut |_, _| true);
+    assert_eq!(part.err(), Some(Whole::Always));
     let none = with(vec![atom("e", &[X, Y])]);
     assert_eq!(ask(&none, Some((0, &numbers[..1])), true), Err(Whole::Always), "no recursion");
     // An instance that is there is read, and next time it may not be.
@@ -184,12 +199,13 @@ fn a_part_by_constants_needs_a_recursion_that_reads_them() {
 }
 
 /// `r` with rules above the recursion, asked for whole or for some constants: the rows are those of the definition, whichever
-/// of the predicates below may be restricted. How often a recursion was, by the constants and by the rules above, and how often not.
-fn through(programs: usize, seed: u64) -> [usize; 4] {
+/// of the predicates below may be restricted. How often a recursion was, by the constants and by the rules above, and how often not; and how
+/// often one constant stood for all values of an argument.
+fn through(programs: usize, seed: u64) -> [usize; 5] {
     let rng = &mut Rng::new(1000 + seed);
     let r = Symbol::new("r");
     let cores = Cores::with(4, 8);
-    let mut seen = [0; 4];
+    let mut seen = [0; 5];
     for k in 0..programs {
         let n = 3 + rng.below(6);
         let typed = rng.below(2) == 0;
@@ -209,14 +225,23 @@ fn through(programs: usize, seed: u64) -> [usize; 4] {
             }
         }
         let templates = if typed { 21 } else { 17 };
+        // In every other program one rule reads the recursion, and mostly does not say which value it was.
+        let alone = rng.below(2) == 0;
         for (head, most) in [("m", 2), ("r", 2)] {
-            for _ in 0..1 + rng.below(most) {
+            for _ in 0..if alone { 1 } else { 1 + rng.below(most) } {
                 let mut i = rng.below(templates);
                 // `m` reads no `m`.
                 while head == "m" && matches!(i, 7 | 8 | 9 | 15 | 18) {
                     i = rng.below(templates);
                 }
-                rules.rules.push(reading(head, i, &constants[rng.below(n)]));
+                let c = &constants[rng.below(n)];
+                rules.rules.push(match rng.below(if alone { 8 } else { 2 }) {
+                    0 => reading(head, i, c),
+                    _ => match rng.below(if typed { ASKING } else { ASKING - 2 }) {
+                        13 | 14 | 20 if head == "m" => asking(head, 0, c),
+                        i => asking(head, i, c),
+                    },
+                });
             }
         }
         rules.check().unwrap_or_else(|e| panic!("{e}: {:#?}", rules.rules));
@@ -249,6 +274,13 @@ fn through(programs: usize, seed: u64) -> [usize; 4] {
                 let asked = Symbol::new(&format!("{p}={}", restricted.argument));
                 let values = part.rules.tables.get(&asked).map(|rows| rows.len());
                 let values = values.or(found.get(&asked).map(Vec::len)).unwrap_or(0);
+                if restricted.any {
+                    // One constant stands for them.
+                    let part = &found[&Symbol::new(&format!("{p}?{}", restricted.argument))];
+                    assert!(part.iter().all(|row| row[restricted.argument] == Term::int(0)), "{}", what());
+                    seen[4] += usize::from(!part.is_empty());
+                    continue;
+                }
                 assert!(values <= restricted.most, "{values} values, {restricted:?}: {}", what());
             }
             let rows = found.remove(&part.pred);
@@ -272,7 +304,7 @@ fn through(programs: usize, seed: u64) -> [usize; 4] {
 #[test]
 fn a_recursion_is_restricted_by_the_rules_above_it() {
     let runs = std::env::var("STREAMLOG_DEVICE_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(15);
-    let mut seen = [0; 4];
+    let mut seen = [0; 5];
     std::thread::scope(|scope| {
         let threads: Vec<_> = (0..4).map(|seed| scope.spawn(move || through(20 * runs, seed))).collect();
         for thread in threads {
@@ -281,10 +313,10 @@ fn a_recursion_is_restricted_by_the_rules_above_it() {
         }
     });
     eprintln!(
-        "restricted by constants {}, by the rules {}; never {}, not now {}",
-        seen[0], seen[1], seen[2], seen[3]
+        "restricted by constants {}, by the rules {}; never {}, not now {}; {} times one constant for all",
+        seen[0], seen[1], seen[2], seen[3], seen[4]
     );
-    assert!(seen[0] > 5 * runs && seen[1] > 5 * runs, "{seen:?}");
+    assert!(seen[0] > 5 * runs && seen[1] > 5 * runs && seen[4] > 3 * runs, "{seen:?}");
 }
 
 /// Thousands of predicates above a recursion are gone through in no time to speak of.

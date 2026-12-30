@@ -32,6 +32,14 @@
 //! aggregate; the variables of its tuple range over all rows, so they never say which ones.
 //!
 //! A predicate between that does not recur is restricted in the same way if it leads to a recursion, by a further atom in each of its rules.
+//!
+//! **Which value it was.** Often nobody wants to know: `led(y) :- asked(x), p(x, y)` holds of what some `x` leads to, whichever it is. To compute
+//! the rows for each `x` would be as many searches as there are values, and mostly they find the same. If every reader has a
+//! variable at `g` that its rule needs only for atoms which have nothing else in common with the rest, and all readers ask for the same
+//! values, one constant stands for them all: `p?g(0, y)` holds if there is such an `x` with `p(x, y)`, and `led(y) :- p?g(0, y)`. The recursive rules
+//! have to pass the value on from one atom of `p` and read it nowhere else. Without any atom that says the values it is the same, for all there are.
+//! To leave out an argument that is only asked to be there comes from Ramakrishnan, Beeri and Krishnamurthy, *Optimizing Existential
+//! Datalog Queries* (1988).
 
 use crate::datalog::{Atom, Rule, Rules, Slot, components, computed_of, has_code, test_of};
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,6 +78,8 @@ pub struct Restricted {
     pub how: Option<How>,
     /// So many values are asked for at most, by the rows of the tables that they come from; `usize::MAX` if these do not tell.
     pub most: usize,
+    /// Whether one constant stands for all values, since nobody wants to know which one it was.
+    pub any: bool,
 }
 
 /// Why there is no part.
@@ -122,6 +132,26 @@ fn variables(atom: &Atom) -> impl Iterator<Item = usize> + '_ {
 /// How often the atoms read the variable.
 fn reads<'a>(atoms: impl IntoIterator<Item = &'a Atom>, v: usize) -> usize {
     atoms.into_iter().flat_map(variables).filter(|w| *w == v).count()
+}
+
+/// The one constant that stands for all values of an argument of which nobody wants to know which one it was.
+fn any() -> Slot {
+    Slot::Const(Term::int(0))
+}
+
+/// The atoms of the rule that say something of the variable `v` of its atom `at`, by their places: those that have it, and those that have a
+/// variable in common with these. `None` if one of these variables is needed elsewhere, in the head or in that atom.
+fn beside(rule: &Rule, at: usize, v: usize) -> Option<BTreeSet<usize>> {
+    let (mut vars, mut taken) = (BTreeSet::from([v]), BTreeSet::new());
+    loop {
+        let mut others = (0..rule.body.len()).filter(|i| *i != at && !taken.contains(i));
+        let Some(more) = others.find(|i| variables(&rule.body[*i]).any(|w| vars.contains(&w))) else { break };
+        taken.insert(more);
+        vars.extend(variables(&rule.body[more]));
+    }
+    let asking = &rule.body[at];
+    let needed = variables(&rule.head).any(|w| vars.contains(&w)) || reads([asking], v) > 1;
+    (!needed && !variables(asking).any(|w| w != v && vars.contains(&w))).then_some(taken)
 }
 
 /// A variable that the rule does not have.
@@ -226,6 +256,26 @@ impl Net {
         self.readers[to].extend(readers);
     }
 
+    /// Lets every other rule that reads `p` ask for the one constant at the argument `g`, without the atoms that said which values.
+    fn ask_for_any(&mut self, p: &Symbol, g: usize) {
+        let p_number = self.number(p);
+        for at in self.readers[p_number].clone() {
+            let Some(rule) = self.rules[at].as_mut().filter(|rule| rule.head.pred != *p) else { continue };
+            let asks = |rule: &Rule| {
+                (0..rule.body.len()).find_map(|i| match rule.body[i].args.get(g) {
+                    Some(Slot::Var(v)) if rule.body[i].pred == *p => Some((i, *v)),
+                    _ => None,
+                })
+            };
+            while let Some((i, v)) = asks(rule) {
+                let said = beside(rule, i, v).unwrap_or_default();
+                rule.body[i].args[g] = any();
+                let mut places = 0..;
+                rule.body.retain(|_| places.next().is_some_and(|i| !said.contains(&i)));
+            }
+        }
+    }
+
     /// Looks for the predicates whose rules lead to `p`, itself included.
     fn look_above(&mut self, p: &Symbol) {
         let p = self.number(p);
@@ -311,15 +361,21 @@ fn same(base: &Rule, step: &Rule, at: usize, g: usize) -> bool {
 }
 
 /// The rules for the rows of the recursion `p` with a value of `p=g` at the argument `g`, in place of its own rules. `None` if the
-/// recursion has another form.
-fn recursion(net: &Net, arities: &BTreeMap<Symbol, usize>, p: &Symbol, g: usize) -> Option<(Vec<Rule>, How)> {
+/// recursion has another form. `asks` says what becomes of the values.
+fn recursion(
+    net: &Net,
+    arities: &BTreeMap<Symbol, usize>,
+    p: &Symbol,
+    g: usize,
+    asks: Asks,
+) -> Option<(Vec<Rule>, How)> {
     let of_p: Vec<&Rule> = net.defining(p).collect();
     let kinds: Vec<Kind> = of_p.iter().map(|rule| kind(rule, p, g)).collect::<Option<_>>()?;
     let changes = kinds.iter().any(|k| matches!(k, Kind::Changes(_)));
     let keeps = kinds.iter().any(|k| matches!(k, Kind::Keeps { .. }));
     let commute =
         !kinds.iter().any(|k| matches!(k, Kind::Keeps { linear, elsewhere } if !linear || *elsewhere));
-    if !(changes || keeps) || (changes && keeps && !commute) {
+    if !(changes || keeps) || ((changes || asks != Asks::Which) && keeps && !commute) {
         return None;
     }
     let [of_asked, from, part] = names(p, g);
@@ -375,6 +431,7 @@ fn recursion(net: &Net, arities: &BTreeMap<Symbol, usize>, p: &Symbol, g: usize)
     if changes && closure.is_none() {
         out.push(Rule { head: Atom::new(&from, vec![Slot::Var(0); 2]), body: vec![itself(&Slot::Var(0))] });
     }
+    out.iter_mut().for_each(|rule| asks.begin(rule, &of_asked, if rule.head.pred == part { g } else { 0 }));
     // A rule may be left without the atom that bound one of its variables: `p(x, y) :- u(x), p(z, y)`.
     let read = of_p.iter().flat_map(|rule| &rule.body).filter_map(|atom| arities.get_key_value(&atom.pred));
     let mut alone = Rules { rules: out, ..Rules::default() };
@@ -388,6 +445,66 @@ fn recursion(net: &Net, arities: &BTreeMap<Symbol, usize>, p: &Symbol, g: usize)
         _ => How::Keeps,
     };
     Some((alone.rules, how))
+}
+
+/// What the readers of a predicate want to know of the values that they ask for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    /// Which rows belong to which value.
+    Which,
+    /// The rows of any of them.
+    Any,
+    /// The rows of any value there is.
+    All,
+}
+
+impl Asks {
+    /// Lets a rule that begins with the values asked for begin with one constant at this argument of its head.
+    fn begin(self, rule: &mut Rule, of_asked: &Symbol, argument: usize) {
+        if self == Asks::Which || rule.body.first().is_none_or(|atom| atom.pred != *of_asked) {
+            return;
+        }
+        rule.head.args[argument] = any();
+        if self == Asks::All {
+            rule.body.remove(0);
+        }
+    }
+}
+
+/// The rule that says which values all atoms on `p` outside its own rules ask for at the argument `g`, if nobody wants to know which one a
+/// row belongs to; without a body if they take any. (`p` was looked at last.)
+fn for_any(net: &Net, arities: &BTreeMap<Symbol, usize>, p: &Symbol, g: usize) -> Option<Rule> {
+    let mut found: Option<Rule> = None;
+    for rule in net.reading(p) {
+        for (at, atom) in rule.body.iter().enumerate().filter(|(_, atom)| atom.pred == *p) {
+            let Slot::Var(v) = atom.args[g] else { return None };
+            if !binds(atom) {
+                return None;
+            }
+            let said: Vec<&Atom> = beside(rule, at, v)?.into_iter().map(|i| &rule.body[i]).collect();
+            if said.iter().any(|atom| on_relation(atom) && net.is_above(&atom.pred)) {
+                return None;
+            }
+            // What binds its variables first, and then what needs them, each in its order.
+            let (first, then): (Vec<&Atom>, Vec<&Atom>) = said.into_iter().partition(|atom| binds(atom));
+            let body = numbered(&[first, then].concat(), [v, another(rule)]);
+            let says = Rule { head: Atom::new(&names(p, g)[0], vec![Slot::Var(0)]), body };
+            match &found {
+                None => found = Some(says),
+                Some(other) if *other == says => {}
+                _ => return None,
+            }
+        }
+    }
+    let says = found?;
+    if !says.body.is_empty() {
+        let read = says.body.iter().filter_map(|atom| arities.get_key_value(&atom.pred));
+        let mut alone = Rules { rules: vec![says.clone()], ..Rules::default() };
+        alone.arity.extend(read.map(|(q, arity)| (q.clone(), *arity)));
+        alone.arity.insert(says.head.pred.clone(), 1);
+        alone.check().ok()?;
+    }
+    Some(says)
 }
 
 /// The atoms of the rule that say which values of the variable `v` its atom `at` on a predicate reads. None of them reads one of the
@@ -514,6 +631,20 @@ fn supply(net: &Net, rules: &Rules, p: &Symbol, g: usize) -> Option<(Vec<Rule>, 
     Some((out, sum, constants))
 }
 
+/// The best way so far to restrict a predicate.
+struct Best {
+    g: usize,
+    /// How many values there are at most, and whether they come from the constants asked for.
+    most: usize,
+    by: bool,
+    asks: Asks,
+    /// The rules that say the values, and those that are constants.
+    says: Vec<Rule>,
+    constants: Vec<Term>,
+    /// The new rules, if it recurs.
+    form: Option<(Vec<Rule>, How)>,
+}
+
 /// The constants as a table of one column, those without a code left out: a number that a column of numbers cannot hold is in no row.
 fn table(rules: &Rules, p: &Symbol, g: usize, constants: &[Term]) -> crate::engine::Rows {
     let mut constants: Vec<Term> = constants.iter().filter(|c| has_code(rules, p, g, c)).cloned().collect();
@@ -583,39 +714,47 @@ pub fn restrict(
         }
         let given = rules.given.contains(p);
         net.look_above(p);
-        // By which argument, and which rules say the values at it.
-        let mut best: Option<(usize, usize, Vec<Rule>, Vec<Term>)> = None;
-        let mut form = None;
+        // By which argument, which rules say the values at it, and what is to be known of them. Fewer values are better, and among as many those
+        // that the constants say.
+        let mut best: Option<Best> = None;
         for g in 0..out.arity[p] {
-            let (says, most, constants) = match asked {
+            let mut ways: Vec<(Asks, Vec<Rule>, usize, Vec<Term>)> = Vec::new();
+            match asked {
                 Some((at, constants)) if p == root => {
                     if g != at {
                         continue;
                     }
-                    (Vec::new(), constants.len(), constants.to_vec())
+                    ways.push((Asks::Which, Vec::new(), constants.len(), constants.to_vec()));
                 }
-                _ => match supply(&net, &out, p, g) {
-                    Some(supply) => supply,
-                    None => continue,
-                },
-            };
-            let by = says.iter().flat_map(|r| &r.body).any(|atom| by_constants.contains(&atom.pred));
-            let better = best.as_ref().is_none_or(|(_, least, ..)| most < *least);
-            if !better && (possible || !by) {
-                continue;
+                _ => {
+                    let supply = supply(&net, &out, p, g);
+                    ways.extend(supply.map(|(says, most, constants)| (Asks::Which, says, most, constants)));
+                    ways.extend(for_any(&net, &out.arity, p, g).filter(|_| !given).map(|says| {
+                        let all = says.body.is_empty();
+                        let (asks, says) = if all { (Asks::All, vec![]) } else { (Asks::Any, vec![says]) };
+                        (asks, says, 1, Vec::new())
+                    }));
+                }
             }
-            let rewritten = if recurs[c] {
-                let Some(rules) = recursion(&net, &out.arity, p, g) else { continue };
-                Some(rules)
-            } else {
-                None
-            };
-            possible |= by && (recurs[c] || given);
-            if better {
-                (best, form) = (Some((g, most, says, constants)), rewritten);
+            for (asks, says, most, constants) in ways {
+                let by = says.iter().flat_map(|r| &r.body).any(|atom| by_constants.contains(&atom.pred));
+                let better = best.as_ref().is_none_or(|best| (most, !by) < (best.most, !best.by));
+                if !better && (possible || !by) {
+                    continue;
+                }
+                let form = if recurs[c] {
+                    let Some(rules) = recursion(&net, &out.arity, p, g, asks) else { continue };
+                    Some(rules)
+                } else {
+                    None
+                };
+                possible |= by && (recurs[c] || given);
+                if better {
+                    best = Some(Best { g, most, by, asks, says, constants, form });
+                }
             }
         }
-        let Some((g, most, says, constants)) = best else {
+        let Some(Best { g, most, asks, says, constants, form, .. }) = best else {
             if p == root {
                 return Err(Whole::Always);
             }
@@ -641,9 +780,17 @@ pub fn restrict(
         if says.iter().flat_map(|r| &r.body).any(|atom| by_constants.contains(&atom.pred)) || p == root {
             by_constants.extend([of_asked.clone(), part.clone()]);
         }
-        net.most.insert(of_asked.clone(), most);
+        // One search may be for many values, and each of them is one that the rules for `p` ask of what is below.
+        let values = match (asks, &says[..]) {
+            (Asks::Any, [says]) => values(&net, &out, &says.body, &says.head.args[0], &mut BTreeSet::new()),
+            _ => most,
+        };
+        net.most.insert(of_asked.clone(), values);
         // The rules for `p` are replaced, and all others read the part.
         let own = net.take(p);
+        if asks != Asks::Which {
+            net.ask_for_any(p, g);
+        }
         net.rename(p, &part);
         let how = match form {
             Some((new, how)) => {
@@ -654,12 +801,15 @@ pub fn restrict(
                 for mut rule in own {
                     rule.head.pred = part.clone();
                     rule.body.insert(0, Atom::new(&of_asked, vec![rule.head.args[g].clone()]));
+                    asks.begin(&mut rule, &of_asked, g);
                     net.add(rule);
                 }
                 None
             }
         };
-        if says.is_empty() {
+        if asks == Asks::All {
+            // Nothing says them.
+        } else if says.is_empty() {
             out.tables.insert(of_asked, constants.unwrap_or_else(|| Vec::new().into()));
         } else {
             says.into_iter().for_each(|rule| net.add(rule));
@@ -675,7 +825,7 @@ pub fn restrict(
         if p == root {
             pred = part;
         }
-        restricted.insert(p.clone(), Restricted { argument: g, how, most });
+        restricted.insert(p.clone(), Restricted { argument: g, how, most, any: asks != Asks::Which });
     }
 
     // Whether a recursion is restricted, and if constants were asked for, by these.

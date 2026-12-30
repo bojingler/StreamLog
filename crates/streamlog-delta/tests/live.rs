@@ -44,7 +44,14 @@ fn rules(rng: &mut Rng, constants: &[Term], typed: bool) -> Rules {
             while head == "m" && matches!(i, 7 | 8 | 9 | 15 | 18) {
                 i = rng.below(templates);
             }
-            rules.rules.push(reading(head, i, &constants[rng.below(constants.len())]));
+            let c = &constants[rng.below(constants.len())];
+            rules.rules.push(match rng.below(4) {
+                0 => match rng.below(if typed { ASKING } else { ASKING - 2 }) {
+                    13 | 14 | 20 if head == "m" => asking(head, 0, c),
+                    i => asking(head, i, c),
+                },
+                _ => reading(head, i, c),
+            });
         }
     }
     let c = constants[rng.below(constants.len())].clone();
@@ -192,6 +199,17 @@ fn is_the_answer(found: &Answer, request: &Request, rows: &[Vec<Term>]) {
     assert_eq!(*found, expected, "{request:?}");
     assert_eq!(found.len(), expected.len(), "{request:?}");
     let plain = Arc::new(Template::Column(0));
+    if let Some(row) = expected.rows().first().filter(|row| !row.is_empty()) {
+        // The rows with a constant in the last column.
+        let last = row.len() - 1;
+        let some: Vec<usize> = found.matching(vec![(last, row[last].clone())]).expect("constants").collect();
+        let all = (0..found.len()).filter(|i| *found.constant(*i, last) == row[last]);
+        assert!(all.eq(some), "{request:?}");
+        let first: Vec<usize> = found.matching(vec![(0, row[0].clone())]).expect("constants").collect();
+        assert!((0..found.len()).filter(|i| *found.constant(*i, 0) == row[0]).eq(first), "{request:?}");
+    }
+    let other = Template::Of(Ctor { name: "other".into(), idx: 0 }, vec![Template::Column(0)]);
+    assert!(found.as_set(&other).is_none());
     if let Some(set) = found.as_set(request.template.as_ref().unwrap_or(&plain)) {
         let by = request.template.as_ref().unwrap_or(&plain);
         let made = expected.rows().iter().map(|row| by.under(&|w| row[w].clone())).collect();
@@ -385,6 +403,12 @@ fn large_answers_follow_too() {
                 assert!(mine.len() == size && set == copy);
                 held.push((set, copy));
             }
+            // Some links go and come back before the next question.
+            let some: Vec<Vec<Term>> =
+                links.iter().filter(|_| rng.below(links.len()) < 3).map(|link| row(*link)).collect();
+            for (gone, come) in [(some.clone(), Vec::new()), (Vec::new(), some)] {
+                live.change(&[Change { table: Symbol::new("e"), gone, come }], u64::MAX).expect("no limit");
+            }
             let mut change = Change { table: Symbol::new("e"), gone: Vec::new(), come: Vec::new() };
             for _ in 0..rng.below(4) {
                 // Now and then a node that was not there before.
@@ -406,5 +430,5 @@ fn large_answers_follow_too() {
         assert!(held.iter().all(|(set, copy)| set == copy), "seed {seed}");
     }
     eprintln!("{sets} sets, {shared} pieces shared with those before, {same} the same as the one before");
-    assert!(sets > 1000 && shared > 800 && same > 500, "{sets} {shared} {same}");
+    assert!(sets > 1400 && shared > 1000 && same > 850, "{sets} {shared} {same}");
 }

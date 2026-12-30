@@ -1703,8 +1703,8 @@ pub(crate) fn listening(request: &Request) -> Option<Arc<Template>> {
     let width = request.project.len();
     let is_known = |arg: &Arg| matches!(arg, Arg::Const(_));
     let free = request.args.iter().enumerate().filter(|(_, arg)| !is_known(arg));
-    let every = free.clone().all(|(j, arg)| *arg == Arg::Var(j))
-        && free.map(|(j, _)| j).eq(request.project.iter().copied());
+    // Of two columns that are to be equal only one is asked for.
+    let every = free.map(|(j, _)| j).eq(request.project.iter().copied());
     match &request.template {
         _ if !every || width == 0 || width == 1 && request.args.len() > 1 => None,
         None => (width == 1).then(Template::only),

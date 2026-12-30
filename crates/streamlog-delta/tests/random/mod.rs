@@ -184,3 +184,72 @@ pub fn reading(head: &str, i: usize, c: &Term) -> Rule {
         ),
     }
 }
+
+/// So many forms has [`asking`]; the last two need columns of numbers.
+pub const ASKING: usize = 23;
+
+/// A rule for `head` that reads the recursion `p`, or `m`, and mostly does not say which value of an argument it was; and rules like these that do,
+/// or that ask twice, for the same values or for others.
+pub fn asking(head: &str, i: usize, c: &Term) -> Rule {
+    let rule = |vars: &[usize], body: Vec<Atom>| Rule { head: atom(head, vars), body };
+    let with = |p: &str, args: [Slot; 2]| Atom::new(&Symbol::new(p), args.to_vec());
+    let is = || Slot::Const(c.clone());
+    let v = Slot::Var;
+    let compute = |op: &str, args: [Slot; 3]| Atom::new(&Symbol::new(op), args.to_vec());
+    let count = |atom: Atom, tuple: &[usize]| Atom {
+        aggregate: Some(Aggregate { op: COUNT, result: Slot::Var(N), tuple: tuple.to_vec() }),
+        ..atom
+    };
+    match i {
+        0 => rule(&[Z, Z], vec![atom("u", &[X]), atom("p", &[X, Z])]),
+        1 => rule(&[X, X], vec![atom("p", &[X, Z]), atom("u", &[Z])]),
+        2 => rule(&[Z, Z], vec![atom("p", &[X, Z])]),
+        3 => rule(&[X, X], vec![atom("p", &[X, Z])]),
+        // Two atoms say the values, and a test; another atom has nothing to do with them.
+        4 => rule(
+            &[X, Z],
+            vec![atom("e", &[Y, W]), atom("ord::ne", &[Y, W]), atom("p", &[W, X]), atom("b", &[X, Z])],
+        ),
+        // What needs the values stands before the atom that binds them.
+        5 => rule(
+            &[Z, Z],
+            vec![atom("p", &[X, Z]), atom("ord::le", &[X, X]), not("b", &[X, X]), atom("u", &[X])],
+        ),
+        // They have another variable in common with the rest, or stand in the head.
+        6 => rule(&[Z, Z], vec![atom("u", &[X]), atom("p", &[X, Z]), atom("e", &[X, Z])]),
+        7 => rule(&[X, Z], vec![atom("e", &[X, Y]), atom("p", &[Y, Z])]),
+        8 => rule(&[Y, Z], vec![atom("u", &[X]), atom("p", &[X, Y]), atom("p", &[X, Z])]),
+        9 => rule(&[X, X], vec![atom("u", &[X]), atom("p", &[X, X])]),
+        // Twice, for the same values and for others.
+        10 => rule(&[X, Z], vec![atom("u", &[Y]), atom("p", &[Y, X]), atom("u", &[W]), atom("p", &[W, Z])]),
+        11 => {
+            rule(&[X, Z], vec![atom("u", &[Y]), atom("p", &[Y, X]), atom("b", &[W, W]), atom("p", &[W, Z])])
+        }
+        12 => rule(&[X, Z], vec![atom("u", &[Y]), atom("p", &[Y, X]), atom("p", &[Z, W]), atom("u", &[W])]),
+        // By way of another predicate, or together with a constant.
+        13 => rule(&[Z, Z], vec![atom("u", &[X]), atom("m", &[X, Z])]),
+        14 => rule(&[X, X], vec![atom("m", &[X, Z]), atom("f", &[Z, Y])]),
+        15 => rule(&[X, Z], vec![atom("u", &[Y]), atom("p", &[Y, X]), with("p", [is(), v(Z)])]),
+        16 => Rule { head: with(head, [is(), v(Z)]), body: vec![atom("e", &[X, Y]), atom("p", &[Y, Z])] },
+        // It is not there for any value, or the group is counted.
+        17 => rule(&[X, X], vec![atom("u", &[X]), atom("u", &[Y]), not("p", &[Y, X])]),
+        18 => rule(&[Z, Z], vec![atom("u", &[X]), count(atom("e", &[X, Y]), &[Y]), atom("p", &[X, Z])]),
+        // The rest has nothing to do with them, but the atom itself has.
+        19 => rule(&[W, W], vec![atom("u", &[X]), atom("f", &[X, Z]), atom("p", &[X, Z]), atom("u", &[W])]),
+        // What says them reads the recursion.
+        20 => rule(&[Z, Z], vec![atom("m", &[Y, X]), atom("p", &[X, Z])]),
+        // The values are computed.
+        21 => {
+            rule(&[Z, Z], vec![atom("u", &[X]), compute("int::add", [v(X), is(), v(Y)]), atom("p", &[Y, Z])])
+        }
+        _ => rule(
+            &[Z, Z],
+            vec![
+                atom("u", &[X]),
+                compute("int::mul", [v(X), v(X), v(W)]),
+                atom("p", &[X, Z]),
+                atom("u", &[Z]),
+            ],
+        ),
+    }
+}

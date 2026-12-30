@@ -294,7 +294,7 @@ struct Below<B> {
 impl<B> Below<B> {
     /// Enters what its part took by the report of the evaluation: the recursion itself, or all of them if it only leads to them.
     fn enter(&self, evaluation: &datalog::Evaluation) {
-        let Restricted { argument, how, most } = self.restricted;
+        let Restricted { argument, how, most, .. } = self.restricted;
         let own = ['?', '>'].map(|mark| format!("{}{mark}{argument}", self.p));
         let took = took(evaluation, &|p| how.is_none() || own.iter().any(|own| own == p.as_str()));
         lock(&self.parts).charge(most, (self.facts, self.facts), took);
