@@ -673,9 +673,12 @@ impl Env {
         };
         let mut written_binders = plain_binders(&args, sig, &c.params);
         written_binders.extend(binders);
+        // The clause as it is written needs the types of its tuples, too.
+        let mut written = c.body;
+        fill_tuples(&mut written, &tuples);
         Ok(Ok((
             clause,
-            SWritten { binders: written_binders, head: c.params, guard: None, body: c.body, pos: c.pos },
+            SWritten { binders: written_binders, head: c.params, guard: None, body: written, pos: c.pos },
         )))
     }
 

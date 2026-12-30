@@ -36,6 +36,43 @@ fn answers(preds: &str, what: &str, expected: &str) {
     }
 }
 
+/// An aggregate in a clause whose head has a constant or one variable twice: its tuple has types without being told, in the clause as it is written, too
+/// (`plan` and `fmt` read that). Until 1.0.0-beta.15 such a clause was refused.
+#[test]
+fn a_clause_with_a_pattern_in_its_head_may_have_an_aggregate() {
+    let source = |clause: &str, form: &str| {
+        format!(
+            "{TERMS}
+            :- ext sums : ch(set(pair(int, int))).
+            :- table e(-int, -int) = {{(1, 2), (1, 3), (2, 5)}}.
+            :- pred s(-int, -int).
+            {clause}
+            main :- S = {form}(pair(X, Y) : s(X, Y)), sums ! S."
+        )
+    };
+    let sent = |src: &str| {
+        let machine = Machine::start(load(src), Config::default());
+        match machine.next_event(Duration::from_secs(20)) {
+            Some(Event::Label(Label::Out(_, v))) => v.to_string(),
+            other => panic!("{src}: {other:?}"),
+        }
+    };
+    for (clause, expected) in [
+        ("s(7, N) :- N = count{X, Y | e(X, Y)}.", "{pair(7,3)}"),
+        ("s(M, 4) :- M = sum{Y, X | e(X, Y)}.", "{pair(10,4)}"),
+        ("s(M, M) :- M = max{Y, X | e(X, Y)}.", "{pair(5,5)}"),
+        ("s(1, N) :- e(1, _), N = count{Y | e(1, Y)}.", "{pair(1,2)}"),
+    ] {
+        for form in ["all", "tabled all"] {
+            let src = source(clause, form);
+            assert_eq!(sent(&src), expected, "{src}");
+            let prog = streamlog_syntax::load_kl1(&src).unwrap();
+            let printed = streamlog_syntax::program_to_kl1(&prog).expect("it has a text in this syntax");
+            assert_eq!(sent(&printed), expected, "{printed}");
+        }
+    }
+}
+
 #[test]
 fn a_variable_that_a_call_has_bound_is_compared() {
     answers(

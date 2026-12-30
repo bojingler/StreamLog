@@ -32,6 +32,12 @@ the commit message and in this file as it stood at that commit.
   any depth. Building and changing sets of pairs takes 14 to 16 % fewer instructions.
 - In the crate `streamlog-delta` a request may say what its template makes of a row (`Request::template`), and an answer may come as that set (`Tuples::as_set`).
 
+#### Fixed
+
+- **A clause with a constant or a repeated variable in its head may have an aggregate**: `total(1, N) :- N = count{X, Y | e(X, Y)}` was refused, "the tuple variable `X` of an aggregate has no type", since `0.2.23`.
+  `total(K, N) :- K = 1, N = …` was the way around it. No program changes its meaning.
+- The test `a_grant_of_a_single_file` failed if the target directory was below a linked one, as `/tmp` is on macOS.
+
 @@MEASURED@@
 
 #### Verified
