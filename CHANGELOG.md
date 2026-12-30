@@ -38,11 +38,33 @@ the commit message and in this file as it stood at that commit.
   `total(K, N) :- K = 1, N = …` was the way around it. No program changes its meaning.
 - The test `a_grant_of_a_single_file` failed if the target directory was below a linked one, as `/tmp` is on macOS.
 
-@@MEASURED@@
+#### Measured
+
+On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians. A program holds a graph as a set, changes one link in every round, and asks. Microseconds a round:
+
+| Asked in every round | `1.0.0-beta.15` | `1.0.0-beta.16` |
+| --- | ---: | ---: |
+| 10,000 links, 5,000 nodes: what a node reaches | 212 | 80 |
+| which nodes reach one of five sensitive ones | 142 | 9 |
+| which nodes reach one of 1,000 | 193 | 9 |
+| what one of three others reaches | 886 | 86 |
+| all pairs two links apart (20,000 rows) | 2,053 | 12 |
+| 100,000 links, 100,000 nodes: what a node reaches | 31 | 27 |
+| which nodes reach one of five sensitive ones | 47 | 12 |
+| 200,000 links, 100,000 nodes: all pairs two links apart (400,000 rows) | 46,323 | 77 |
+
+- One question by itself, which of 10,000 nodes with 20,000 links reach one of 1,000 sensitive ones: 180 ms and 2.2 GiB before, under 1 ms and 22 MiB now. Of 100,000 nodes: 348 ms and 3.5 GiB, now 7 ms and 148 MiB.
+- `exposure.kl1`, from start to exit, 512 hosts: on `cpu` 0.096 s before and 0.029 s now, on `cores` 0.030 and 0.023 s. 4,096 hosts on `cores`: 0.362 s and 827 MiB, now 0.319 s and 200 MiB. With 8,000 hosts a round takes 2.2 ms instead of 2.8.
+- The classics take as long as before, some a few percent less. What a node's direct neighbours are, and whether one given node reaches a sensitive one, takes as long as before.
 
 #### Verified
 
-@@VERIFIED@@
+On the M4 Max, on a fresh clone:
+
+- 844 tests, and once more all of them with sets and thresholds cut small (`--cfg small_pieces`), and the 385 conformance cases on every device, the Neural Engine included. The Linux machine with its RTX 4090 has not seen this version yet, nor
+  has the one with Windows.
+- Random programs ask for one constant that stands for all values, 3,234 times in the longest run, and get the 17.5 million rows that the joins give.
+- Of 54 faults that were put into the new code on purpose, the tests find all.
 
 ### `1.0.0-beta.15`
 
