@@ -1214,6 +1214,37 @@ pub(crate) fn rank(t: &Term) -> u8 {
 /// types, and names, are never compared by a well-typed program; they are given an
 /// arbitrary but total order here so that the function is total.
 pub fn canon_cmp(a: &Term, b: &Term) -> Ordering {
+    match plainly(a, b) {
+        Some(order) => order,
+        None => canon_cmp_parts(a, b),
+    }
+}
+
+/// The canonical order of two numbers, or of one constructor over numbers and strings, as most elements of large sets and most rows are.
+/// `None` if it takes more to tell.
+#[inline]
+fn plainly(a: &Term, b: &Term) -> Option<Ordering> {
+    match (a, b) {
+        (Term::Int(x), Term::Int(y)) => Some(x.cmp(y)),
+        (Term::Ctor(c, xs), Term::Ctor(d, ys)) if c.idx == d.idx && c.name == d.name => {
+            for (x, y) in xs.iter().zip(ys.iter()) {
+                let order = match (x, y) {
+                    (Term::Int(x), Term::Int(y)) => x.cmp(y),
+                    (Term::Str(x), Term::Str(y)) => x.as_ref().cmp(y.as_ref()),
+                    _ => return None,
+                };
+                if order != Ordering::Equal {
+                    return Some(order);
+                }
+            }
+            Some(xs.len().cmp(&ys.len()))
+        }
+        _ => None,
+    }
+}
+
+#[inline(never)]
+fn canon_cmp_parts(a: &Term, b: &Term) -> Ordering {
     compare(a, b, |a, b| match (a, b) {
         (Term::Int(x), Term::Int(y)) => Step::Decided(x.cmp(y)),
         (Term::Int(_) | Term::Rat(_), Term::Int(_) | Term::Rat(_)) => {

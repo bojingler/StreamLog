@@ -1,5 +1,6 @@
 //! Identifiers: symbols, variables, names and task identities (spec §1.1, §3.1).
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -15,8 +16,21 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 ///
 /// Symbols are ordered by spelling, as strings are. Two of the same spelling are the same string,
 /// so whether they are equal is told by its place alone.
-#[derive(Clone, Eq, PartialOrd, Ord)]
+#[derive(Clone, Eq)]
 pub struct Symbol(&'static str);
+
+impl PartialOrd for Symbol {
+    fn partial_cmp(&self, other: &Symbol) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Symbol {
+    #[inline]
+    fn cmp(&self, other: &Symbol) -> Ordering {
+        if self == other { Ordering::Equal } else { self.0.cmp(other.0) }
+    }
+}
 
 impl PartialEq for Symbol {
     fn eq(&self, other: &Symbol) -> bool {
