@@ -1576,6 +1576,9 @@ struct Layers<D: Device> {
     whole: bool,
 }
 
+/// All rows of the predicates of a component.
+type AllRows<D> = BTreeMap<Symbol, Layers<D>>;
+
 impl<D: Device> Layers<D> {
     fn rows(&self) -> usize {
         self.tables.iter().map(|t| t.rows).sum()
@@ -2853,7 +2856,12 @@ fn component<D: Device>(
                 form = None;
             }
         }
-        if let (1, Some(chains)) = (rounds, chains.take()) {
+        let forced = rules.dense == Dense::Chains;
+        let pay = |chains: &mut Chained| forced || chains.pay(known, rounds, run.inferences);
+        if let Some(chains) = chains.take_if(pay) {
+            for rows in full.values_mut() {
+                run.join_up(rows, usize::MAX)?;
+            }
             // Whether a round is large enough for the matrices, if it may become products and there is memory for them.
             let heavy = |inferences: u64| match (&ahead, &form) {
                 (Some(ahead), Some((_, form))) => {
@@ -2861,8 +2869,7 @@ fn component<D: Device>(
                 }
                 _ => false,
             };
-            let forced = rules.dense == Dense::Chains;
-            match row_by_row(&run, preds, &chains, known, &full, (forced, &heavy), &mut report)? {
+            match row_by_row(&run, preds, &chains, known, (&full, &delta), (forced, &heavy), &mut report)? {
                 None => {}
                 Some(ByRows::Whole(ended)) => return Ok(Ended::Whole(ended)),
                 Some(ByRows::Left { full, delta, inferences }) => {
@@ -2933,6 +2940,14 @@ enum Pairs {
 }
 
 impl Pairs {
+    /// The relation that they are of.
+    fn pred(&self) -> &Symbol {
+        match self {
+            Pairs::All(e) => e,
+            Pairs::Of(rule) => &rule.head,
+        }
+    }
+
     /// The pairs, ascending, as a table. `None` if there is no memory for them.
     fn read<D: Device>(
         &self,
@@ -2963,6 +2978,21 @@ impl Pairs {
 struct Chained {
     rules: Vec<Chain>,
     pairs: Vec<Pairs>,
+}
+
+impl Chained {
+    /// Whether it pays to go through all that the rules read, which the joins do not: so many rounds had so many inferences.
+    fn pay<D: Device>(&self, known: &BTreeMap<Symbol, Table<D>>, rounds: usize, inferences: u64) -> bool {
+        let read: BTreeSet<&Symbol> = self.pairs.iter().map(Pairs::pred).collect();
+        lists_pay(read.iter().filter_map(|p| known.get(*p)).map(|t| t.rows).sum(), rounds, inferences)
+    }
+}
+
+/// Whether the joins have taken about half as long as it takes to number so many rows and to put them into lists. A round takes them a sixtieth of
+/// that, whatever it derives, and an inference half as long as a row. So a small recursion over a large table ends with joins, and one that
+/// goes on takes at most half as long again as if it had begun with the lists.
+fn lists_pay(read: usize, rounds: usize, inferences: u64) -> bool {
+    inferences as f64 + rounds as f64 * read as f64 / 32.0 >= read as f64
 }
 
 /// The recursive rules of the component of these predicates, if all of them are chains: the atoms lead from the first variable of the head to the
@@ -3040,7 +3070,7 @@ fn chain(rule: &Compiled, preds: &[Symbol], rules: &Rules, pairs: &mut Vec<Pairs
     Some(Chain { head, links, differ })
 }
 
-/// The component of these predicates after its first round, whose rows are `first`, row by row ([`crate::chains`]), on the host. Its rows, its
+/// The component of these predicates between two rounds, with all rows and those of the last round, row by row ([`crate::chains`]), on the host. Its rows, its
 /// rounds and its inferences are those of the joins. `None` if it has too few constants for that, unless it is `forced`, or if there is no memory for
 /// what is read. It is left before a round whose inferences are `heavy`.
 fn row_by_row<D: Device>(
@@ -3048,32 +3078,36 @@ fn row_by_row<D: Device>(
     preds: &[Symbol],
     form: &Chained,
     known: &BTreeMap<Symbol, Table<D>>,
-    first: &BTreeMap<Symbol, Layers<D>>,
+    (all, new): (&AllRows<D>, &BTreeMap<Symbol, Table<D>>),
     (forced, heavy): (bool, &dyn Fn(u64) -> bool),
     report: &mut Vec<RoundReport>,
 ) -> Res<Option<ByRows<D>>> {
-    let first =
-        preds.iter().map(|p| columns(on.device, &first[p].tables[0])).collect::<Res<Vec<Vec<u32>>>>()?;
+    let mut started = std::time::Instant::now();
+    let read = |table: &Table<D>| columns(on.device, table);
+    let all = preds.iter().map(|p| read(&all[p].tables[0])).collect::<Res<Vec<Vec<u32>>>>()?;
+    let new = preds.iter().map(|p| read(&new[p])).collect::<Res<Vec<Vec<u32>>>>()?;
     let mut others = Vec::with_capacity(form.pairs.len());
     for pairs in &form.pairs {
         let Some(table) = pairs.read(on, known)? else { return Ok(None) };
         others.push(table);
     }
-    let tables = first.iter().chain(&others).map(|t| both(t));
+    let tables = all.iter().chain(&others).map(|t| both(t));
     let domain = Domain::of(tables.flat_map(|(first, second)| [first, second]));
     let n = domain.constants.len();
     if !forced && n < DENSE_LEAST {
         return Ok(None);
     }
-    let lists: Vec<List> = first.iter().map(|table| List::of(n, domain.pairs(both(table)))).collect();
+    let lists = |tables: &[Vec<u32>]| -> Vec<List> {
+        tables.iter().map(|table| List::of(n, domain.pairs(both(table)))).collect()
+    };
+    let (every, last) = (lists(&all), lists(&new));
     let fixed = others.iter().map(|table| Fixed::of(n, domain.pairs(both(table)))).collect();
-    drop((first, others));
-    let mut component = Chains::new(n, &form.rules, fixed, &lists);
-    drop(lists);
+    drop((all, new, others));
+    let mut component = Chains::new(n, &form.rules, fixed, &every, &last);
+    drop((every, last));
     let room = on.device.room().map_or(usize::MAX, |bytes| bytes / (5 * size_of::<u32>()));
     let most = on.limit.min(NONE as usize / 3).min(room);
     let mut inferences = on.inferences;
-    let mut started = std::time::Instant::now();
     let ended = component.run(most, heavy, &mut |round| {
         inferences += round.inferences;
         report.push(RoundReport {
@@ -3919,6 +3953,13 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lists_pay_once_the_joins_have_done_as_much() {
+        let pay = |rounds, inferences| super::lists_pay(1000, rounds, inferences);
+        assert_eq!([pay(1, 968), pay(1, 969), pay(16, 499), pay(16, 500)], [false, true, false, true]);
+        assert_eq!([pay(31, 0), pay(32, 0), super::lists_pay(0, 1, 0)], [false, true, true]);
+    }
+
     use super::*;
     use streamlog_core::Number;
 

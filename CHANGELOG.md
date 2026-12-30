@@ -24,7 +24,7 @@ the commit message and in this file as it stood at that commit.
 
 - **Predicates with two arguments that call each other go row by row.** The rules of a points-to analysis, `va(X, Y) :- vf(Z, X), ma(Z, W), vf(W, Y)` and others like it, are chains: each atom leads to the next by one variable. Until now
   such a component joined, sorted and compared in every round. Now each first argument belongs to one thread, which marks what is there and follows the chain from what is new. The rows, the rounds and the
-  inferences are the same as before, on every device. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
+  inferences are the same as before, on every device. That begins when the joins have worked through about as many rows as the rules read, so a small recursion over a large table still ends with joins. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
 - A closure by squares, `p(X, Z) :- p(X, Y), p(Y, Z)`, and the same generation go this way too, until a round is large enough for the bit matrices.
 - **A character of a long text is found at once.** `string::code`, `string::slice` and `string::length` counted from the front at each call, so a walk through a text of 1.3 million characters took 15 s. A string of more than 256 bytes now
   notes where its characters begin when somebody first asks for one. In the crate `streamlog-core` the strings of terms have a type of their own for that, `Text`, which is made from a `&str`, a `String` or an `Arc<str>` as before and reads as a `str`.
@@ -33,17 +33,17 @@ the commit message and in this file as it stood at that commit.
 
 #### Measured
 
-On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians of five. The points-to analysis has three predicates over the assignments and dereferences of a made-up program: the time of its evaluation, and the memory of the whole run.
+On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians of five, from start to exit. The points-to analysis has three predicates over the assignments and dereferences of a made-up program.
 
 | Program | `1.0.0-beta.16` | now |
 | --- | ---: | ---: |
-| points-to, 8,000 variables, 1.9 million inferences | 34 ms, 84 MiB | 9 ms, 26 MiB |
-| 30,000 variables, 7.2 million | 93 ms, 269 MiB | 21 ms, 65 MiB |
-| 200,000 variables | 470 ms, 1,953 MiB | 98 ms, 346 MiB |
-| 30,000 variables that share more | 1,630 ms, 15,722 MiB | 111 ms, 287 MiB |
-| the same generation, 100,000 nodes, 90,000 links | 39 ms, 64 MiB | 17 ms, 62 MiB |
-| a closure by squares of that graph | 42 ms, 159 MiB | 16 ms, 77 MiB |
-| of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 612 ms, 1,101 MiB | 624 ms, 1,119 MiB |
+| points-to, 8,000 variables, 1.9 million inferences | 0.04 s, 84 MiB | 0.01 s, 26 MiB |
+| 30,000 variables, 7.2 million | 0.10 s, 269 MiB | 0.03 s, 65 MiB |
+| 200,000 variables | 0.51 s, 1,953 MiB | 0.17 s, 346 MiB |
+| 30,000 variables that share more | 1.72 s, 15,722 MiB | 0.14 s, 287 MiB |
+| the same generation, 100,000 nodes, 90,000 links | 0.06 s, 64 MiB | 0.04 s, 62 MiB |
+| a closure by squares of that graph | 0.06 s, 159 MiB | 0.04 s, 77 MiB |
+| of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 0.65 s, 1,101 MiB | 0.66 s, 1,119 MiB |
 
 A walk with `string::code` through 1.3 million characters, from start to exit, on an Apple M3 Ultra that had other work too, so only roughly: 15 s before and 0.12 s now; with letters of several bytes among them 17 s and 0.19 s. Reading a table with
 a million rows of strings takes as long as before.
@@ -52,9 +52,9 @@ a million rows of strings takes as long as before.
 
 On an Apple M3 Ultra with other work beside it, on the M4 Max in part. The Linux machine with its RTX 4090 and the one with Windows have not seen this version yet.
 
-- 851 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
+- 852 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
 - 30,000 random programs whose predicates call each other, some of them with a flaw that keeps the joins, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
-- Of 30 faults that were put into the new code on purpose, the tests find all.
+- Of 33 faults that were put into the new code on purpose, the tests find all.
 
 ## [1.0.0-beta.16] - 2026-12-31
 

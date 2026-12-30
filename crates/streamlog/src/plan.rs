@@ -265,7 +265,7 @@ pub fn report(
         if component.by_rows {
             let _ = writeln!(
                 out,
-                "  row by row: after the first round the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
+                "  row by row: as soon as the joins have worked through about as many rows as the rules read, the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
             );
         }
         for i in own {

@@ -389,7 +389,8 @@ a machine. With more constants, or without memory for the matrices, the componen
 
 **Predicates that call each other** (since `1.0.0-beta.17`, `chains.rs`). A points-to analysis has rules like `va(x, y) :- vf(z, x), ma(z, w), vf(w, y)` over three predicates, each of which needs the others. If
 all predicates of a component have two columns of one kind, and in every recursive rule the atoms are a *chain* that leads from the first argument of the head to the second, each to the next by one
-variable, the rounds after the first need no joins and no sorting. They run on the host, whatever the device is. The rows of each predicate lie in lists by the first constant, and by the second one where a
+variable, its rounds need no joins and no sorting. They run on the host, whatever the device is. To begin with them means to number the constants of all that the rules read and to put it into lists, which a join over a sorted table does
+not do. So the component begins with joins, and goes over between two rounds as soon as its inferences so far, and a thirty-second of the rows read for each round, are as many as the rows read. A small recursion over a large table ends before that. The rows of each predicate lie in lists by the first constant, and by the second one where a
 chain is gone through that way; what the last round added stands at the end of each list. A round takes each rule once for each of its atoms on the component:
 
 - *Backwards.* From the last round's rows of this atom the chain is gone back to the first argument of the head. What is found, this constant and the place where the chain goes on, is put into buckets by the constant.

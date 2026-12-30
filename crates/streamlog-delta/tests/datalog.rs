@@ -1,7 +1,7 @@
 //! `ext(p)` through the primitives of a device, on cases worked by hand and on generated
 //! rules, against the definition.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::{self, Rng, constant};
@@ -1159,7 +1159,8 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                     let elements = (dense.n * dense.n.div_ceil(32)) as f64;
                     8.0 * held + 32.0 * last * derived / dense.n as f64 >= elements || multiplied >= elements
                 };
-                // Where no argument is kept, the rounds after the first go row by row until one has many inferences.
+                // Where no argument is kept, the rounds go row by row as soon as the joins have worked through about as many rows as the rules
+                // read, until one has many inferences.
                 let keeps = |j: usize| {
                     rules.rules[1..].iter().all(|rule| {
                         let own = rule.body.iter().filter(|a| a.pred == rule.head.pred);
@@ -1171,8 +1172,21 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                     let next = expected.components[0].rounds[after].inferences;
                     next > (dense.n * dense.n.div_ceil(32)) as u64 / 2
                 };
-                let from = (1..=dense.from).find(|after| {
-                    if by_rows { *after == 1 && pays(1) || heavy(*after) } else { pays(*after) }
+                let read: BTreeSet<&Symbol> = (rules.rules[1..].iter().flat_map(|rule| &rule.body))
+                    .map(|a| &a.pred)
+                    .filter(|p| rules.tables.contains_key(*p))
+                    .collect();
+                let read = read.iter().map(|p| rules.tables[*p].len()).sum::<usize>() as f64;
+                let rounds_of = &expected.components[0].rounds;
+                let begun = |after: usize| {
+                    let inferences: u64 = rounds_of[..after].iter().map(|r| r.inferences).sum();
+                    by_rows && inferences as f64 + after as f64 * read / 32.0 >= read
+                };
+                // The joins ask first whether the matrices pay.
+                let from = (1..=dense.from).find(|after| match (1..=*after).find(|r| begun(*r)) {
+                    Some(begun) if begun < *after => heavy(*after),
+                    Some(_) => pays(*after) || heavy(*after),
+                    None => pays(*after),
                 });
                 rows_first += usize::from(by_rows && dense.from > 1);
                 assert_eq!(from, Some(dense.from), "{what}, {device}: {dense:?}");

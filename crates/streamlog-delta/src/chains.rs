@@ -137,9 +137,9 @@ pub(crate) struct Chains<'a> {
 }
 
 impl<'a> Chains<'a> {
-    /// The predicates have the rows `first`, all of them new, with constants below `n`.
-    pub fn new(n: usize, rules: &'a [Chain], fixed: Vec<Fixed>, first: &[List]) -> Chains<'a> {
-        let mut turned = vec![false; first.len()];
+    /// The predicates have the rows `all`, with constants below `n`, of which `new` are those of the last round.
+    pub fn new(n: usize, rules: &'a [Chain], fixed: Vec<Fixed>, all: &[List], new: &[List]) -> Chains<'a> {
+        let mut turned = vec![false; all.len()];
         let mut variants = Vec::new();
         let mut middles = vec![0];
         for (r, Chain { links, .. }) in rules.iter().enumerate() {
@@ -153,19 +153,35 @@ impl<'a> Chains<'a> {
             }
             middles.push(middles[r] + links.len() - 1);
         }
-        let by = |list: &List| {
-            let lists: Vec<Vec<u32>> = (0..n).map(|i| list.slice(i).to_vec()).collect();
-            let fresh = (0..n as u32).filter(|i| !lists[*i as usize].is_empty()).collect();
-            Rows { lists, from: vec![0; n], fresh }
+        let by = |all: &List, new: &List| {
+            let mut from = vec![0; n];
+            let mut list = |i: usize| {
+                let (all, new) = (all.slice(i), new.slice(i));
+                if new.len() == all.len() {
+                    return all.to_vec();
+                }
+                // Both ascend: the others first.
+                let (mut list, mut left) = (Vec::with_capacity(all.len()), new.iter().peekable());
+                list.extend(all.iter().filter(|z| left.next_if_eq(z).is_none()));
+                from[i] = list.len() as u32;
+                list.extend(new);
+                list
+            };
+            let lists = (0..n).map(&mut list).collect();
+            Rows {
+                lists,
+                from,
+                fresh: (0..n as u32).filter(|i| !new.slice(*i as usize).is_empty()).collect(),
+            }
         };
         let exchanged = |list: &List| {
             let pairs = (0..n).flat_map(|i| list.row(i).map(move |j| (j, i)));
-            by(&List::of(n, pairs))
+            List::of(n, pairs)
         };
-        let rows = first
-            .iter()
-            .zip(&turned)
-            .map(|(list, turned)| [by(list), if *turned { exchanged(list) } else { Rows::default() }]);
+        let rows = all.iter().zip(new).zip(&turned).map(|((all, new), turned)| {
+            let other = if *turned { by(&exchanged(all), &exchanged(new)) } else { Rows::default() };
+            [by(all, new), other]
+        });
         let rows = rows.collect();
         Chains { n, rules, fixed, rows, turned, variants, middles, scratch: Mutex::default() }
     }
@@ -546,9 +562,9 @@ mod tests {
         n: usize,
         rules: &[Chain],
         fixed: &[Vec<(usize, usize)>],
-        first: &[Pairs],
+        (first, last): (&[Pairs], &[Pairs]),
     ) -> (Vec<Pairs>, Vec<Round>) {
-        let (mut all, mut new) = (first.to_vec(), first.to_vec());
+        let (mut all, mut new) = (first.to_vec(), last.to_vec());
         let mut rounds = Vec::new();
         loop {
             let mut heads: Vec<Pairs> = vec![Pairs::new(); first.len()];
@@ -592,7 +608,7 @@ mod tests {
     #[test]
     fn the_rounds_and_the_rows_are_those_of_the_definition() {
         let (mut rows, mut deepest) = (0, 0);
-        for seed in 0..1500 {
+        for seed in 0..2500 {
             let rng = &mut Rng::new(seed);
             let n = [2, 5, 9, 30][rng.below(4)];
             let some = |rng: &mut Rng, most: usize| -> Vec<(usize, usize)> {
@@ -602,6 +618,10 @@ mod tests {
             let fixed: Vec<Vec<(usize, usize)>> = (0..1 + rng.below(2)).map(|_| some(rng, n)).collect();
             let preds = 1 + rng.below(3);
             let first: Vec<Pairs> = (0..preds).map(|_| some(rng, n).into_iter().collect()).collect();
+            // As after the first round, or between two others.
+            let part = rng.below(2) == 0;
+            let mut last = first.clone();
+            last.iter_mut().for_each(|rows| rows.retain(|_| !part || rng.below(3) == 0));
             let rules: Vec<Chain> = (0..1 + rng.below(4))
                 .map(|_| {
                     let mut links: Vec<Link> = (0..1 + rng.below(4))
@@ -620,10 +640,13 @@ mod tests {
                     Chain { head: rng.below(preds), links, differ: rng.below(4) == 0 }
                 })
                 .collect();
-            let (expected, rounds) = by_definition(n, &rules, &fixed, &first);
-            let lists: Vec<List> = first.iter().map(|rows| List::of(n, rows.iter().copied())).collect();
+            let (expected, rounds) = by_definition(n, &rules, &fixed, (&first, &last));
+            let lists = |rows: &[Pairs]| -> Vec<List> {
+                rows.iter().map(|rows| List::of(n, rows.iter().copied())).collect()
+            };
+            let (all, new) = (lists(&first), lists(&last));
             let of = || fixed.iter().map(|pairs| Fixed::of(n, pairs.iter().copied())).collect();
-            let mut component = Chains::new(n, &rules, of(), &lists);
+            let mut component = Chains::new(n, &rules, of(), &all, &new);
             let run = |component: &mut Chains<'_>, most: usize| {
                 let mut told = Vec::new();
                 component.run(most, &|_| false, &mut |round| told.push(round)).map(|left| {
@@ -647,9 +670,9 @@ mod tests {
             let most = expected.iter().map(Pairs::len).max().unwrap_or(0);
             let grown =
                 expected.iter().zip(&first).any(|(all, first)| all.len() == most && first.len() < most);
-            assert_eq!(run(&mut Chains::new(n, &rules, of(), &lists), most), Ok(rounds));
+            assert_eq!(run(&mut Chains::new(n, &rules, of(), &all, &new), most), Ok(rounds));
             if grown {
-                assert!(run(&mut Chains::new(n, &rules, of(), &lists), most - 1).is_err());
+                assert!(run(&mut Chains::new(n, &rules, of(), &all, &new), most - 1).is_err());
             }
         }
         assert!(rows > 50_000 && deepest > 8, "{rows} rows, {deepest} rounds");
