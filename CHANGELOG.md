@@ -28,6 +28,29 @@ the commit message and in this file as it stood at that commit.
 - **An answer is put in order as numbers**, and not sorted again when it becomes a set. That was most of what was left of a round in which the engine corrects its relations.
 - In the crate `streamlog-core` the elements of a set are a type of their own, `Elems`, and no slice any more: `iter`, `get`, `find` and `stretches` read them. `Term::subterms` gives an iterator.
 
+#### Measured
+
+On the silent M4 Max, `1.0.0-beta.14` and this version in turn, medians of three runs, with the same answers. A service holds a graph as a set, adds a link in every round and asks about the new graph; milliseconds a
+round after the first hundred, with `cores`:
+
+| Asked in every round | 10,000 links, 5,000 nodes | | 100,000 links, 100,000 nodes | |
+| --- | ---: | ---: | ---: | ---: |
+| | `beta.14` | `beta.15` | `beta.14` | `beta.15` |
+| the direct neighbours of a node | 0.10 | 0.009 | 0.72 | 0.019 |
+| every node that it reaches | 0.37 | 0.21 | 0.75 | 0.030 |
+| what a node reaches, for 10 nodes one after the other | 2.3 | 1.6 | 0.86 | 0.17 |
+| through a rule: which nodes reach one of five sensitive ones | 0.30 | 0.14 | 0.78 | 0.046 |
+| through a rule: which nodes one of three others reaches | 1.2 | 0.89 | 0.77 | 0.044 |
+
+A round of `exposure.kl1` with 8,000 hosts and 4,000 rules takes 2.8 ms instead of 4.8, and to build a set of 50,000 pairs, twice, 0.04 s instead of 0.56. **There is a price**: the queens take 2 % longer, and so do short
+naive reversals of `nrev.kl1`; the pure engine of `streamlog bench`, tasks, the ring, a table of a million rows and small sets are as fast as before, within 2 %.
+
+#### Verified
+
+- 837 tests, and once more all of them with nearly every set that a program changes in pieces of four elements (`--cfg small_pieces`, [`docs/building.md`](docs/building.md)), which continuous integration does from now on for the
+  runtime and the bulk engine. Without this no random program had sets large enough to be cut.
+- Of 23 faults that were put into the new code on purpose, the tests find all.
+
 ## [1.0.0-beta.14] - 2026-12-30
 
 The ninth published beta. **It mends bulk queries that could miss rows where a rule names a number beyond 32 bits**, since `0.3.0` (*Fixed*). If your programs have such rules, use this version

@@ -5,8 +5,8 @@ StreamLog alone for the run. Each number is the median of five runs, of three fo
 sizes. Only the latest numbers of each machine are here; what each change gained is in
 [`CHANGELOG.md`](../CHANGELOG.md). Bulk queries were timed with `1.0.0-beta.5` (`4059cda`), and what searches top-down with
 `1.0.0-beta.7` (`b57e2b5`), which changed nothing in the bulk engine: all on 2026-12-25. The M4 Max was timed again on 2026-12-30 with
-`1.0.0-beta.14` (`92bc66e`): closures, batches, the classics but the board of twelve, whole programs, and questions about a relation that changes. A number from two passes
-is the mean of their medians.
+`1.0.0-beta.14` (`92bc66e`): closures, batches, the classics but the board of twelve, and whole programs; a number from two passes is the mean of their medians. Questions about a relation that changes, and
+sets that are built, were timed there with `1.0.0-beta.15` (`dffbcfd`) on the same day; the classics take up to 2 % longer with it than the tables say.
 
 | Machine | Processor | GPU | System |
 | --- | --- | --- | --- |
@@ -191,35 +191,33 @@ exit:
 | | Windows | 0.345 | 0.342 | | | | | | |
 
 **Questions about a relation that changes**: a task holds a graph as a set, adds a link in every round and asks about the new graph,
-as `examples/knowledge/reachability.kl1` does. Only what a question asks for is computed, and since `1.0.0-beta.14` that is not computed anew: the relations of
-the last graph are corrected where the new link touches them. In milliseconds a round, the new link included, on the M4 Max with `cores` (2026-12-30,
-medians of three or five runs):
+as `examples/knowledge/reachability.kl1` does. Only what a question asks for is computed, since `1.0.0-beta.14` that is not computed anew but corrected where the new link touches it, and since
+`1.0.0-beta.15` the new set shares all but some hundred elements with the last one. In milliseconds a round, the new link included, on the M4 Max with `cores` (2026-12-30, medians of three runs of
+some hundred or thousand rounds). The first hundred rounds are left out: the first four graphs are computed, as nobody knows yet that others like them will follow, which takes some milliseconds each.
 
 | Asked in every round | 10,000 links, 5,000 nodes | 100,000 links, 100,000 nodes |
 | --- | ---: | ---: |
-| nothing: the link alone | | 0.07 |
-| the direct neighbours of a node | 0.16 | 2.1 |
-| every node that it reaches | 0.41 | 2.0 |
-| every node that reaches it | 0.35 | 2.0 |
-| what a node reaches, for 10 nodes one after the other | 2.5 | 7.1 |
-| the same for 30 nodes | 6.9 | |
-| the same for 100 nodes | 22 | |
+| nothing: the link alone | | 0.001 |
+| the direct neighbours of a node | 0.009 | 0.019 |
+| every node that it reaches | 0.21 | 0.030 |
+| every node that reaches it | 0.19 | 0.027 |
+| what a node reaches, for 10 nodes one after the other | 1.6 | 0.17 |
+| the same for 100 nodes | 14 | |
 
 Mostly a question goes to a rule above the recursion, as `exposed(X) :- reach(X, Y), sensitive(Y)`, and only what this rule reads of the recursion is computed:
 
 | Asked in every round | 10,000 links, 5,000 nodes | 10,000 links, 10,000 nodes | 100,000 links, 100,000 nodes |
 | --- | ---: | ---: | ---: |
-| which nodes reach one of five sensitive ones | 0.40 | 0.19 | 3.7 |
-| whether a given node does | 0.24 | 0.17 | 3.2 |
-| which nodes one of three others reaches | 1.2 | 0.19 | 3.5 |
-| the first and the third | 1.6 | 0.49 | 12 |
+| which nodes reach one of five sensitive ones | 0.14 | 0.010 | 0.046 |
+| whether a given node does | 0.09 | 0.027 | 0.028 |
+| which nodes one of three others reaches | 0.89 | 0.10 | 0.044 |
+| the first and the third | 1.0 | 0.11 | 0.091 |
 
-With twice as many links as nodes most nodes reach most others, so the answers of the first column are large. With 100,000 links most of a round goes into the set itself: the
-engine holds it to compare it with the next one, so it is copied. `exposure.kl1` with 8,000 hosts and 4,000 rules, of which one changes in every
-round, takes 7.1 ms a round.
+With twice as many links as nodes most nodes reach most others, so the answers of the first column have thousands of rows, and they take most of the time. The size of the graph hardly matters any more. `exposure.kl1`
+with 8,000 hosts and 4,000 rules, of which one changes in every round, takes 2.8 ms a round.
 
-**Sets that are built**: a program puts pairs into a set one after the other, first in a predicate and then in a loop of a task. Since `1.0.0-beta.14` a set that nobody reads again becomes the
-next one, without a copy. For 10,000 pairs that took 0.04 s from start to exit and 11 MiB, for 50,000 pairs 0.58 s and 25 MiB.
+**Sets that are built**: a program puts pairs into a set one after the other, first in a predicate and then in a loop of a task. For 10,000 pairs that takes 0.017 s from start to exit and 12 MiB, for
+50,000 pairs 0.043 s and 25 MiB.
 
 **Arithmetic**: one task sums a thousand consecutive integers from a start, 300 times, by a pure predicate; each number
 costs a call, two comparisons and two additions, and in the second column of each machine also the square of the number.
