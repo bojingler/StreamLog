@@ -13,7 +13,7 @@ an implementation that is checked against it.
 **Try it** [in the browser](https://bojingler.github.io/StreamLog/), with nothing to install, or on the command line (Rust 1.85 or later):
 
 ```
-cargo install streamlog --version 1.0.0-beta.17
+cargo install streamlog --version 1.0.0-beta.18
 ```
 
 ## A taste
@@ -108,7 +108,7 @@ The measurements, their conditions and what they do not show are in [`docs/speed
 
 ## Status
 
-Version `1.0.0-beta.18`, a beta, and young (the last release is `1.0.0-beta.17`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
+Version `1.0.0-beta.18`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
 not meant for production.
 
 **The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version accepts
@@ -192,7 +192,7 @@ Each in a line; [`docs/features.md`](docs/features.md) describes them in detail:
 | come from another language | the guides for [Prolog](docs/guides/from-prolog.md), [KL1 and GHC](docs/guides/from-kl1.md), [actors](docs/guides/from-actors.md) and [Datalog](docs/guides/from-datalog.md) |
 | see programs | [`examples/`](examples/README.md), each with the trace it is tested against |
 | run, test and query programs, choose a device, use the browser page | [`docs/running.md`](docs/running.md) |
-| run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.17"`) and [*Embedding*](docs/syntax.md#embedding) |
+| run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.18"`) and [*Embedding*](docs/syntax.md#embedding) |
 | write StreamLog with Claude Code | [`docs/claude-code.md`](docs/claude-code.md): skills and a workspace server |
 | look something up | [`docs/syntax.md`](docs/syntax.md), normative for what the specification leaves open |
 | build and test it, or find your way in the source | [`docs/building.md`](docs/building.md), [`docs/layout.md`](docs/layout.md) |

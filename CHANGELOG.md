@@ -16,11 +16,11 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.18`
+## [1.0.0-beta.18] - 2026-12-31
 
-**No recursion over predicates with up to four arguments keeps every way to a row in memory any more.** Nothing changed in the language, and no answer changed.
+The twelfth published beta. **No recursion over predicates with up to four arguments keeps every way to a row in memory any more.** Nothing changed in the language, and no answer changed.
 
-#### Changed
+### Changed
 
 - **Recursions of any form go by indices.** What was neither a closure nor a chain joined, sorted and compared in every round, and all that a round derived stood in memory at once: a points-to analysis with fields, whose rows are derived
   some hundred times each, took 13 GB for two million rows. Now each rule goes through the new rows of one of its atoms and looks the others up, in an order that follows the sizes of the relations, and a derived row
@@ -29,7 +29,7 @@ the commit message and in this file as it stood at that commit.
 - **A round that is too large for the joins is no error any more** in such a recursion either. It begins again by indices.
 - In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_index`), and tests may ask for it (`Dense::Lookups`).
 
-#### Measured
+### Measured
 
 On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five, from start to exit. The analysis is `examples/knowledge/points-to.kl1` after Andersen, with fields, over made-up programs.
 
@@ -43,9 +43,9 @@ On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five
 
 Where rows are rarely found twice the indices take somewhat more memory than the joins did.
 
-#### Verified
+### Verified
 
-On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and two RTX 5090 has not seen this version yet.
+On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows, with two RTX 5090, is in the notes of the release.
 
 - 862 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
 - 15,000 random components over predicates with one to four arguments have the rows, the rounds and the inferences of the definition, and 26,766 recursions in 40,000 random programs those of the joins.
@@ -55,48 +55,12 @@ On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and
 
 The eleventh published beta. **Recursions of several predicates that call each other are evaluated without joins, and a program may walk through a long text character by character.** Nothing changed in the language, and no answer changed.
 
-### Changed
+In short: predicates with two arguments whose rules are chains, as in a points-to analysis, go row by row as soon as the joins take too long for what they find: with 30,000 variables that share much 0.15 s and 337 MiB instead of 1.70 s and 15,725 MiB on the M4 Max. A round that is too large for the joins begins again that way, where it was an error. A walk with `string::code` through a text of 1.3 million characters
+takes 0.10 s instead of 12.
 
-- **Predicates with two arguments that call each other go row by row.** The rules of a points-to analysis, `va(X, Y) :- vf(Z, X), ma(Z, W), vf(W, Y)` and others like it, are chains: each atom leads to the next by one variable. Until now
-  such a component joined, sorted and compared in every round. Now each first argument belongs to one thread, which marks what is there and follows the chain from what is new. The rows, the rounds and the
-  inferences are the same as before, on every device. Such a component begins with joins, and leaves them when they take too long for the new rows that they find.
-  So a recursion that finds few rows twice still ends with joins, above all on a graphics card, and so does a small one over a large table. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
-- A closure by squares, `p(X, Z) :- p(X, Y), p(Y, Z)`, and the same generation go this way too, until a round is large enough for the bit matrices.
-- **A round that is too large for the joins is no error any more** in such a component. It begins again row by row, which needs memory for the rows and not for each way to find them.
-- **A character of a long text is found at once.** `string::code`, `string::slice` and `string::length` counted from the front at each call, so a walk through a text of 1.3 million characters took 12 s. A string of more than 256 bytes now
-  notes where its characters begin when somebody first asks for one. In the crate `streamlog-core` the strings of terms have a type of their own for that, `Text`, which is made from a `&str`, a `String` or an `Arc<str>` as before and reads as a `str`.
-- The task of a `host::alarm` may begin after the work that it bounds is done, on a machine with much to do; a `cancel` finds nothing then, and the alarm stands. That was always so, and [`docs/syntax.md`](docs/syntax.md) says it now.
-- When a graphics card has no memory for a buffer, the message says so (`a buffer of 13312 MiB is too large for the device`) instead of the number of an error.
-- In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_rows`), and tests may ask for it (`Dense::Chains`) or for joins until the matrices pay (`Dense::Joined`).
-
-### Measured
-
-On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five, from start to exit. The points-to analysis has three predicates over the assignments and dereferences of a made-up program.
-
-| Program | `1.0.0-beta.16` | now |
-| --- | ---: | ---: |
-| points-to, 8,000 variables, 1.9 million inferences | 0.04 s, 82 MiB | 0.02 s, 36 MiB |
-| 30,000 variables, 7.2 million | 0.10 s, 275 MiB | 0.04 s, 99 MiB |
-| 200,000 variables | 0.51 s, 1,956 MiB | 0.20 s, 544 MiB |
-| 30,000 variables that share more | 1.70 s, 15,725 MiB | 0.15 s, 337 MiB |
-| the same generation, 100,000 nodes, 90,000 links | 0.05 s, 63 MiB | 0.04 s, 69 MiB |
-| a closure by squares of that graph | 0.06 s, 161 MiB | 0.06 s, 169 MiB |
-| of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 0.63 s, 1,100 MiB | 0.63 s, 1,101 MiB |
-| of 4 million nodes and 2.8 million links, 8.4 million pairs that mostly come once | 0.80 s, 2,109 MiB | 0.87 s, 2,421 MiB |
-| the same with `metal` | 0.55 s, 1,573 MiB | 0.54 s, 1,579 MiB |
-| a small recursion over a table of two million rows, three programs | 0.45, 0.49 and 0.41 s | 0.44, 0.61 and 0.41 s |
-| a walk with `string::code` through 1.3 million characters | 12.5 s (once) | 0.10 s |
-
-So a recursion may take somewhat longer than before, if it ends soon after the joins were left. On Linux with an RTX 4090, which was not reserved for this, so only roughly: the closure by squares of 2.8 million links takes 0.09 s of the engine's time with `cuda`, as before, since it ends with joins, and a points-to analysis with
-a million variables 0.8 s instead of 2.4 with `cores`.
-
-### Verified
-
-On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows, with two RTX 5090, is in the notes of the release.
-
-- 855 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
-- 30,000 random programs whose predicates call each other, some of them with a flaw that keeps the joins, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
-- Of 37 faults that were put into the new code on purpose, the tests find all.
+It passed with 855 tests on macOS and 853 on Linux, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.17`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.17/CHANGELOG.md).
 
 ## [1.0.0-beta.16] - 2026-12-31
 
