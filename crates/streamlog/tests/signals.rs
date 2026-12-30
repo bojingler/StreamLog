@@ -174,6 +174,31 @@ fn a_run_that_cannot_stop_does_not_keep_the_one_who_asked() {
     drop(out);
 }
 
+/// The run has stopped, and its record goes to somebody who reads it only after the five seconds: that is no run that cannot stop, so the process
+/// waits and gives all of it.
+#[test]
+fn the_reports_of_a_stopped_run_may_take_their_time() {
+    let file = program("spinning-late.kl1", SPINNING);
+    let record = path("late.fifo");
+    let _ = std::fs::remove_file(&record);
+    assert!(Command::new("mkfifo").arg(&record).status().unwrap().success());
+    let mut child = start(&file, &["--record", &record]);
+    let (line, _out) = first_line(&mut child);
+    assert_eq!(line, "out!1\n");
+    send("-TERM", &child);
+    std::thread::sleep(Duration::from_secs(7));
+    // Whoever opens the pipe waits for the other end, so the process must be there.
+    if child.try_wait().unwrap().is_some() {
+        panic!("it ended without its record: {}", rest(child.stderr.take().unwrap()));
+    }
+    let recorded = std::fs::read_to_string(&record).unwrap();
+    let said = rest(child.stderr.take().unwrap());
+    assert_eq!(child.wait().unwrap().code(), Some(4), "{said}");
+    assert!(said.contains("terminated by SIGTERM; the run was still going on"), "{said}");
+    assert_eq!(recorded.lines().filter(|l| l.starts_with("event ")).count(), 3, "{recorded}");
+    std::fs::remove_file(&record).unwrap();
+}
+
 #[test]
 fn a_stopped_run_prints_all_that_it_had_shown() {
     // The run is ahead of its output by many lines when it is stopped: they are part of it,

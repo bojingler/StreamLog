@@ -326,18 +326,15 @@ impl Builtin {
                 None => none(),
             },
             (Op::Lt | Op::Le | Op::Eq | Op::Ne, [x, y]) => test(self.compare(x, y) == Some(true)),
-            (Op::Length, [Term::Str(s)]) => one(Term::Int(count(s.chars().count()))),
+            (Op::Length, [Term::Str(s)]) => one(Term::Int(count(s.characters()))),
             (Op::Concat, [Term::Str(x), Term::Str(y)]) => one(Term::Str(format!("{x}{y}").into())),
             (Op::Slice, [Term::Str(s), Term::Int(i), Term::Int(n)]) => {
-                let len = s.chars().count();
-                match (index(i), index(n)) {
-                    (Some(i), Some(n)) if i.checked_add(n).is_some_and(|end| end <= len) => {
-                        one(Term::Str(s.chars().skip(i).take(n).collect::<String>().into()))
-                    }
-                    _ => none(),
+                match index(i).zip(index(n)).and_then(|(i, n)| s.slice(i, n)) {
+                    Some(part) => one(Term::Str(part)),
+                    None => none(),
                 }
             }
-            (Op::Code, [Term::Str(s), Term::Int(i)]) => match index(i).and_then(|i| s.chars().nth(i)) {
+            (Op::Code, [Term::Str(s), Term::Int(i)]) => match index(i).and_then(|i| s.character(i)) {
                 Some(c) => one(Term::Int(Integer::from(i64::from(u32::from(c))))),
                 None => none(),
             },

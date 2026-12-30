@@ -1,0 +1,3 @@
+# A `Text` finds once where its characters begin and keeps that (`streamlog-core/src/text.rs`). It is equal, ordered and hashed as what it says,
+# so terms may be keys.
+ignore-interior-mutability = ["streamlog_core::text::Text"]

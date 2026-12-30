@@ -8,9 +8,9 @@
 % return) and 32 (space), and no other. `find` enumerates; every other predicate has at
 % most one answer. docs/syntax.md, *The standard library*, is the reference.
 %
-% `string::code` and `string::slice` count from the front of the text at each call, so a walk
-% over a long text would take time with its square. Everything here halves the text down to
-% pieces of 32 characters first: the time grows little faster than the text.
+% `string::code` and `string::slice` counted from the front of the text at each call when this was
+% written (until 1.0.0-beta.16), so everything here halves the text down to pieces of 32 characters
+% first: the time grows little faster than the text.
 
 % The numbers of the characters of T, in order.
 :- pred textkit::codes(+string, -list(int)).

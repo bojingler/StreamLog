@@ -350,7 +350,7 @@ impl Server for Host {
                 _ => format!("host::failed({})", quote("the bound of a random number is a positive integer")),
             },
             ("host::arguments", []) => strings(&self.config.args),
-            ("host::variable", [Term::Str(name)]) => match std::env::var(name.as_ref()) {
+            ("host::variable", [Term::Str(name)]) => match std::env::var(name.as_str()) {
                 Ok(v) => format!("host::text({})", quote(&v)),
                 Err(std::env::VarError::NotPresent) => "host::unset".to_string(),
                 Err(std::env::VarError::NotUnicode(_)) => {

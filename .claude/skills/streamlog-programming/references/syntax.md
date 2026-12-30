@@ -509,7 +509,7 @@ parameter in it.
 | `string::length(s, n)` | `+string × −int` | `n` is the number of characters (Unicode scalar values) |
 | `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` then `t` |
 | `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` characters of `s` from position `i` (from 0), all present |
-| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the character at position `i`; it counts from the front, so going through a long text this way takes quadratic time: take the list of `textkit::codes` |
+| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the character at position `i`; `textkit::codes` gives the numbers of a whole text as a list. Until `1.0.0-beta.16` it counts from the front, so going through a long text this way takes quadratic time there |
 | `string::of_code(n, s)` | `+int × −string` | `s` is the one character numbered `n` |
 | `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`; `to_int` accepts `-`, leading zeros and `-0` |
 | `set::insert(x, s, t)` | `+⋄α × +set(⋄α) × −set(⋄α)` | `t` is `s` with `x` |

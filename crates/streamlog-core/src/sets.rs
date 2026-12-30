@@ -461,7 +461,7 @@ pub fn difference(old: &Elems, new: &Elems, most: usize) -> Option<Difference> {
 fn is(a: &Term, b: &Term) -> bool {
     match (a, b) {
         (Term::Ctor(c, xs), Term::Ctor(d, ys)) if xs.same(ys) => c == d,
-        (Term::Str(x), Term::Str(y)) => Arc::ptr_eq(x, y) || x == y,
+        (Term::Str(x), Term::Str(y)) => x == y,
         (Term::Int(x), Term::Int(y)) => x == y,
         _ => a == b,
     }

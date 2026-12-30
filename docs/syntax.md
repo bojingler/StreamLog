@@ -882,7 +882,7 @@ its answers and its conditions; the specification is the reference. In short:
 | `string::length(s, n)` | `+string × −int` | `n` is the number of Unicode scalar values of `s` |
 | `string::concat(s, t, u)` | `+string × +string × −string` | `u` is `s` followed by `t` |
 | `string::slice(s, i, n, t)` | `+string × +int × +int × −string` | `t` is the `n` scalar values of `s` from position `i` on, counted from 0, and they exist |
-| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the scalar value at position `i` of `s`, counted from 0, and there is one. It is counted from the front at each call; `textkit::codes` gives the numbers of a whole text |
+| `string::code(s, i, n)` | `+string × +int × −int` | `n` is the number of the scalar value at position `i` of `s`, counted from 0, and there is one; `textkit::codes` gives the numbers of a whole text |
 | `string::of_code(n, s)` | `+int × −string` | `s` is the one scalar value whose number is `n`, and there is one |
 | `string::of_int(n, s)`, `string::to_int(s, n)` | `+int × −string`, `+string × −int` | `s` is a decimal numeral of `n`: `of_int` writes the shortest one; `to_int` accepts an optional `-` and digits, leading zeros and `-0` included |
 | `set::insert(x, s, t)` | `+⋄α × +set(⋄α) × −set(⋄α)` | `t` is `s` with `x` |
@@ -1557,9 +1557,9 @@ built-in, which is the specification's matter.
 **textkit** (1.0.0-beta.2): text. A position counts characters (Unicode scalar values) from 0, as in
 `string::slice`. A blank is one of the characters 9 to 13 (tab, line feed, vertical tab, form feed, carriage
 return) and 32 (space), and no other. Nothing is said about letters, upper case or alphabets. The
-built-ins `string::code` and `string::slice` count from the front of the text at each call, so a program
-that walks along a long text with them takes time with the square of its length; these predicates halve the
-text first. For a walk of your own, take the list of `codes`.
+built-ins `string::code`, `string::slice` and `string::length` find a position in a text of any length at once (until
+`1.0.0-beta.16` they counted from the front at each call, so a walk along a long text took time with the square of its
+length). For a walk of your own take them, or the list of `codes`.
 
 | Predicate | Answer |
 | --- | --- |
@@ -1590,7 +1590,7 @@ text first. For a walk of your own, take the list of `codes`.
 | `args(+K, −list(string))` | the arguments given after `--` on the command line; the tool reads none of them, `--help` and `--max-memory` included |
 | `env(+K, +string, −host::reply)` | the environment variable: `host::text(v)`, `host::unset`, or `host::failed("not allowed")` without `--allow-env` |
 | `alarm(+K, +int, +string, prom(host::reply))` | a timer with a name: binds the promise to `host::fired(t)` at least the given milliseconds later, or to `host::cancelled` as soon as it is cancelled (0.3.20) |
-| `cancel(+K, +string)` | cancels every timer of that name that has not fired; a name with none is no error |
+| `cancel(+K, +string)` | cancels every timer of that name that has not fired; a name with none is no error, and a timer that is set later stands: the task of an `alarm` may begin after the work is done, if the machine has much to do, and who waits for its word then waits until it fires |
 | `read_file(+K, +string, −host::reply)` | the text of a file: `host::text(s)`, or `host::failed(why)` (0.3.15) |
 | `write_file(+K, +string, +string, −host::reply)` | replaces a file's text, creating the file: `host::done`, or `host::failed(why)` |
 | `append_file(+K, +string, +string, −host::reply)` | adds text at the end of a file, creating it: `host::done`, or `host::failed(why)` |

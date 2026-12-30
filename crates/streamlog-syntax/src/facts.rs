@@ -13,10 +13,9 @@ use crate::data::{Column, Format, cell_term, json_rows, jsonl_rows, tsv_lines};
 use crate::lexer::{Diag, Pos};
 use crate::lower::rational;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use streamlog_core::hash::Seed;
 use streamlog_core::threads::{at_once, parts_for};
-use streamlog_core::{Integer, Term};
+use streamlog_core::{Integer, Term, Text};
 
 /// The rows read from a file: its pieces in their order.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -117,7 +116,7 @@ struct Reader<'c> {
     /// For each column the places of its names in the piece's list.
     names: Vec<HashMap<String, usize, Seed>>,
     /// The strings met.
-    strings: HashSet<Arc<str>, Seed>,
+    strings: HashSet<Text, Seed>,
     /// For each column how many of its strings had been met before, and how many not.
     met: Vec<(usize, usize)>,
 }
@@ -192,7 +191,7 @@ impl<'c> Reader<'c> {
             return Term::Str(met.clone());
         }
         *new += 1;
-        let string: Arc<str> = s.into();
+        let string: Text = s.into();
         self.strings.insert(string.clone());
         Term::Str(string)
     }

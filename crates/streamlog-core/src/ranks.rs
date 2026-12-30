@@ -367,7 +367,7 @@ fn key_at(text: &[u8], at: usize) -> u64 {
 fn same(a: &Term, b: &Term) -> bool {
     match (a, b) {
         (Term::Int(x), Term::Int(y)) => x == y,
-        (Term::Str(x), Term::Str(y)) => std::sync::Arc::ptr_eq(x, y) || x == y,
+        (Term::Str(x), Term::Str(y)) => x == y,
         _ => canon_cmp(a, b) == Ordering::Equal,
     }
 }

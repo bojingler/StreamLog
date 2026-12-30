@@ -18,7 +18,7 @@ the commit message and in this file as it stood at that commit.
 
 ### `1.0.0-beta.17`
 
-**Recursions of several predicates that call each other are evaluated without joins.** Nothing changed in the language, and no answer changed.
+**Recursions of several predicates that call each other are evaluated without joins, and a program may walk through a long text character by character.** Nothing changed in the language, and no answer changed.
 
 #### Changed
 
@@ -26,6 +26,9 @@ the commit message and in this file as it stood at that commit.
   such a component joined, sorted and compared in every round. Now each first argument belongs to one thread, which marks what is there and follows the chain from what is new. The rows, the rounds and the
   inferences are the same as before, on every device. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
 - A closure by squares, `p(X, Z) :- p(X, Y), p(Y, Z)`, and the same generation go this way too, until a round is large enough for the bit matrices.
+- **A character of a long text is found at once.** `string::code`, `string::slice` and `string::length` counted from the front at each call, so a walk through a text of 1.3 million characters took 15 s. A string of more than 256 bytes now
+  notes where its characters begin when somebody first asks for one. In the crate `streamlog-core` the strings of terms have a type of their own for that, `Text`, which is made from a `&str`, a `String` or an `Arc<str>` as before and reads as a `str`.
+- The task of a `host::alarm` may begin after the work that it bounds is done, on a machine with much to do; a `cancel` finds nothing then, and the alarm stands. That was always so, and [`docs/syntax.md`](docs/syntax.md) says it now.
 - In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_rows`), and tests may ask for it (`Dense::Chains`) or for joins until the matrices pay (`Dense::Joined`).
 
 #### Measured
@@ -42,9 +45,16 @@ On the M4 Max, which did nothing else, 2026-12-30, with `cores`; medians of five
 | a closure by squares of that graph | 42 ms, 159 MiB | 16 ms, 77 MiB |
 | of 20,000 nodes and 30,000 links, 28 million pairs, by matrices in the end | 612 ms, 1,101 MiB | 624 ms, 1,119 MiB |
 
+A walk with `string::code` through 1.3 million characters, from start to exit, on an Apple M3 Ultra that had other work too, so only roughly: 15 s before and 0.12 s now; with letters of several bytes among them 17 s and 0.19 s. Reading a table with
+a million rows of strings takes as long as before.
+
 #### Verified
 
-@@VERIFIED17@@
+On an Apple M3 Ultra with other work beside it, on the M4 Max in part. The Linux machine with its RTX 4090 and the one with Windows have not seen this version yet.
+
+- 851 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
+- 30,000 random programs whose predicates call each other, some of them with a flaw that keeps the joins, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
+- Of 30 faults that were put into the new code on purpose, the tests find all.
 
 ## [1.0.0-beta.16] - 2026-12-31
 

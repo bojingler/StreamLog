@@ -21,6 +21,7 @@ mod semantics;
 mod sets;
 mod subst;
 mod term;
+mod text;
 pub mod threads;
 
 pub use builtin::{
@@ -47,3 +48,4 @@ pub use semantics::{ErrorValue, FutState, Label, Outcome, interruption};
 pub use sets::{Difference, Elems, Terms, WeakElems, changed, difference};
 pub use subst::{ParamSubst, Subst, freshen_proc, mgu, variant_proc_clause, variant_pure_clause};
 pub use term::{Ctor, Ends, Mode, Msg, ParamTy, Parts, Pole, Term, Ty, canon_cmp};
+pub use text::Text;

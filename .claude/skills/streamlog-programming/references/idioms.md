@@ -806,9 +806,9 @@ settings are cut at the first `:`, and a line without one is left out. `textkit:
 is none, so the choice is a negated `contains`.
 
 What the library does not have, a program does on the list of `textkit::codes`, the numbers of the
-characters, with an ordinary recursion over a list. Don't walk along a long text with
-`string::code(T, I, N)`: it counts from the front at each call, so the walk takes time with the square of
-the length.
+characters, with an ordinary recursion over a list. A walk with `string::code(T, I, N)` does as well from
+`1.0.0-beta.17` on; before, it counts from the front at each call, so on a long text it takes time with the
+square of the length.
 
 ```kl1
 % events: settings!cons(pair("name","Ada Byron"),cons(pair("born","1815"),nil)) words!3 number!some(1815) number!none ✓

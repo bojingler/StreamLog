@@ -166,7 +166,7 @@ fn a_kept_instance_keeps_no_constants_of_a_set_that_is_gone() {
     let s = chain(&prog, &["b", "d", "f"]);
     let (only_q, both): (Arc<str>, Arc<str>) = ("c".into(), "b".into());
     let (weak_q, weak_both) = (Arc::downgrade(&only_q), Arc::downgrade(&both));
-    let q = Term::set(vec![Term::Str(both), Term::Str(only_q)]);
+    let q = Term::set(vec![Term::Str(both.into()), Term::Str(only_q.into())]);
     assert_eq!(ask(&engine, "from", &[&s, &q], 1), [[string("d")], [string("f")]]);
     drop(q);
     // The next instance releases those of `q`.

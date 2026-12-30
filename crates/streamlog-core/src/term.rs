@@ -4,6 +4,7 @@ use crate::Integer;
 use crate::ids::{Name, Symbol, Var};
 use crate::rat::{Number, Rational};
 use crate::sets::{self, Elems, beside};
+use crate::text::Text;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -282,7 +283,7 @@ pub enum Term {
     /// A rational that is not an integer (§1.2). The rationals that are integers are
     /// `Int`: one value, one term.
     Rat(Arc<Rational>),
-    Str(Arc<str>),
+    Str(Text),
     Ctor(Ctor, Args),
     Name(Name),
     /// An end `c⁺` or `c⁻` of the channel `c` (§1.3, v0.13): a name of its own, like `c`.
@@ -1230,7 +1231,7 @@ fn plainly(a: &Term, b: &Term) -> Option<Ordering> {
             for (x, y) in xs.iter().zip(ys.iter()) {
                 let order = match (x, y) {
                     (Term::Int(x), Term::Int(y)) => x.cmp(y),
-                    (Term::Str(x), Term::Str(y)) => x.as_ref().cmp(y.as_ref()),
+                    (Term::Str(x), Term::Str(y)) => x.cmp(y),
                     _ => return None,
                 };
                 if order != Ordering::Equal {
@@ -1252,7 +1253,7 @@ fn canon_cmp_parts(a: &Term, b: &Term) -> Ordering {
             Step::Decided(x.cmp_num(&y))
         }
         // Rust compares `str` bytewise, which for UTF-8 is the order of code points.
-        (Term::Str(x), Term::Str(y)) => Step::Decided(x.as_ref().cmp(y.as_ref())),
+        (Term::Str(x), Term::Str(y)) => Step::Decided(x.cmp(y)),
         // Constructor arguments and tuples of one type have equal length.
         (Term::Ctor(c, xs), Term::Ctor(d, ys)) => match c.idx.cmp(&d.idx).then_with(|| c.name.cmp(&d.name)) {
             Ordering::Equal => Step::Sequences(xs, ys),
