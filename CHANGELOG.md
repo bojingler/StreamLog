@@ -16,7 +16,7 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-## [1.0.0-beta.16] - 2026-12-30
+## [1.0.0-beta.16] - 2026-12-31
 
 The tenth published beta, with the pushes `1.0.0-beta.15` and `1.0.0-beta.16`. **Knowledge that changes a little costs what the change costs: a changed set shares all but a small part with the last one, a large answer is made from
 the last answer, and a question about any of many values is one search.** Nothing changed in the language, and no answer changed.
