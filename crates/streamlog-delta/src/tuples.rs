@@ -9,6 +9,7 @@ use crate::columnar::Dictionary;
 use crate::datalog::{Coding, Kind};
 use crate::device::NONE;
 use crate::engine::Rows;
+use crate::request::Template;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -16,7 +17,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 use streamlog_core::threads::in_parts;
-use streamlog_core::{Symbol, Term, canon_cmp};
+use streamlog_core::{Elems, Symbol, Term, canon_cmp};
 
 /// `ext(p)` of predicates, by name.
 pub type Extensions = BTreeMap<Symbol, Tuples>;
@@ -40,6 +41,8 @@ pub struct Tuples(Held);
 enum Held {
     Terms(Rows),
     Codes(Codes),
+    /// The set of what a template makes of each row, or of the constants of the only column. Others may have it too.
+    Set(Elems, Option<Arc<Template>>),
 }
 
 impl Default for Held {
@@ -156,6 +159,26 @@ impl Tuples {
         Tuples(Held::Codes(codes))
     }
 
+    /// The rows of one column that has these constants; or those of which the template, in which every column stands, has made these terms.
+    /// The latter are in the order of the terms.
+    pub(crate) fn of_set(set: Elems, by: Option<Arc<Template>>) -> Tuples {
+        Tuples(Held::Set(set, by))
+    }
+
+    /// What the template makes of the rows, if they came as that set.
+    pub fn as_set(&self, template: &Template) -> Option<&Elems> {
+        match &self.0 {
+            Held::Set(set, None) if *template == Template::Column(0) => Some(set),
+            Held::Set(set, Some(by)) if **by == *template => Some(set),
+            _ => None,
+        }
+    }
+
+    /// Whether the rows are in the order of what a template has made of them.
+    fn is_made(&self) -> bool {
+        matches!(self.0, Held::Set(_, Some(_)))
+    }
+
     /// What a device gave, if it is that.
     pub(crate) fn of_codes(codes: Codes) -> Result<Tuples, Wrong> {
         codes.check()?;
@@ -164,10 +187,7 @@ impl Tuples {
 
     /// The rows as codes, if they are.
     pub(crate) fn codes(&self) -> Option<&Codes> {
-        match &self.0 {
-            Held::Terms(_) => None,
-            Held::Codes(codes) => Some(codes),
-        }
+        if let Held::Codes(codes) = &self.0 { Some(codes) } else { None }
     }
 
     /// The number of rows.
@@ -175,6 +195,7 @@ impl Tuples {
         match &self.0 {
             Held::Terms(rows) => rows.len(),
             Held::Codes(codes) => codes.rows,
+            Held::Set(set, _) => set.len(),
         }
     }
 
@@ -187,6 +208,8 @@ impl Tuples {
         match &self.0 {
             Held::Terms(rows) => rows.first().map(Vec::len),
             Held::Codes(codes) => Some(codes.kinds.len()),
+            Held::Set(_, None) => Some(1),
+            Held::Set(_, Some(by)) => Some(by.columns()),
         }
     }
 
@@ -195,6 +218,7 @@ impl Tuples {
         match &self.0 {
             Held::Terms(rows) => rows[i].len(),
             Held::Codes(codes) => codes.kinds.len(),
+            Held::Set(_, by) => by.as_ref().map_or(1, |by| by.columns()),
         }
     }
 
@@ -205,6 +229,11 @@ impl Tuples {
             Held::Codes(codes) => {
                 let code = codes.column(w)[i];
                 codes.coding.read(codes.kinds[w], code).expect("the codes were looked at when they came")
+            }
+            Held::Set(set, by) => {
+                let made = set.get(i).expect("a row that is there");
+                let constant = by.as_ref().map_or(Some(made), |by| by.read(made, w));
+                Cow::Borrowed(constant.expect("a column that is there"))
             }
         }
     }
@@ -217,7 +246,7 @@ impl Tuples {
         let mut rest: Vec<(usize, Known)> = Vec::new();
         for (k, (w, c)) in known.into_iter().enumerate() {
             let constant = match &self.0 {
-                Held::Terms(_) => Known::Term(c),
+                Held::Terms(_) | Held::Set(..) => Known::Term(c),
                 Held::Codes(codes) => match codes.coding.code(codes.kinds[w], &c)? {
                     Some(code) => Known::Code(code),
                     // A constant without a code is in no row.
@@ -227,7 +256,7 @@ impl Tuples {
                     }
                 },
             };
-            if w == k {
+            if w == k && !self.is_made() {
                 let (first, last) = self.range(low, high, w, &constant);
                 (low, high) = (first, last);
             } else {
@@ -244,7 +273,7 @@ impl Tuples {
         match (&self.0, known) {
             (Held::Codes(codes), Known::Code(code)) => codes.column(w)[i].cmp(code),
             (_, Known::Term(c)) => canon_cmp(&self.constant(i, w), c),
-            (Held::Terms(_), Known::Code(_)) => unreachable!("rows of terms are compared with terms"),
+            (_, Known::Code(_)) => unreachable!("rows of terms are compared with terms"),
         }
     }
 
@@ -270,6 +299,14 @@ impl Tuples {
                 let row = |i| (0..codes.kinds.len()).map(|w| self.constant(i, w).into_owned()).collect();
                 (0..codes.rows).map(row).collect()
             }
+            Held::Set(set, None) => set.iter().map(|c| vec![c.clone()]).collect(),
+            Held::Set(set, Some(by)) => {
+                let constant = |made, w| by.read(made, w).expect("a column that is there").clone();
+                let row = |made| (0..by.columns()).map(|w| constant(made, w)).collect();
+                let mut rows: Vec<Vec<Term>> = set.iter().map(row).collect();
+                rows.sort_by(|a, b| tuple_cmp(a, b));
+                rows
+            }
         }
     }
 
@@ -277,7 +314,7 @@ impl Tuples {
     pub(crate) fn terms(&self) -> Rows {
         match &self.0 {
             Held::Terms(rows) => rows.clone(),
-            Held::Codes(_) => Arc::new(self.rows()),
+            Held::Codes(_) | Held::Set(..) => Arc::new(self.rows()),
         }
     }
 }
@@ -297,6 +334,9 @@ impl From<Vec<Vec<Term>>> for Tuples {
 
 impl PartialEq for Tuples {
     fn eq(&self, other: &Tuples) -> bool {
+        if self.is_made() || other.is_made() {
+            return self.rows() == other.rows();
+        }
         let same = |i: usize| {
             self.width(i) == other.width(i)
                 && (0..self.width(i)).all(|w| self.constant(i, w) == other.constant(i, w))

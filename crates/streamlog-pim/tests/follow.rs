@@ -361,6 +361,7 @@ fn threads_do_not_wait_for_each_other() {
                             args: vec![Arg::Const(s.clone()), Arg::Var(1)],
                             project: vec![1],
                             pred: Symbol::new("size"),
+                            template: None,
                         };
                     }
                     let batch = [request];
@@ -423,7 +424,7 @@ fn what_random_programs_found_stays_right() {
                 let mut args = vec![Arg::Const(set.clone())];
                 args.extend(first.map(|c| Arg::Const(Term::int(c))));
                 args.extend((args.len()..=columns).map(Arg::Var));
-                Request { pred: Symbol::new(pred), args, project: vec![columns] }
+                Request { pred: Symbol::new(pred), args, project: vec![columns], template: None }
             };
             for batch in [
                 question("path", Some(3_000_000_000), 2),

@@ -330,8 +330,12 @@ fn case(rng: &mut Rng) -> Option<Case> {
 
 fn all(live: &mut Live, p: &Symbol, columns: usize) -> Table {
     let every = || 0..columns;
-    let request =
-        Request { pred: p.clone(), args: every().map(Arg::Var).collect(), project: every().collect() };
+    let request = Request {
+        pred: p.clone(),
+        args: every().map(Arg::Var).collect(),
+        project: every().collect(),
+        template: None,
+    };
     live.answer(p, &request).rows()
 }
 
@@ -359,7 +363,7 @@ fn requests(p: &Symbol, columns: usize, rows: &Table, seed: u64) -> Vec<Request>
                 });
             }
             let project = (0..columns).filter(|j| args[*j] == Arg::Var(*j) && rng.below(3) > 0).collect();
-            Request { pred: p.clone(), args, project }
+            Request { pred: p.clone(), args, project, template: None }
         })
         .collect()
 }

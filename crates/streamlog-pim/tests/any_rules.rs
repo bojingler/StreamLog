@@ -360,7 +360,7 @@ fn wrong(made: &Made, seen: &mut [usize; 3]) -> Option<String> {
                             let project = (first..args.len())
                                 .filter(|j| args[*j] == Arg::Var(*j) && rng.below(4) > 0)
                                 .collect();
-                            Request { pred: roots[p].clone(), args, project }
+                            Request { pred: roots[p].clone(), args, project, template: None }
                         })
                         .collect()
                 };

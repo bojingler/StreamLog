@@ -222,6 +222,17 @@ impl Supply {
 mod tests {
     use super::*;
 
+    /// Not the order in which they were made, nor that of their places in memory.
+    #[test]
+    fn symbols_are_ordered_by_spelling() {
+        let spellings = ["zz", "b", "a", "ab", "y", "", "aa", "ä", "z", "ba"];
+        let mut symbols: Vec<Symbol> = spellings.iter().chain(&spellings).map(|s| Symbol::new(s)).collect();
+        symbols.sort();
+        let mut expected: Vec<&str> = spellings.iter().chain(&spellings).copied().collect();
+        expected.sort_unstable();
+        assert_eq!(symbols.iter().map(Symbol::as_str).collect::<Vec<_>>(), expected);
+    }
+
     #[test]
     fn the_initial_task_is_the_empty_path_and_comes_first() {
         assert_eq!(std::iter::empty().collect::<TaskId>(), TaskId::root());

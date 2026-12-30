@@ -31,7 +31,60 @@ impl Nodes {
         Nodes::Bits(bits, found.len())
     }
 
-    fn len(&self) -> usize {
+    /// The same for numbers of which some may occur again.
+    pub fn of_some(mut found: Vec<u32>, bound: usize) -> Nodes {
+        if found.len() * 32 <= bound {
+            found.sort_unstable();
+            found.dedup();
+            return Nodes::List(found);
+        }
+        match Nodes::of(found, bound) {
+            Nodes::Bits(bits, _) => {
+                let len = bits.iter().map(|word| word.count_ones() as usize).sum();
+                Nodes::Bits(bits, len)
+            }
+            list => list,
+        }
+    }
+
+    /// Those that are only in the first, and those that are only in the second, if they are at most so many.
+    pub fn apart(old: &Nodes, new: &Nodes, most: usize) -> Option<(Vec<u32>, Vec<u32>)> {
+        if old.len().abs_diff(new.len()) > most {
+            return None;
+        }
+        let (mut gone, mut come) = (Vec::new(), Vec::new());
+        match (old, new) {
+            (Nodes::Bits(old, _), Nodes::Bits(new, _)) => {
+                // One of them may be from a time with fewer constants.
+                let word = |bits: &[u64], i: usize| bits.get(i).copied().unwrap_or(0);
+                for i in 0..old.len().max(new.len()) {
+                    let (x, y) = (word(old, i), word(new, i));
+                    if x != y {
+                        ones(i, x & !y, |x| gone.push(x));
+                        ones(i, y & !x, |x| come.push(x));
+                        if gone.len() + come.len() > most {
+                            return None;
+                        }
+                    }
+                }
+            }
+            _ => {
+                old.each(|x| {
+                    if !new.contains(x) {
+                        gone.push(x)
+                    }
+                });
+                new.each(|x| {
+                    if !old.contains(x) {
+                        come.push(x)
+                    }
+                });
+            }
+        }
+        (gone.len() + come.len() <= most).then_some((gone, come))
+    }
+
+    pub fn len(&self) -> usize {
         match self {
             Nodes::List(list) => list.len(),
             Nodes::Bits(_, len) => *len,
@@ -45,27 +98,28 @@ impl Nodes {
         }
     }
 
-    fn each(&self, mut f: impl FnMut(u32)) {
+    pub fn each(&self, mut f: impl FnMut(u32)) {
         match self {
             Nodes::List(list) => list.iter().for_each(|x| f(*x)),
-            Nodes::Bits(bits, _) => {
-                for (i, word) in bits.iter().enumerate() {
-                    let mut word = *word;
-                    while word != 0 {
-                        f(i as u32 * 64 + word.trailing_zeros());
-                        word &= word - 1;
-                    }
-                }
-            }
+            Nodes::Bits(bits, _) => bits.iter().enumerate().for_each(|(i, word)| ones(i, *word, &mut f)),
         }
     }
 
     /// The numbers that it takes in memory.
-    fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         match self {
             Nodes::List(list) => list.len(),
             Nodes::Bits(bits, _) => 2 * bits.len(),
         }
+    }
+}
+
+/// Gives `f` the numbers whose bits are set in this word, the `i`-th one.
+#[inline]
+fn ones(i: usize, mut word: u64, mut f: impl FnMut(u32)) {
+    while word != 0 {
+        f(i as u32 * 64 + word.trailing_zeros());
+        word &= word - 1;
     }
 }
 
@@ -242,6 +296,12 @@ impl Walk {
             Some(there) => *there,
             None => self.found.get(&key).is_some_and(|nodes| nodes.contains(node)),
         }
+    }
+
+    /// All that the key reaches, if everybody is to see that as it is now.
+    pub fn all_of(&self, key: u32) -> Option<&Nodes> {
+        const NOTHING: &Nodes = &Nodes::List(Vec::new());
+        self.otherwise.is_empty().then(|| self.found.get(&key).unwrap_or(NOTHING))
     }
 
     /// Gives `f` the rows with the key and the node, as far as these are known.
@@ -490,6 +550,41 @@ mod tests {
     use super::*;
     use crate::conformance::Rng;
     use std::collections::BTreeSet;
+
+    /// Some numbers in both forms, with repetitions, and what is in one and not in the other.
+    #[test]
+    fn what_two_sets_of_nodes_do_not_share_is_found() {
+        for seed in 0..2_000 {
+            let rng = &mut Rng::new(seed);
+            // Few among many are a list.
+            let bound = [70, 200, 1 << 12][rng.below(3)];
+            let some = |rng: &mut Rng, bound: usize| -> Vec<u32> {
+                (0..[0, 1, 5, 60, 150][rng.below(5)]).map(|_| rng.below(bound) as u32).collect()
+            };
+            let old = some(rng, bound);
+            // Close to it, or not at all; and there may be further constants by now.
+            let later = bound + [0, 0, 1, 130][rng.below(4)];
+            let mut new = if rng.below(4) == 0 { some(rng, later) } else { old.clone() };
+            for _ in 0..rng.below(4) {
+                new.push(rng.below(later) as u32);
+                new.swap_remove(rng.below(new.len()));
+            }
+            let set = |numbers: &[u32]| numbers.iter().copied().collect::<BTreeSet<u32>>();
+            let nodes = [Nodes::of_some(old.clone(), bound), Nodes::of_some(new.clone(), later)];
+            let (old, new) = (set(&old), set(&new));
+            for (nodes, set) in nodes.iter().zip([&old, &new]) {
+                let mut all = Vec::new();
+                nodes.each(|x| all.push(x));
+                assert!(nodes.len() == set.len() && all.iter().eq(set), "seed {seed}: {nodes:?}, {set:?}");
+                assert!((0..later as u32 + 70).all(|x| nodes.contains(x) == set.contains(&x)), "seed {seed}");
+            }
+            let of = |a: &BTreeSet<u32>, b: &BTreeSet<u32>| a.difference(b).copied().collect::<Vec<_>>();
+            let expected = (of(&old, &new), of(&new, &old));
+            let n = expected.0.len() + expected.1.len();
+            assert_eq!(Nodes::apart(&nodes[0], &nodes[1], n), Some(expected), "seed {seed}");
+            assert!(n == 0 || Nodes::apart(&nodes[0], &nodes[1], n - 1).is_none(), "seed {seed}");
+        }
+    }
 
     /// Steps and beginnings come and go, some derived twice; what is told turns the rows before into those after.
     #[test]

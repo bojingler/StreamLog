@@ -66,7 +66,7 @@ fn fixture() -> Extensions {
 }
 
 fn req(pred: &str, args: Vec<Arg>, project: Vec<usize>) -> Request {
-    Request { pred: Symbol::new(pred), args, project }
+    Request { pred: Symbol::new(pred), args, project, template: None }
 }
 
 #[test]
@@ -1066,7 +1066,7 @@ fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
     rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
     let ext = BTreeMap::from([(r.clone(), Tuples::from(rows))]);
     let engine = ColumnEngine::new(Cpu, &ext).unwrap();
-    let ask = |args: Vec<Arg>| Request { pred: r.clone(), args, project: vec![0, 1] };
+    let ask = |args: Vec<Arg>| Request { pred: r.clone(), args, project: vec![0, 1], template: None };
     let work = |batch: &[Request]| engine.work(batch);
     let (first, second) = (Arg::Const(constant(7)), Arg::Const(constant(3)));
     // A constant in the first argument selects a range; one in the second leaves a tenth.
@@ -1080,7 +1080,7 @@ fn an_engine_says_how_much_work_a_batch_is_and_is_copied_to_another_device() {
     assert_eq!(work(std::slice::from_ref(&none)), Some(Work::default()));
     let batch = [none, ask(vec![first, Arg::Var(1)]), ask(vec![Arg::Var(0), second])];
     assert_eq!(work(&batch), Some(Work { rows: 11, looked_at: 41 }));
-    let elsewhere = Request { pred: Symbol::new("q"), args: vec![], project: vec![] };
+    let elsewhere = Request { pred: Symbol::new("q"), args: vec![], project: vec![], template: None };
     assert_eq!(work(&[elsewhere]), None);
 
     let copy = engine.on(Cores::with(3, 1)).unwrap();

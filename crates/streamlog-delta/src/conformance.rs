@@ -416,7 +416,7 @@ pub fn request(rng: &mut Rng, ext: &Extensions) -> Request {
         });
     }
     let project = (0..arity).filter(|k| args[*k] == Arg::Var(*k) && rng.chance(60)).collect();
-    Request { pred, args, project }
+    Request { pred, args, project, template: None }
 }
 
 /// One round on batches: `matches` and `project` against `cpu` on the same plan, bit for

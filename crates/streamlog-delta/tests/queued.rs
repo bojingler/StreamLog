@@ -173,6 +173,7 @@ fn a_run_that_fails_late_is_an_error_and_no_answer() {
             pred: path.clone(),
             args: vec![Arg::Const(constant(k)), Arg::Var(0)],
             project: vec![0],
+            template: None,
         })
         .collect();
     let answers = ColumnEngine::new(Cpu, &ext).unwrap().evaluate(&batch).unwrap();

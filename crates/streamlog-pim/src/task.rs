@@ -23,7 +23,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::ops::Bound;
 use std::sync::Arc;
 use streamlog_core::{AllKind, ErrorValue, FutState, Label, Name, Pole, Term};
-use streamlog_delta::{Answer, Arg, Request};
+use streamlog_delta::{Answer, Arg, Request, Template};
 
 /// The status of a task (§3.1). `srch` is `Run` with a search in progress.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,6 +89,26 @@ pub struct Task {
     pub committed: u32,
     /// `grp(i)`, the group of the task (v0.13), or `None` for `⊤`.
     pub group: Option<Arc<Group>>,
+}
+
+/// The template as what it makes of a row of an answer with these columns. `None` if it has more than so many parts, or a variable that is none of
+/// them.
+fn made(store: &Store, code: &Code, t: Cell, columns: &[Option<u32>], parts: &mut u32) -> Option<Template> {
+    *parts = parts.checked_sub(1)?;
+    Some(match store.view(code, t) {
+        View::Var(cell) => Template::Column(columns.iter().position(|c| *c == Some(cell))?),
+        View::Int(n) => Template::Is(Term::int(n)),
+        View::Val(v) => Template::Is(v.clone()),
+        View::Cap(_) => return None,
+        View::Code(id, base) => match code.term(id) {
+            CTerm::Ground(v) => Template::Is(v.clone()),
+            CTerm::Ctor(c, args) | CTerm::Closed(c, args) => {
+                let mut of = |a: &TermId| made(store, code, Cell::code(*a, base), columns, parts);
+                Template::Of(c.clone(), args.iter().map(&mut of).collect::<Option<_>>()?)
+            }
+            CTerm::Slot(_) => return None,
+        },
+    })
 }
 
 /// How far a call of [`run`] may go.
@@ -215,21 +235,35 @@ impl Task {
         }
         let mut wanted = Vec::new();
         self.store.variables(code, Cell::code(template, base), &mut wanted);
-        let project = (0..args.len())
+        let project: Vec<usize> = (0..args.len())
             .filter(|k| pattern[*k] == Arg::Var(*k) && cells[*k].is_some_and(|c| wanted.contains(&c)))
             .collect();
-        Ok(Some(Request { pred: code.pred(*p).name.clone(), args: pattern, project }))
+        let columns: Vec<Option<u32>> = project.iter().map(|k| cells[*k]).collect();
+        let template = made(&self.store, code, Cell::code(template, base), &columns, &mut 32).map(Arc::new);
+        Ok(Some(Request { pred: code.pred(*p).name.clone(), args: pattern, project, template }))
     }
 
     /// `{ tη }` over the answers of the request for the query at the head: the template
     /// under each row of the answer. The bindings of a row do not outlast it.
-    fn collect(&mut self, code: &Code, answer: &Answer) -> Result<Vec<Term>, String> {
+    fn collect(&mut self, code: &Code, answer: &Answer) -> Result<Term, String> {
+        const WRONG: &str = "an answer row does not have the columns of the projection";
         let Some(request) = self.request(code)? else {
             return Err("an answer arrived for a task that is not at a bulk query".into());
         };
         let Some((query, template)) = self.bulk_head(code) else { unreachable!("checked by `request`") };
         let args = &code.goal(query).args;
         let base = self.base;
+        if let Some(template) = &request.template {
+            // As a set it is all that was to be done, and what it shares with others stays shared.
+            if let Some(set) = answer.as_set(template) {
+                return Ok(Term::Set(set.clone()));
+            }
+            if (0..answer.len()).any(|i| answer.width(i) != request.project.len()) {
+                return Err(WRONG.into());
+            }
+            let under = |i| template.under(&|w| answer.constant(i, w).into_owned());
+            return Ok(Term::set((0..answer.len()).map(under).collect()));
+        }
         let store = &mut self.store;
         let limit = store.trail_limit;
         store.trail_limit = store.cells.len() as u32;
@@ -238,7 +272,7 @@ impl Task {
         let mut wrong = None;
         for i in 0..answer.len() {
             if answer.width(i) != request.project.len() {
-                wrong = Some("an answer row does not have the columns of the projection");
+                wrong = Some(WRONG);
                 break;
             }
             let bound = (0..)
@@ -254,7 +288,7 @@ impl Task {
         store.trail_limit = limit;
         match wrong {
             Some(why) => Err(why.into()),
-            None => Ok(out),
+            None => Ok(Term::set(out)),
         }
     }
 
@@ -1366,7 +1400,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 }
                 // The name of a batched query in the test log, under the workers.
                 let mut logged = None;
-                let answers = match kind {
+                let set = match kind {
                     // With a batcher, `@gpu all` takes two turns. In the first the request
                     // is staged and the task goes to the batcher, which is not a step of
                     // the task. In the second the answer is there, and the task takes the
@@ -1393,7 +1427,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                                 rt.note_commit(&logged, false);
                             }
                             match task.collect(code, &answer) {
-                                Ok(answers) => answers,
+                                Ok(set) => set,
                                 Err(why) => return fault(task, rt, &why),
                             }
                         }
@@ -1409,7 +1443,7 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                                 task.record = None;
                                 let mut answers = std::mem::take(&mut task.answers);
                                 answers.extend(found);
-                                answers
+                                Term::set(answers)
                             }
                         }
                     }
@@ -1450,18 +1484,17 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                             if task.record.is_some() {
                                 continue;
                             }
-                            std::mem::take(&mut task.answers)
+                            Term::set(std::mem::take(&mut task.answers))
                         }
                     },
                     // The placement annotation does not change the result (Theorem 4(a)).
                     AllKind::Tabled | AllKind::Gpu => match task.bulk(code, *query, *template) {
-                        Ok(answers) => answers,
+                        Ok(answers) => Term::set(answers),
                         Err(why) => return fault(task, rt, &why),
                     },
                 };
                 // R-ALL-DONE, R-TAB-ALL, R-GPU-ALL, or the failing rule of each: the
                 // destination against the set value.
-                let set = Term::set(answers);
                 if task.store.unify_value(code, Cell::code(*dest, base), &set) {
                     task.node = *next;
                     task.committed += 1;

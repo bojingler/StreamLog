@@ -32,16 +32,16 @@ use crate::columnar::Dictionary;
 use crate::datalog::{Atom, Rule, Rules, Slot, components, computed_of, holds, test_of};
 use crate::device::{COUNT, GREATEST, LEAST, SUM};
 use crate::indexed::Relation;
-use crate::request::{Answer, Arg, Request};
+use crate::request::{Answer, Arg, Request, Template};
 use crate::restrict::edges;
-use crate::walk::{Changes, Walk};
+use crate::walk::{Changes, Nodes, Walk};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use streamlog_core::hash::Seed;
-use streamlog_core::{Builtin, Completions, Integer, Symbol, Term, canon_cmp};
+use streamlog_core::{Builtin, Completions, Elems, Integer, Symbol, Term, WeakElems, canon_cmp, changed};
 
 /// A variable that has no value yet; also no constant's number.
 const NONE: u32 = u32::MAX;
@@ -334,6 +334,58 @@ impl Rows {
     }
 }
 
+/// An answer with many rows. The next one mostly differs from it in a few, whether it is to the same question or to one like it.
+struct Last {
+    pred: usize,
+    /// The columns that have constants, and these.
+    columns: Vec<usize>,
+    key: Vec<u32>,
+    template: Arc<Template>,
+    seen: Seen,
+    /// What the template makes of the rows, as a set of its own, whose pieces those that were given have too; and the one given last.
+    set: Elems,
+    given: WeakElems,
+}
+
+/// How the next answer is told from the last one.
+enum Seen {
+    /// By the constants in its only column.
+    Nodes(Nodes),
+    /// By what has come into the relation since, and what has gone: every row of it with these constants is a row of the answer.
+    Since(Rows),
+}
+
+impl Last {
+    /// Takes the terms out of the set and puts others in.
+    fn change(&mut self, gone: Elems, come: Elems) {
+        if !gone.is_empty() || !come.is_empty() {
+            self.set = changed(std::mem::take(&mut self.set), gone, come);
+            self.given = WeakElems::default();
+        }
+    }
+
+    /// Whether what comes into this relation and goes is to be told.
+    fn listens(&self, pred: usize) -> bool {
+        self.pred == pred && matches!(self.seen, Seen::Since(_))
+    }
+
+    /// The set to be given: the same as last time if nothing has changed, and somebody still has that.
+    fn give(&mut self) -> Elems {
+        self.given.upgrade().unwrap_or_else(|| {
+            let set = self.set.apart();
+            self.given = set.downgrade();
+            set
+        })
+    }
+}
+
+/// So many answers are held, each with at least so many rows.
+const LASTS: usize = 8;
+const LARGE: usize = if cfg!(small_pieces) { 4 } else { 256 };
+
+/// An answer that differs from the one before in more than such a part of its rows is made anew.
+const PART: usize = if cfg!(small_pieces) { 2 } else { 16 };
+
 /// The least model of some rules, for tables that change.
 pub struct Live {
     constants: RefCell<Constants>,
@@ -354,6 +406,8 @@ pub struct Live {
     rederive: Vec<Rederive>,
     /// What was derived or lost and has not had its turn.
     pending: Vec<Rows>,
+    /// The last large answers, the one given last first.
+    lasts: Vec<Last>,
     steps: Cell<u64>,
     limit: u64,
 }
@@ -492,6 +546,7 @@ impl Live {
             aggregates: lists(),
             rederive: (0..n).map(|_| Default::default()).collect(),
             pending: (0..n).map(|_| Rows::default()).collect(),
+            lasts: Vec::new(),
             steps: Cell::new(0),
             limit,
             preds,
@@ -1101,7 +1156,9 @@ impl Live {
         let number = walk;
         let Walked { pred, walk, kept, by_key, .. } = &mut self.walks[walk];
         let (pred, kept) = (*pred, *kept);
-        let is_read = !self.readers[pred].is_empty() || !self.aggregates[pred].is_empty();
+        let is_read = !self.readers[pred].is_empty()
+            || !self.aggregates[pred].is_empty()
+            || self.lasts.iter().any(|last| last.listens(pred));
         let mut told = Changes { by_key: by_key.is_some(), ..Changes::default() };
         let tell = (is_read || !self.feeds[pred].is_empty()).then_some(&mut told);
         // A step here is far less than one through a rule.
@@ -1111,6 +1168,17 @@ impl Live {
         self.steps.set(before + spent / LESS);
         settled.ok_or(Exceeded)?;
         let Changes { rows, fresh, gone, .. } = told;
+        if self.lasts.iter().any(|last| last.listens(pred)) {
+            // Who listens is told every row.
+            let mut events = Rows::default();
+            let mut note = |sign, key, nodes: &Nodes| {
+                nodes.each(|node| events.push(sign, if kept == 0 { [key, node] } else { [node, key] }));
+            };
+            gone.iter().for_each(|(key, nodes)| note(-1, *key, nodes));
+            let walk = &self.walks[number].walk;
+            fresh.iter().filter_map(|key| Some((key, walk.all_of(*key)?))).for_each(|(k, n)| note(1, *k, n));
+            self.note(pred, &events);
+        }
         if !fresh.is_empty() || !gone.is_empty() {
             let mut pending = std::mem::take(&mut self.pending);
             let keys: Vec<u32> = gone.iter().map(|(key, _)| *key).collect();
@@ -1183,6 +1251,7 @@ impl Live {
             let changes = if *base { base_changes } else { step_changes };
             changes.extend(events.iter().map(|(sign, row)| (row[*first], row[*second], sign > 0)));
         }
+        self.note(pred, events);
         // The groups of the aggregates that these rows belong to, with their values before.
         let mut groups: Vec<BTreeMap<Box<[u32]>, Option<u32>>> = Vec::new();
         for reader in &self.aggregates[pred] {
@@ -1269,6 +1338,21 @@ impl Live {
         let gone = places.iter().zip(&events.signs).filter(|(_, sign)| **sign < 0);
         gone.for_each(|(at, _)| self.relations[pred].remove(*at));
         Ok(())
+    }
+
+    /// Tells the last answers that hold rows of this relation that these come or go. If they are many, the next answer is made anew.
+    fn note(&mut self, pred: usize, events: &Rows) {
+        if events.len() == 0 || !self.lasts.iter().any(|last| last.listens(pred)) {
+            return;
+        }
+        self.lasts.retain_mut(|last| {
+            let (true, Seen::Since(rows)) = (last.pred == pred, &mut last.seen) else { return true };
+            let known = |row: &[u32]| last.columns.iter().zip(&last.key).all(|(j, x)| row[*j] == *x);
+            for (sign, row) in events.iter().filter(|(_, row)| known(row)) {
+                rows.push(sign, row.iter().copied());
+            }
+            rows.len() <= last.set.len() / PART
+        });
     }
 
     /// The turn of a component that recurs.
@@ -1371,7 +1455,13 @@ impl Live {
     pub fn size(&self) -> usize {
         let relations: usize = self.relations.iter().map(Relation::size).sum();
         let walks: usize = self.walks.iter().map(|walked| walked.walk.size()).sum();
-        relations + walks + 4 * self.constants.borrow().terms.len()
+        // A term of its own takes as much again as a dozen numbers.
+        let of = |last: &Last| match &last.seen {
+            Seen::Nodes(nodes) => nodes.size() + 4 * last.set.len(),
+            Seen::Since(rows) => rows.cells.len() + 16 * last.set.len(),
+        };
+        let lasts: usize = self.lasts.iter().map(of).sum();
+        relations + walks + lasts + 4 * self.constants.borrow().terms.len()
     }
 
     /// How many constants it knows; those that no row has any more are among them.
@@ -1406,10 +1496,21 @@ impl Live {
                 key.push(*number);
             }
         }
+        let width = request.project.len();
+        let template = request.template.clone().filter(|template| width > 0 && template.has_all(width));
+        let listening = listening(request);
+        let by = template.clone();
+        if let Some(template) = &listening {
+            if let Some(set) = self.since(pred, &columns, &key, template) {
+                return Answer::of_set(set, by);
+            }
+        } else if width == 1 {
+            let template = template.unwrap_or_else(Template::only);
+            return Answer::of_set(self.column(pred, columns, key, request, template), by);
+        }
         let index = self.index(pred, &columns);
         self.constants.get_mut().rank();
         let constants = self.constants.borrow();
-        let width = request.project.len();
         let (mut found, mut any) = (Vec::new(), false);
         let same = |(j, arg): (usize, &Arg), row: &[u32]| !matches!(arg, Arg::Var(k) if row[*k] != row[j]);
         self.limit = u64::MAX;
@@ -1431,6 +1532,16 @@ impl Live {
         let rows = in_order(found, width);
         let n = rows.len() / width;
         let term = |rank: &u32| constants.terms[constants.order[*rank as usize] as usize].clone();
+        if let Some(template) = listening.filter(|_| n >= LARGE || width == 1) {
+            let made = rows.chunks_exact(width).map(|row| template.under(&|w| term(&row[w]))).collect();
+            let made = Term::set(made);
+            let Term::Set(set) = &made else { unreachable!("a set") };
+            let set = set.clone();
+            drop(made);
+            drop(constants);
+            let seen = Seen::Since(Rows::default());
+            return Answer::of_set(self.keep(pred, columns, key, template, seen, set), by);
+        }
         if n * 8 < constants.terms.len() {
             return Answer::ascending(
                 rows.chunks_exact(width).map(|row| row.iter().map(term).collect()).collect(),
@@ -1446,6 +1557,165 @@ impl Live {
             || Arc::new(Dictionary::ascending(order.iter().map(|n| terms[*n as usize].clone()).collect()));
         Answer::of_ranks(table, n, width, dictionary.get_or_insert_with(all).clone())
     }
+}
+
+impl Live {
+    /// The answer that was the last one to the same question, with what has come and gone since, if it is held.
+    fn since(
+        &mut self,
+        pred: usize,
+        columns: &[usize],
+        key: &[u32],
+        template: &Arc<Template>,
+    ) -> Option<Elems> {
+        let same = |last: &Last| last.listens(pred) && last.columns == columns && last.key == key;
+        let at = self.lasts.iter().position(|last| same(last) && last.template == *template)?;
+        let constants = self.constants.get_mut();
+        let last = &mut self.lasts[at];
+        let Seen::Since(rows) = &mut last.seen else { return None };
+        let rows = std::mem::take(rows);
+        // A row may have come and gone again.
+        let mut net: Vec<(&[u32], i32)> = rows.iter().map(|(sign, row)| (row, sign)).collect();
+        net.sort_unstable();
+        let (mut gone, mut come) = (Vec::new(), Vec::new());
+        for of_one in net.chunk_by(|a, b| a.0 == b.0) {
+            let list = match of_one.iter().map(|(_, sign)| sign).sum::<i32>() {
+                0 => continue,
+                less if less < 0 => &mut gone,
+                _ => &mut come,
+            };
+            let mut row = (0..).zip(of_one[0].0).filter(|(j, _)| !columns.contains(j)).map(|(_, x)| *x);
+            let row: Key = row.by_ref().collect();
+            list.push(template.under(&|w| constants.terms[row[w] as usize].clone()));
+        }
+        last.change(ascending(gone), ascending(come));
+        let set = last.give();
+        self.lasts[..=at].rotate_right(1);
+        Some(set)
+    }
+
+    /// Holds the set for the next answer, if it is large, and gives it.
+    fn keep(
+        &mut self,
+        pred: usize,
+        columns: Vec<usize>,
+        key: Vec<u32>,
+        template: Arc<Template>,
+        seen: Seen,
+        set: Elems,
+    ) -> Elems {
+        if set.len() < LARGE {
+            return set;
+        }
+        let other = |last: &Last| {
+            (last.pred, &last.columns, &last.key, &last.template) != (pred, &columns, &key, &template)
+        };
+        self.lasts.retain(other);
+        self.lasts.truncate(LASTS - 1);
+        let (set, given) = (set.in_pieces(), WeakElems::default());
+        self.lasts.insert(0, Last { pred, columns, key, template, seen, set, given });
+        self.lasts[0].give()
+    }
+
+    /// The answer with one column.
+    fn column(
+        &mut self,
+        pred: usize,
+        columns: Vec<usize>,
+        key: Vec<u32>,
+        request: &Request,
+        template: Arc<Template>,
+    ) -> Elems {
+        let column = request.project[0];
+        let walk = self.walk_of[pred].map(|walk| &self.walks[walk]).filter(|walked| {
+            columns == [walked.kept] && column != walked.kept && request.args[column] == Arg::Var(column)
+        });
+        let looked_up;
+        let nodes = match walk.and_then(|walked| walked.walk.all_of(key[0])) {
+            Some(nodes) => nodes,
+            None => {
+                let index = self.index(pred, &columns);
+                let same =
+                    |(j, arg): (usize, &Arg), row: &[u32]| !matches!(arg, Arg::Var(k) if row[*k] != row[j]);
+                let mut found = Vec::new();
+                self.limit = u64::MAX;
+                let _ = self.each(
+                    pred,
+                    (index, &columns),
+                    |i| key[i],
+                    |row| {
+                        if request.args.iter().enumerate().all(|arg| same(arg, row)) {
+                            found.push(row[column]);
+                        }
+                        Ok(true)
+                    },
+                );
+                looked_up = Nodes::of_some(found, self.constants.get_mut().terms.len());
+                &looked_up
+            }
+        };
+        let constants = self.constants.get_mut();
+        let n = nodes.len();
+        if n >= LARGE {
+            // The one to the same question, or else the last one to a question like it.
+            let like = |last: &Last| {
+                last.pred == pred
+                    && last.columns == columns
+                    && last.template == template
+                    && matches!(last.seen, Seen::Nodes(_))
+            };
+            let at = self.lasts.iter().position(|last| like(last) && last.key == key);
+            if let Some(at) = at.or_else(|| self.lasts.iter().position(like)) {
+                let last = &mut self.lasts[at];
+                let Seen::Nodes(before) = &last.seen else { unreachable!("it is like this one") };
+                if let Some((gone, come)) = Nodes::apart(before, nodes, n / PART) {
+                    let made = |numbers: Vec<u32>| {
+                        let term = |number: u32| constants.terms[number as usize].clone();
+                        ascending(numbers.into_iter().map(|x| template.under(&|_| term(x))).collect())
+                    };
+                    if !gone.is_empty() || !come.is_empty() {
+                        last.change(made(gone), made(come));
+                        last.seen = Seen::Nodes(nodes.clone());
+                    }
+                    last.key = key;
+                    let set = last.give();
+                    self.lasts[..=at].rotate_right(1);
+                    return set;
+                }
+            }
+        }
+        constants.rank();
+        let mut ranks = Vec::with_capacity(n);
+        nodes.each(|number| ranks.push(constants.ranks[number as usize]));
+        ranks.sort_unstable();
+        let term = |rank: u32| constants.terms[constants.order[rank as usize] as usize].clone();
+        // What stands in the order of the constants is in the order of the terms made of them, too.
+        let set = ranks.into_iter().map(|rank| template.under(&|_| term(rank))).collect::<Vec<_>>().into();
+        let seen = Seen::Nodes(if n < LARGE { Nodes::of_some(Vec::new(), 0) } else { nodes.clone() });
+        self.keep(pred, columns, key, template, seen, set)
+    }
+}
+
+/// What the answer to this request is made of, if every row of the relation with the constants asked for is a row of it, and each another one: then
+/// what comes and goes there tells the next answer from this one. The questions for one column with others known mostly name another
+/// constant each time, and are left out.
+pub(crate) fn listening(request: &Request) -> Option<Arc<Template>> {
+    let width = request.project.len();
+    let is_known = |arg: &Arg| matches!(arg, Arg::Const(_));
+    let free = request.args.iter().enumerate().filter(|(_, arg)| !is_known(arg));
+    let every = free.clone().all(|(j, arg)| *arg == Arg::Var(j))
+        && free.map(|(j, _)| j).eq(request.project.iter().copied());
+    match &request.template {
+        _ if !every || width == 0 || width == 1 && request.args.len() > 1 => None,
+        None => (width == 1).then(Template::only),
+        Some(template) => template.has_all(width).then(|| template.clone()),
+    }
+}
+
+/// A few terms as a set.
+fn ascending(mut terms: Vec<Term>) -> Elems {
+    terms.sort_unstable_by(canon_cmp);
+    terms.into()
 }
 
 /// The rows of so many columns, ascending and each once. One or two columns are sorted as numbers, which takes a fraction of the time.

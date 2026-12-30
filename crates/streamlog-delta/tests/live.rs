@@ -2,12 +2,13 @@
 //! for the tables as they are.
 
 use std::collections::{BTreeMap, BTreeSet};
-use streamlog_core::{Symbol, Term, Ty};
+use std::sync::Arc;
+use streamlog_core::{Ctor, Elems, Symbol, Term, Ty, changed};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::datalog::{Aggregate, Atom, Rule, Rules, Slot, naive};
 use streamlog_delta::device::{COUNT, LEAST, SUM};
 use streamlog_delta::live::{Change, Live};
-use streamlog_delta::{Arg, Request};
+use streamlog_delta::{Answer, Arg, Request, Template, answer, tuple_cmp};
 
 mod random;
 use random::*;
@@ -15,8 +16,12 @@ use random::*;
 /// All rows of a predicate, as the module gives them.
 fn all(live: &mut Live, p: &Symbol, columns: usize) -> Vec<Vec<Term>> {
     let every = || 0..columns;
-    let request =
-        Request { pred: p.clone(), args: every().map(Arg::Var).collect(), project: every().collect() };
+    let request = Request {
+        pred: p.clone(),
+        args: every().map(Arg::Var).collect(),
+        project: every().collect(),
+        template: None,
+    };
     live.answer(p, &request).rows()
 }
 
@@ -144,6 +149,56 @@ fn further(rng: &mut Rng, rules: &mut Rules, c: Term, typed: bool) {
     );
 }
 
+/// A question about a relation: a column is asked for, free, known, or the same as another one. Mostly it says what is to be made of the rows.
+fn question(rng: &mut Rng, p: &Symbol, columns: usize, constants: &[Term]) -> Request {
+    let any = |rng: &mut Rng| constants[rng.below(constants.len())].clone();
+    let asked = rng.below(columns.max(1));
+    let args: Vec<Arg> = (0..columns)
+        .map(|j| match rng.below(6) {
+            0 if j != asked => Arg::Const(any(rng)),
+            1 if j > asked => Arg::Var(asked),
+            _ => Arg::Var(j),
+        })
+        .collect();
+    let all = rng.below(3) > 0;
+    let project: Vec<usize> =
+        (0..columns).filter(|j| args[*j] == Arg::Var(*j) && (all || *j == asked)).collect();
+    let template = template(rng.below(5), project.len(), any(rng));
+    Request { pred: p.clone(), args, project, template }
+}
+
+/// Something that is made of rows with so many columns.
+fn template(form: usize, width: usize, c: Term) -> Option<Arc<Template>> {
+    let ctor = |name: &str, idx| Ctor { name: name.into(), idx };
+    let columns = || (0..width).map(Template::Column);
+    Some(Arc::new(match (form, width) {
+        (0, _) | (_, 0) => return None,
+        (1, 1) => Template::Column(0),
+        (1 | 2, _) => Template::Of(ctor("row", 0), columns().collect()),
+        (3, _) => Template::Of(ctor("back", 1), columns().rev().collect()),
+        _ => {
+            let row = Template::Of(ctor("row", 0), columns().skip(1).collect());
+            Template::Of(
+                ctor("in", 2),
+                vec![row, Template::Is(c), Template::Column(0), Template::Column(width - 1)],
+            )
+        }
+    }))
+}
+
+/// Whether these are the rows that the definition gives, and the set, if it is one, what is to be made of them.
+fn is_the_answer(found: &Answer, request: &Request, rows: &[Vec<Term>]) {
+    let expected = answer(request, rows);
+    assert_eq!(*found, expected, "{request:?}");
+    assert_eq!(found.len(), expected.len(), "{request:?}");
+    let plain = Arc::new(Template::Column(0));
+    if let Some(set) = found.as_set(request.template.as_ref().unwrap_or(&plain)) {
+        let by = request.template.as_ref().unwrap_or(&plain);
+        let made = expected.rows().iter().map(|row| by.under(&|w| row[w].clone())).collect();
+        assert!(matches!(&Term::set(made), Term::Set(expected) if set == expected), "{request:?}: {set:?}");
+    }
+}
+
 /// Random programs whose tables change; how many rows were compared, how many changes, how many steps these took, and how many of the
 /// programs had a closure of the form of its own.
 fn followed(programs: usize, seed: u64) -> [u64; 4] {
@@ -168,6 +223,11 @@ fn followed(programs: usize, seed: u64) -> [u64; 4] {
                 assert_eq!(found, *rows, "`{p}`, seed {seed}, program {k}, step {step}: {rules:#?}");
                 assert_eq!(live.count_of(p), rows.len());
                 seen[0] += rows.len() as u64;
+                for _ in 0..4 {
+                    let request = question(rng, p, rules.arity[p], &constants);
+                    let found = live.answer(p, &request);
+                    is_the_answer(&found, &request, rows);
+                }
             }
             let mut changes = Vec::new();
             let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> =
@@ -214,4 +274,137 @@ fn every_relation_follows_its_facts() {
         "{rows} rows compared after {changes} changes of {steps} steps; {closures} programs with a closure"
     );
     assert!(rows > 2000 * runs as u64 && closures > 5 * runs as u64, "{seen:?}");
+}
+
+/// What a node reaches by these links, or by them backwards.
+fn reached(links: &BTreeSet<(usize, usize)>, from: usize, backwards: bool) -> BTreeSet<usize> {
+    let (mut found, mut todo) = (BTreeSet::new(), vec![from]);
+    while let Some(x) = todo.pop() {
+        for (a, b) in links.iter().map(|(a, b)| if backwards { (*b, *a) } else { (*a, *b) }) {
+            if a == x && found.insert(b) {
+                todo.push(b);
+            }
+        }
+    }
+    found
+}
+
+/// Answers with some hundred rows, of which each changes the last one: a closure from both ends, for one node after the other and for the
+/// same one, all of a small closure, and relations above it and beside it. New nodes come between the old ones, the sets that were given are
+/// held and changed, and none of them sees the others.
+#[test]
+fn large_answers_follow_too() {
+    let rules = |links: &BTreeSet<(usize, usize)>, name: &dyn Fn(usize) -> Term| {
+        let mut rows: Vec<Vec<Term>> = links.iter().map(|(a, b)| vec![name(*a), name(*b)]).collect();
+        rows.sort_by(|a, b| tuple_cmp(a, b));
+        let to_one = Atom::new(&Symbol::new("p"), vec![Slot::Var(X), Slot::Const(name(1))]);
+        Rules {
+            arity: [("e", 2), ("p", 2), ("r", 1), ("h", 2)].map(|(p, n)| (Symbol::new(p), n)).into(),
+            tables: [(Symbol::new("e"), rows.into())].into(),
+            rules: vec![
+                rule(&[X, Y], vec![atom("e", &[X, Y])]),
+                rule(&[X, Y], vec![atom("e", &[X, Z]), atom("p", &[Z, Y])]),
+                Rule { head: atom("r", &[X]), body: vec![to_one] },
+                Rule { head: atom("h", &[X, Y]), body: vec![atom("e", &[X, Z]), atom("e", &[Z, Y])] },
+            ],
+            ..Rules::default()
+        }
+    };
+    let (mut shared, mut same, mut sets) = (0, 0, 0);
+    for seed in 0..8 {
+        let rng = &mut Rng::new(seed);
+        // The order of the names is not the one in which they come.
+        let name = |x: usize| Term::Str(format!("n{:03}", x * 389 % 997).into());
+        let small = seed % 2 == 1;
+        let nodes = if small { 40 } else { 420 };
+        let mut links: BTreeSet<(usize, usize)> =
+            (0..if small { 60 } else { 3 * nodes }).map(|_| (rng.below(nodes), rng.below(nodes))).collect();
+        let mut live =
+            Live::new(&rules(&links, &name), u64::MAX).expect("rules that it takes").expect("no limit");
+        assert_eq!(live.closures(), 1);
+        let mut held: Vec<(Elems, Elems)> = Vec::new();
+        for step in 0..40 {
+            // What the relations are to be.
+            let row = |(a, b): (usize, usize)| vec![name(a), name(b)];
+            let hops =
+                || links.iter().flat_map(|(a, z)| links.range((*z, 0)..(*z + 1, 0)).map(|(_, b)| (*a, *b)));
+            let of_all = |rng: &mut Rng, p: &str, columns: usize| {
+                let (args, project) = ((0..columns).map(Arg::Var).collect(), (0..columns).collect());
+                let template = template(1 + rng.below(4), columns, name(7));
+                Request { pred: Symbol::new(p), args, project, template }
+            };
+            for _ in 0..5 {
+                let x = [0, 1, 2, rng.below(nodes)][rng.below(4)];
+                let by = template(1 + 3 * (x % 2), 1, name(7));
+                let from = |backwards: bool| {
+                    let (known, other) = if backwards { (1, 0) } else { (0, 1) };
+                    let args =
+                        (0..2).map(|j| if j == known { Arg::Const(name(x)) } else { Arg::Var(j) }).collect();
+                    let found = reached(&links, x, backwards).into_iter();
+                    let rows = found.map(|y| row(if backwards { (y, x) } else { (x, y) })).collect();
+                    (
+                        Request { pred: Symbol::new("p"), args, project: vec![other], template: by.clone() },
+                        rows,
+                    )
+                };
+                let (request, mut rows): (Request, Vec<Vec<Term>>) = match rng.below(6) {
+                    0 | 1 => from(false),
+                    2 => from(true),
+                    3 => {
+                        let rows = reached(&links, 1, true).into_iter().map(|x| vec![name(x)]).collect();
+                        (of_all(rng, "r", 1), rows)
+                    }
+                    4 if small => {
+                        let of = |x: usize| reached(&links, x, false).into_iter().map(move |y| (x, y));
+                        (of_all(rng, "p", 2), (0..100).flat_map(of).map(row).collect())
+                    }
+                    _ => (of_all(rng, "h", 2), hops().map(row).collect()),
+                };
+                rows.sort_by(|a, b| tuple_cmp(a, b));
+                rows.dedup();
+                let found = live.answer(&request.pred, &request);
+                is_the_answer(&found, &request, &rows);
+                let by = request.template.clone().expect("it says so");
+                let Some(set) = found.as_set(&by).cloned() else { continue };
+                sets += 1;
+                drop(found);
+                // Nobody else holds a set that is given: only who got it before, if it is the same one.
+                let same_ones = held.iter().filter(|(other, _)| other.same(&set)).count();
+                assert_eq!(set.holders(), 1 + same_ones, "seed {seed}, step {step}");
+                let again = live.answer(&request.pred, &request);
+                same += usize::from(set.len() >= 256 && again.as_set(&by).expect("a set again").same(&set));
+                for (last, _) in held.iter().rev().take(8) {
+                    let pieces: BTreeSet<_> = last.stretches().map(<[Term]>::as_ptr).collect();
+                    shared += set.stretches().filter(|piece| pieces.contains(&piece.as_ptr())).count();
+                }
+                // Somebody changes a set that was given.
+                let copy: Elems = set.iter().cloned().collect::<Vec<_>>().into();
+                let first: Vec<Term> = set.first().cloned().into_iter().collect();
+                let size = set.len() + 1 - first.len();
+                let mine = changed(set.clone(), first.into(), vec![Term::int(step)].into());
+                assert!(mine.len() == size && set == copy);
+                held.push((set, copy));
+            }
+            let mut change = Change { table: Symbol::new("e"), gone: Vec::new(), come: Vec::new() };
+            for _ in 0..rng.below(4) {
+                // Now and then a node that was not there before.
+                let mut node = || {
+                    let all = nodes + if rng.below(8) == 0 { 60 } else { 0 };
+                    rng.below(all)
+                };
+                let link = (node(), node());
+                if links.insert(link) {
+                    change.come.push(row(link));
+                }
+                let other = *links.iter().nth(rng.below(links.len())).expect("a link");
+                if !change.come.contains(&row(other)) && links.remove(&other) {
+                    change.gone.push(row(other));
+                }
+            }
+            live.change(&[change], u64::MAX).expect("no limit");
+        }
+        assert!(held.iter().all(|(set, copy)| set == copy), "seed {seed}");
+    }
+    eprintln!("{sets} sets, {shared} pieces shared with those before, {same} the same as the one before");
+    assert!(sets > 1000 && shared > 800 && same > 500, "{sets} {shared} {same}");
 }

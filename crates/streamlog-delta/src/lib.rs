@@ -61,5 +61,5 @@ pub use follow::Follow;
 pub use pace::{Pace, Trials, Work};
 pub use parallel::{Host, Launcher, Parallel};
 pub use queued::Queued;
-pub use request::{Answer, Arg, Request, answer};
+pub use request::{Answer, Arg, Request, Template, answer};
 pub use tuples::{Extensions, Tuples, tuple_cmp};

@@ -27,7 +27,12 @@ fn engine() -> Arc<dyn Engine> {
 
 /// `edge(kᵢ, y)`, projected to `y`.
 fn from(i: u32) -> Request {
-    Request { pred: Symbol::new("edge"), args: vec![Arg::Const(k(i)), Arg::Var(1)], project: vec![1] }
+    Request {
+        pred: Symbol::new("edge"),
+        args: vec![Arg::Const(k(i)), Arg::Var(1)],
+        project: vec![1],
+        template: None,
+    }
 }
 
 fn targets(a: &Answer) -> Vec<Term> {
@@ -61,7 +66,12 @@ const SOON: Duration = Duration::from_secs(20);
 #[test]
 fn the_definition_of_an_answer() {
     let edge = rows();
-    let req = |args: Vec<Arg>, project: Vec<usize>| Request { pred: Symbol::new("edge"), args, project };
+    let req = |args: Vec<Arg>, project: Vec<usize>| Request {
+        pred: Symbol::new("edge"),
+        args,
+        project,
+        template: None,
+    };
     // Selection by a constant.
     assert_eq!(targets(&answer(&from(0), &edge)), vec![k(1), k(2)]);
     assert!(answer(&from(3), &edge).is_empty());
@@ -228,12 +238,17 @@ fn without_a_fallback_a_device_failure_is_reported_to_every_request_and_never_as
 #[test]
 fn an_unknown_predicate_is_a_failure_of_the_evaluation() {
     let (b, inbox, _) = batcher(engine(), None, MANUAL);
-    let request = Request { pred: Symbol::new("nowhere"), args: vec![Arg::Var(0)], project: vec![0] };
+    let request =
+        Request { pred: Symbol::new("nowhere"), args: vec![Arg::Var(0)], project: vec![0], template: None };
     b.submit(request, None, 0);
     b.idle();
     assert!(inbox.try_recv().unwrap().1.is_err());
     // An empty relation is not a failure.
-    b.submit(Request { pred: Symbol::new("none"), args: vec![Arg::Var(0)], project: vec![0] }, None, 1);
+    b.submit(
+        Request { pred: Symbol::new("none"), args: vec![Arg::Var(0)], project: vec![0], template: None },
+        None,
+        1,
+    );
     b.idle();
     assert_eq!(inbox.try_recv().unwrap().1, Ok(Answer::default()));
 }

@@ -269,6 +269,7 @@ fn a_failed_evaluation_leaves_nothing_behind() {
         pred: Symbol::new(pred),
         args: vec![Arg::Const(s.clone()), Arg::Var(1)],
         project: vec![1],
+        template: None,
     };
     for _ in 0..2 {
         let why = engine.evaluate(&[request("size")]).unwrap_err();
@@ -479,7 +480,7 @@ fn parts_read_another_instance_that_is_there() {
     let ask = |engine: &dyn Engine, x: usize| {
         let args = [&s, &t].map(|set| Arg::Const(set.clone())).into_iter();
         let args = args.chain([Arg::Const(Term::int(x as i64)), Arg::Var(3)]).collect();
-        let request = Request { pred: Symbol::new("twice"), args, project: vec![3] };
+        let request = Request { pred: Symbol::new("twice"), args, project: vec![3], template: None };
         engine.evaluate(&[request]).unwrap()[0].len()
     };
     for (room, kept) in [(1 << 20, 1), (100, 0)] {
@@ -718,7 +719,10 @@ fn a_rule_above_a_closure_reads_a_part_of_it() {
     let (t, some) = (long_chain(&prog), Term::set(vec![string("n100"), string("n150")]));
     let to = |t: &Term, name: &str| {
         let args = vec![Arg::Const(t.clone()), Arg::Const(some.clone()), Arg::Const(string(name))];
-        engine.evaluate(&[Request { pred: Symbol::new("from"), args, project: vec![] }]).unwrap()[0].len()
+        engine
+            .evaluate(&[Request { pred: Symbol::new("from"), args, project: vec![], template: None }])
+            .unwrap()[0]
+            .len()
     };
     assert_eq!((to(&t, "n120"), to(&t, "n090"), to(&t, "n199")), (1, 0, 1));
     let computed = engine.instances_computed();
@@ -738,7 +742,7 @@ fn a_rule_above_a_closure_reads_a_part_of_it() {
         let t = chain(&prog, &names[..=last].iter().map(String::as_str).collect::<Vec<_>>());
         for name in ["n120", "n090", "n101"] {
             let args = vec![Arg::Const(t.clone()), Arg::Const(some.clone()), Arg::Const(string(name))];
-            let request = Request { pred: Symbol::new("from"), args, project: vec![] };
+            let request = Request { pred: Symbol::new("from"), args, project: vec![], template: None };
             assert_eq!(engine.evaluate(&[request]).unwrap()[0].len(), usize::from(name != "n090"));
         }
         assert_eq!(counted.ruled.load(SeqCst), 2 * (k + 1), "the third question reads the facts");

@@ -247,7 +247,7 @@ mod tests {
     }
 
     fn batch(requests: usize) -> Vec<Request> {
-        vec![Request { pred: Symbol::new("p"), args: vec![], project: vec![] }; requests]
+        vec![Request { pred: Symbol::new("p"), args: vec![], project: vec![], template: None }; requests]
     }
 
     /// The seconds of a batch of 1,000 rows and of 101,000.

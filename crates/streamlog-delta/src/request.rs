@@ -4,11 +4,12 @@
 //! A request is read-only and is determined by the task's process while the task stands at
 //! the head of its query (§5.1, *Staging and commitment*, rule 1). It carries the query
 //! `p(ū)` as a pattern over the rows of `ext(p)` and names the columns the template needs.
-//! The template itself, the construction of the set and the comparison with the
-//! destination stay with the task, at its commit.
+//! The construction of the set and the comparison with the destination stay with the task, at its commit. A request may say
+//! what the template makes of a row ([`Template`]): an engine that still has the set of the last answer may then give the next one as such.
 
 use crate::tuples::Tuples;
-use streamlog_core::{Symbol, Term};
+use std::sync::Arc;
+use streamlog_core::{Ctor, Symbol, Term};
 
 /// One argument `uⱼ` of the query, under the bindings of the task.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -23,6 +24,63 @@ pub enum Arg {
     Void,
 }
 
+/// What the template of a query makes of a row of the answer: constructors over its columns and over values. It has few parts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Template {
+    /// The column with this number in the answer.
+    Column(usize),
+    Is(Term),
+    Of(Ctor, Vec<Template>),
+}
+
+impl Template {
+    /// The only column by itself.
+    pub(crate) fn only() -> Arc<Template> {
+        Arc::new(Template::Column(0))
+    }
+
+    /// The term for a row, of which `constant` gives the columns.
+    pub fn under(&self, constant: &dyn Fn(usize) -> Term) -> Term {
+        match self {
+            Template::Column(w) => constant(*w),
+            Template::Is(v) => v.clone(),
+            Template::Of(c, parts) => {
+                let args: Vec<Term> = parts.iter().map(|part| part.under(constant)).collect();
+                Term::Ctor(c.clone(), args.into())
+            }
+        }
+    }
+
+    /// The constant that a column had in the row of which this made the term.
+    pub(crate) fn read<'t>(&self, made: &'t Term, column: usize) -> Option<&'t Term> {
+        match (self, made) {
+            (Template::Column(w), made) if *w == column => Some(made),
+            (Template::Of(_, parts), Term::Ctor(_, args)) => {
+                parts.iter().zip(args.iter()).find_map(|(part, arg)| part.read(arg, column))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether all of so many columns stand in it: then it makes another term of every row.
+    pub(crate) fn has_all(&self, columns: usize) -> bool {
+        (0..columns).all(|w| self.has(w))
+    }
+
+    fn has(&self, column: usize) -> bool {
+        match self {
+            Template::Column(w) => *w == column,
+            Template::Is(_) => false,
+            Template::Of(_, parts) => parts.iter().any(|part| part.has(column)),
+        }
+    }
+
+    /// How many columns stand in it, if these are the first ones.
+    pub(crate) fn columns(&self) -> usize {
+        (0..).take_while(|w| self.has(*w)).count()
+    }
+}
+
 /// A request for the answers of one query.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Request {
@@ -31,6 +89,8 @@ pub struct Request {
     /// The columns to return: those of the query variables that occur in the template,
     /// ascending and without repetition.
     pub project: Vec<usize>,
+    /// What is made of each row of the answer. The rows are the answer all the same.
+    pub template: Option<Arc<Template>>,
 }
 
 impl Request {
@@ -88,7 +148,7 @@ impl Request {
             });
         }
         let project = self.project.iter().map(|k| column(*k)).collect::<Result<_, _>>()?;
-        Ok((vs, Request { pred: self.pred.clone(), args, project }))
+        Ok((vs, Request { pred: self.pred.clone(), args, project, template: self.template.clone() }))
     }
 }
 

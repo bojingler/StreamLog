@@ -715,6 +715,7 @@ fn batches(options: &Options) -> Result<(), String> {
         pred: path.clone(),
         args: vec![Arg::Const(constant(k)), Arg::Var(1)],
         project: vec![1],
+        template: None,
     };
     let batches: Vec<Vec<Request>> = (0..options.batches)
         .map(|_| (0..BATCH).map(|_| request(rng.below(options.nodes))).collect())

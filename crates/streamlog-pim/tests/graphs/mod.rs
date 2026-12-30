@@ -141,7 +141,7 @@ pub fn request(rng: &mut Rng, pred: &str, [s, t, q, l]: [&Term; 4]) -> Request {
         }
     };
     let project = (0..args.len()).filter(|j| args[*j] == Arg::Var(*j)).collect();
-    Request { pred: Symbol::new(pred), args, project }
+    Request { pred: Symbol::new(pred), args, project, template: None }
 }
 
 pub fn engine_on<D: Device>(device: D, prog: &Program) -> (ColumnEngine<D>, Arc<Counted>) {
@@ -154,7 +154,8 @@ pub fn engine_on<D: Device>(device: D, prog: &Program) -> (ColumnEngine<D>, Arc<
 pub fn ask(engine: &dyn Engine, pred: &str, sets: &[&Term], columns: usize) -> Vec<Vec<Term>> {
     let n = sets.len();
     let args = sets.iter().map(|s| Arg::Const((*s).clone())).chain((n..n + columns).map(Arg::Var)).collect();
-    let request = Request { pred: Symbol::new(pred), args, project: (n..n + columns).collect() };
+    let request =
+        Request { pred: Symbol::new(pred), args, project: (n..n + columns).collect(), template: None };
     engine.evaluate(&[request]).unwrap()[0].rows()
 }
 
@@ -178,5 +179,5 @@ pub fn one(s: &Term, name: &str, argument: usize) -> Request {
     let constant = Arg::Const(string(name));
     let args = if argument == 0 { [constant, Arg::Var(2)] } else { [Arg::Var(1), constant] };
     let args = [Arg::Const(s.clone())].into_iter().chain(args).collect();
-    Request { pred: Symbol::new("reach"), args, project: vec![2 - argument] }
+    Request { pred: Symbol::new("reach"), args, project: vec![2 - argument], template: None }
 }

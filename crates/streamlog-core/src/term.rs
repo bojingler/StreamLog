@@ -1290,6 +1290,33 @@ mod tests {
         assert_eq!(canon_cmp(&c("zeta", 0), &c("alpha", 1)), Ordering::Less);
     }
 
+    /// The short way for plain terms and the one for all terms say the same.
+    #[test]
+    fn plain_terms_are_in_the_order_of_all_terms() {
+        let big = |n: i64| Term::Int(Integer::from(i64::MAX).mul(&Integer::from(n)));
+        let strings = ["", "a", "ab", "b", "ä", "z\u{10FFFF}"].map(|s| Term::Str(s.into()));
+        let numbers = [Term::int(0), Term::int(-7), Term::int(i64::MIN), big(-5), big(5)];
+        let mut atoms: Vec<Term> = strings.into_iter().chain(numbers).collect();
+        atoms.extend([c("a", 0), c("b", 1), Term::set(vec![Term::int(1)])]);
+        let mut terms = atoms.clone();
+        for (name, idx) in [("f", 0), ("g", 1), ("a", 1), ("f", 2)] {
+            let ctor = |args: Vec<Term>| Term::Ctor(Ctor { name: name.into(), idx }, args.into());
+            for x in &atoms {
+                terms.push(ctor(vec![x.clone()]));
+                terms.extend(atoms.iter().map(|y| ctor(vec![x.clone(), y.clone()])));
+                terms.push(ctor(vec![Term::int(0), ctor(vec![x.clone()])]));
+            }
+        }
+        let mut told = 0;
+        for a in &terms {
+            for b in &terms {
+                assert_eq!(canon_cmp(a, b), canon_cmp_parts(a, b), "{a:?} {b:?}");
+                told += usize::from(plainly(a, b).is_some());
+            }
+        }
+        assert!(told > 20_000 && told < terms.len() * terms.len(), "{told}");
+    }
+
     #[test]
     fn set_prefix_is_smaller() {
         let s1 = Term::set(vec![Term::int(1)]);

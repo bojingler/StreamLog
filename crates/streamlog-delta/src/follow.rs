@@ -20,7 +20,7 @@ use crate::datalog::Rules;
 use crate::demand::{facts, lock};
 use crate::elements::Elements;
 use crate::engine::Instance;
-use crate::live::{Change, Live, closures};
+use crate::live::{Change, Live, closures, listening};
 use crate::request::{Answer, Arg, Request};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -120,8 +120,9 @@ const LINES: usize = 4;
 /// So many constants more than twice those at first may be known.
 const SPARE: usize = 1 << 12;
 
-/// An answer with more rows is left to the evaluation, which has them as columns.
+/// An answer with more rows is left to the evaluation, which has them as columns; but one that is held from set to set may have more.
 const MANY: usize = 1 << 16;
+const HELD: usize = 1 << 20;
 
 /// The rules of an instance that is to be followed.
 pub(crate) struct Made {
@@ -585,8 +586,13 @@ impl Line {
                 self.spent = self.spent.saturating_add(followed.live.steps());
             }
         }
-        let some = |request: &&Request| request.args.iter().any(|arg| matches!(arg, Arg::Const(_)));
-        if !requests.iter().all(some) && followed.live.count_of(&followed.root) > MANY {
+        let most = |request: &&Request| match request.args.iter().any(|arg| matches!(arg, Arg::Const(_))) {
+            true => usize::MAX,
+            false if listening(request).is_some() => HELD,
+            false => MANY,
+        };
+        let most = requests.iter().map(most).min().unwrap_or(usize::MAX);
+        if most < usize::MAX && followed.live.count_of(&followed.root) > most {
             // And nobody would read what is held.
             self.give_up();
             return None;

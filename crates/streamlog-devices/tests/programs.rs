@@ -427,7 +427,12 @@ fn a_question_about_a_constant_gives_the_same_on_every_device() {
             args.extend((first..first + columns).map(Arg::Var));
             args[first + (k + k / 4) % 2] = Arg::Const(value(&rng.below(n).to_string()));
             let project = (0..args.len()).filter(|j| args[*j] == Arg::Var(*j)).collect();
-            questions.push(Request { pred: streamlog_core::Symbol::new(pred), args, project });
+            questions.push(Request {
+                pred: streamlog_core::Symbol::new(pred),
+                args,
+                project,
+                template: None,
+            });
         }
     }
     let reference = RowEngine::new(Default::default()).with_instances(relations());

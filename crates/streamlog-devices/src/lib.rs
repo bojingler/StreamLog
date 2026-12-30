@@ -233,13 +233,16 @@ pub fn xpu_batches() -> &'static Fit {
             .collect();
         let found = |m| -> Vec<Request> {
             let args = |r: usize| vec![Arg::Const(constant(r % 2)), Arg::Var(1)];
-            (0..256).map(|r| Request { pred: of(m), args: args(r), project: vec![1] }).collect()
+            (0..256)
+                .map(|r| Request { pred: of(m), args: args(r), project: vec![1], template: None })
+                .collect()
         };
         let looked_at: Vec<Request> = (0..1024)
             .map(|r| Request {
                 pred: of(2048),
                 args: vec![Arg::Var(0), Arg::Const(constant(2 + r))],
                 project: vec![0],
+                template: None,
             })
             .collect();
         Fit::of(|name| {

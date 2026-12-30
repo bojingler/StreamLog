@@ -1355,8 +1355,12 @@ mod tests {
         let device = Cores::with(3, 1);
         let ext = [(Symbol::new("e"), numbers.into())].into_iter().collect();
         let engine = ColumnEngine::new(device.clone(), &ext).unwrap();
-        let all =
-            Request { pred: Symbol::new("e"), args: vec![Arg::Var(0), Arg::Var(1)], project: vec![0, 1] };
+        let all = Request {
+            pred: Symbol::new("e"),
+            args: vec![Arg::Var(0), Arg::Var(1)],
+            project: vec![0, 1],
+            template: None,
+        };
         assert_eq!(engine.evaluate(&[all]).unwrap()[0].len(), ROWS);
         let spare = device.stock.lock().spare;
         assert!(spare <= KEPT, "{spare} bytes are kept after a batch");

@@ -40,7 +40,7 @@ const FEW: usize = 16;
 pub struct Elems(Arc<Body>);
 
 /// A reference to the elements of a set value that does not hold them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WeakElems(Weak<Body>);
 
 enum Body {
@@ -277,6 +277,11 @@ impl Elems {
             Body::Whole(elems) => elems.clone().into(),
             Body::Cut(cut) => cut.clone().into(),
         }
+    }
+
+    /// The same set, with its pieces ready to be shared if it is large.
+    pub fn in_pieces(self) -> Elems {
+        if self.len() >= WHOLE && !self.is_cut() { self.cut().into() } else { self }
     }
 
     /// How many references there are to this set.
@@ -554,6 +559,12 @@ impl<'a> IntoIterator for &'a Elems {
     fn into_iter(self) -> Terms<'a> {
         self.iter()
     }
+}
+
+/// The set without `gone`, and with `come`.
+pub fn changed(set: Elems, gone: Elems, come: Elems) -> Elems {
+    let rest = if gone.is_empty() { set } else { diff(set, &gone) };
+    if come.is_empty() { rest } else { union(rest, come) }
 }
 
 /// `{v} ∪ set`
