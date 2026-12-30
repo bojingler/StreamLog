@@ -41,6 +41,8 @@ When a set changes by a few elements, what was computed for the one before is co
   [An Amateur's Introduction to Recursive Query Processing Strategies](https://minds.wisc.edu/items/f190c1ee-0ef0-4605-afec-5c700ae9bcf4) (SIGMOD 1986).
 - **Computing only what a question asks for** (`restrict.rs`): inspired by magic sets, F. Bancilhon, D. Maier, Y. Sagiv and J. D. Ullman,
   [Magic Sets and Other Strange Ways to Implement Logic Programs](https://doi.org/10.1145/6012.15399) (PODS 1986). We rewrite only a few forms of recursion.
+- **One search for all values, if nobody asks which one it was** (`restrict.rs`): inspired by R. Ramakrishnan, C. Beeri and R. Krishnamurthy,
+  [Optimizing Existential Datalog Queries](https://doi.org/10.1145/308386.308420) (PODS 1988), who leave arguments out of a recursion that are only asked to be there. We do it for one argument, by a constant in its place.
 - **Closures and the same generation as products of bit matrices** (`matrix.rs`): earlier work on the same two questions is by Z. Fan, J. Zhu, Z. Zhang, A. Albarghouthi, P. Koutris and J. Patel,
   [Scaling-Up In-Memory Datalog Processing: Observations and Techniques](https://arxiv.org/abs/1812.03975) (2018), the paper on RecStep.
 - **Datalog on a GPU.** The questions and graphs of our table are those of Y. Sun, A. R. Shovon, T. Gilray, K. Micinski and S. Kumar,

@@ -131,6 +131,16 @@ in the same way, as an atom more in the rules of the predicates between. Taken a
   gives the value, all atoms before;
 - if none of these binds the variable, the ones after it that do, and what these alone lead to.
 
+**One search for all values** (since `1.0.0-beta.16`). Mostly the rule does not say which of the values it was: `exposed(x)` holds of what reaches some sensitive `y`. To find the rows of
+each `y` would be a search for each, and mostly they come by the same nodes. One constant stands for all values instead, `p?g(x, 0) :- p=g(y), base(x, y)`, and the rule above asks for that constant, if
+
+- every reader of `p` has a variable at `g` that its rule needs only for atoms which have no other variable in common with the rest, neither with the head nor with the other arguments of `p`;
+- these atoms are the same in all readers, or there are none: then any value will do;
+- the recursive rules pass the value on from one atom of `p` and read it nowhere else.
+
+That is one search, however many values are asked for, and it is chosen as such. An argument that is only asked to be there can be left out of a recursion: that is from Ramakrishnan, Beeri and
+Krishnamurthy (1988, [*Whose work this rests on*](credits.md#bulk-queries)).
+
 Whatever part of a body is taken, it has every value for which the whole body holds, so no row is missing. A negated atom, and the group of an aggregate, are
 asked only for values that the atoms before them bind; the variables of an aggregate's tuple range over all rows, and restrict nothing. If several arguments are
 possible, the one is taken for which the tables say the fewest values. Such a part is not kept: `p?g`, as it is called, is no instance, and
@@ -163,6 +173,10 @@ This is done on the host, whatever the device is, and a batch whose requests are
   it has none left. In a recursion, what loses a derivation is taken out with all that was derived from it, and what still has another one comes back (*delete and
   rederive*). A closure `p(k, z) :- p(k, y), step(y, z)`, in either direction, is held as what each value of `k` reaches, and only the values that a change
   concerns are searched again. Of the groups of an aggregate those are computed again that have a row more or less, and a negated atom is told the opposite.
+- *The answers* (since `1.0.0-beta.16`). An answer with 256 rows or more is held as a set, up to eight of them, and the next one is made from it: its pieces are shared, but for those that a change touches. If every
+  row of the relation with the constants asked for is a row of the answer, what comes into the relation and goes says what changes. Of a question for one column that names another constant each time,
+  as where a node leads to, the constants of the two answers are compared as bits. An answer that differs in more than one row of sixteen is made anew. One that is the same as the last time is that very set,
+  so what is asked about it next is not about a new one either.
 - *When it pays.* What an evaluation took is estimated by what it read and derived, and a step of a correction counts 40 ns. To make the relations for a new row may take 8 times as long as the
   evaluation, or more for a row of more than 128 sets; the inferences of the last evaluation say how many steps it takes at least, and if these are too many it is not tried. A change may take half as long as the
   evaluation, and what the sets before have saved, up to what the making took; the questions about one set may take as long as the evaluation. What goes beyond is dropped, and the instance is computed as described above. The next
@@ -170,7 +184,7 @@ This is done on the host, whatever the device is, and a batch whose requests are
   followed itself. The rows of a predicate share this: until the relations of one have paid, a new row waits as long, so that a program with many short rows does not pay for each of them.
   If the questions about two sets in a row were too many for parts, the whole is held. What the device does not take and the CPU computes from terms counts as a second.
 - *When it does not.* What was computed before and is kept is read. A set that a program comes back to is computed, and kept as long as the program holds it. Sets with fewer than 256 facts are not
-  followed, nor those too large for the memory that is left, nor instances whose rules read a table of the program with more than 16 rows for each fact (and 4,096), nor answers with more than 2¹⁶ rows. A
+  followed, nor those too large for the memory that is left, nor instances whose rules read a table of the program with more than 16 rows for each fact (and 4,096), nor answers with more than 2¹⁶ rows, or 2²⁰ if they are held from set to set. A
   thread that finds the rows of a predicate in use does not wait, and computes its instance.
 - *What is given back.* A row goes if its predicate was not asked about in 64 batches and the program does not hold the last sets any more. All rows go before a run is stopped at its memory limit
   (`Engine::spare`), and when a set comes that is large for the memory that is left.
@@ -209,6 +223,9 @@ row matched and nothing otherwise.
 The CPU then applies the template to each row and builds the set value. Distinct projected
 rows give distinct elements, but not in canonical order in general (the template
 `pair(y, x)` of G14 swaps two columns), so the set is sorted again on the CPU.
+
+A request may also say what the template makes of a row (`Request::template`, since `1.0.0-beta.16`): constructors over its columns and over values. An engine does not have to look at it. One that
+still has the set of the last answer may give the next one as such (`Tuples::as_set`), and nothing is left for the task to build.
 
 A **batch** is a list of requests, on one relation or on several. A device evaluates a batch
 as a whole: the work is laid out over all (request, row) pairs at once, not request by

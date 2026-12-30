@@ -200,11 +200,14 @@ filter the set afterwards. That holds if every recursive clause passes the argum
 and reads them nowhere else, as `link` does. It holds for a predicate that calls the recursive one too, constant or not, if another
 atom of the same clause says which values it reads: `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` computes what leads to a sensitive node, not
 all of `reach`. Such an atom must not depend on the recursion itself. If the recursion is only counted, `N = count{X, Y | reach(P, X, Y)}`, all of it is needed.
-With many constants at once, or many queries on the same set, the whole is computed after all.
+With many constants at once, or many queries on the same set, the whole is computed after all. But not if the clause does not say which value it was: `Y` above stands
+in `reach` and in `sensitive` and nowhere else, so all sensitive nodes are one search, whether there are five or five thousand. So put a variable into the head, or into a further atom,
+only if the answer needs it: `exposed(P, X, Y) :- reach(P, X, Y), sensitive(P, Y)` is a search for each `Y`.
 
 If the set changes a little from question to question, as in a service that learns a link at a time, the engine corrects the relations of the last set instead of computing them again, from the
 fifth such set on and with 256 facts or more. Nothing has to be written for that: keep the knowledge in one set, change it with `set::insert` and `set::diff`, and pass the
-new set. It pays most if a change touches little, as a link in a sparse graph does. `run --counters`
+new set. It pays most if a change touches little, as a link in a sparse graph does. Large answers are corrected too: ask for all rows in each round if you need them all, `@gpu all(pair(X, Y) : link(E, X, Y))`, and
+pass the answer on to the next query as it is; what does not change in it costs nothing. `run --counters`
 ends with how many instances were computed on the device, how many of them by the dense
 plan, how many only for the constants asked for and how many from a part of a recursion below, how many were followed from the set before, and how many on the CPU. What is computed is kept while some task holds the set, so
 asking again about the same links costs nothing, and released once none does (the last sets of a predicate stay a little longer), so a

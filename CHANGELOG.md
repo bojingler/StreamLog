@@ -16,6 +16,28 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.16`
+
+**Large answers follow the facts as the relations do, and a question about any of many values is one search.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **An answer is made from the last one.** Since `1.0.0-beta.14` the engine corrects the relations over a set that changes a little, but it sorted and built the answer anew in every round, and with thousands
+  of rows that was nearly all of the time. Now what comes into a relation and goes is put into the last answer or taken out. This holds for one column and for several, whatever the template makes of
+  a row, and for up to 2²⁰ rows instead of 2¹⁶. The answers share their pieces with each other, so what is asked about them next has little to compare; an answer that has not changed is the same set as before.
+- **Many values are one search, if the rule does not say which one it was.** `exposed(X) :- reach(X, Y), sensitive(Y)` asked the recursion what reaches each sensitive node, one search for every `Y`, and with many of them
+  computed the whole closure. Now a single search begins at all of them. A constant stands for the values in the rules, on every device, wherever `Y` stands in no other place of the clause
+  ([`docs/device-abi.md`](docs/device-abi.md), *One search for all values*). The idea is from Ramakrishnan, Beeri and Krishnamurthy (1988).
+- **Sets are compared faster.** Two names are the same if they stand at the same place, which was not looked at when terms were put in order, and constructors over numbers and strings are compared without the machinery for terms of
+  any depth. Building and changing sets of pairs takes 14 to 16 % fewer instructions.
+- In the crate `streamlog-delta` a request may say what its template makes of a row (`Request::template`), and an answer may come as that set (`Tuples::as_set`).
+
+@@MEASURED@@
+
+#### Verified
+
+@@VERIFIED@@
+
 ### `1.0.0-beta.15`
 
 **A change of a large set copies a small part of it, also if somebody else holds the set.** Nothing changed in the language, and no answer changed.
