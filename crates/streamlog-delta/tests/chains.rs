@@ -4,9 +4,11 @@
 use std::collections::BTreeMap;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_delta::conformance::Rng;
-use streamlog_delta::datalog::{Aggregate, Atom, Dense, Evaluation, Rule, Rules, Slot, evaluate, naive};
+use streamlog_delta::datalog::{
+    Aggregate, Atom, Dense, Evaluation, Rule, Rules, Slot, evaluate, evaluate_within, naive,
+};
 use streamlog_delta::device::LEAST;
-use streamlog_delta::{Cores, Cpu, tuple_cmp};
+use streamlog_delta::{Cores, Cpu, TOO_LARGE, tuple_cmp};
 
 /// What is wrong with a rule for being a chain, if something is.
 const FLAWS: usize = 10;
@@ -212,4 +214,69 @@ fn chains_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
     let runs = runs as usize;
     assert!((1..=3).all(|size| taken.get(&size).is_some_and(|n| *n > runs)), "{taken:?}");
     assert!(joined > 2 * runs && rows > 500 * runs, "{joined} {rows}");
+}
+
+/// A round whose joins find most rows many times over may be too large for the device although the rows are not. Then it begins again row by row.
+#[test]
+fn a_round_that_is_too_large_for_the_joins_goes_row_by_row() {
+    // p(x, z) :- q(x, y), q(y, z). q is p, p is q, and q is first the pairs of numbers with a difference below `span`, on a line or on a ring:
+    // so many that the second round is too large, before it can take too long.
+    let near = |n: usize, span: usize, ring: bool| {
+        let mut rules = Rules::default();
+        let of =
+            |p: &str, args: [u32; 2]| Atom::new(&Symbol::new(p), args.map(|v| Slot::Var(v as _)).to_vec());
+        for p in ["e", "p", "q"] {
+            rules.arity.insert(Symbol::new(p), 2);
+        }
+        let constant = |i: usize| Term::constant(&format!("k{i:03}"), i as u32);
+        let pairs = (0..n).flat_map(|i| {
+            (i..i + span).filter(move |j| ring || *j < n).map(move |j| vec![constant(i), constant(j % n)])
+        });
+        let mut pairs: Vec<Vec<Term>> = pairs.collect();
+        pairs.sort_by(|a, b| tuple_cmp(a, b));
+        rules.tables.insert(Symbol::new("e"), pairs.into());
+        for (head, body) in [
+            (of("q", [0, 1]), vec![of("e", [0, 1])]),
+            (of("q", [0, 1]), vec![of("p", [0, 1])]),
+            // What this one derives does not count twice if the next one is too large.
+            (of("p", [0, 1]), vec![of("q", [0, 1])]),
+            (of("p", [0, 1]), vec![of("q", [0, 2]), of("q", [2, 1])]),
+        ] {
+            rules.rules.push(Rule { head, body });
+        }
+        rules
+    };
+    let ways = |rules: &Rules, limit| {
+        [Dense::Never, Dense::Auto]
+            .map(|dense| evaluate_within(&Cores::with(3, 1), &Rules { dense, ..rules.clone() }, limit))
+    };
+    let rows = 100 * 101 / 2;
+    // As many rows as there are: the joins would hold each pair several times before they sort them. With 50 one join is too large, with 6 it
+    // is what all of them have found.
+    for span in [6, 50] {
+        let rules = near(100, span, false);
+        let whole = evaluate(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }).expect("no limit");
+        assert_eq!(whole.rows()[&Symbol::new("p")].len(), rows);
+        let [joins, auto] = ways(&rules, rows);
+        assert!(joins.expect_err("the joins").contains(TOO_LARGE));
+        let auto = auto.expect("row by row");
+        assert!(auto == whole && rounds(&auto) == rounds(&whole), "{span}");
+        assert!(auto.components.iter().any(|component| component.by_rows));
+        // One less is too few for either way.
+        let refused = ways(&rules, rows - 1).map(|way| way.expect_err("a row more"));
+        assert!(refused.iter().all(|why| why.contains(TOO_LARGE)));
+    }
+    // With few constants there is only one way, and it may have as many pairs as it takes.
+    assert!(
+        ways(&near(30, 50, false), 30 * 31 / 2)
+            .into_iter()
+            .all(|way| way.expect_err("joins").contains(TOO_LARGE))
+    );
+    for (n, by_rows) in [(60, false), (100, true)] {
+        let [joins, auto] = ways(&near(n, 50, true), usize::MAX).map(|way| way.expect("no limit"));
+        assert!(
+            auto == joins && rounds(&auto) == rounds(&joins) && auto.rows()[&Symbol::new("p")].len() == n * n
+        );
+        assert_eq!(auto.components.iter().any(|component| component.by_rows), by_rows);
+    }
 }

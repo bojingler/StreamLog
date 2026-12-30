@@ -11,7 +11,8 @@
 //! [`Host`] is the launcher that runs the kernels in Rust on the calling thread.
 
 use crate::device::{
-    CODE, COLUMN, COUNT, Device, EQ, NONE, Res, TEST, affordable, check_arith, check_reduce, check_tests,
+    CODE, COLUMN, COUNT, Device, EQ, Joined, NONE, Res, TEST, affordable, check_arith, check_reduce,
+    check_tests,
 };
 use crate::kernels::{self, Kernel};
 use std::sync::RwLock;
@@ -292,16 +293,17 @@ impl<L: Launcher> Parallel<L> {
 
     /// `b` is sorted, unless it ascends; a binary search finds, for every row of `a`, the run of equal rows
     /// of `b`; the scan of the run lengths says where the pairs of each row start; and
-    /// every pair finds its two rows by a binary search in those starts.
+    /// every pair finds its two rows by a binary search in those starts. `None` if there are more than `most`.
     fn joined(
         &self,
         (a, n): (&L::Buffer, usize),
         (b, m): (&L::Buffer, usize),
         cols: usize,
         ascending: bool,
-    ) -> Res<(L::Buffer, L::Buffer, usize)> {
+        most: usize,
+    ) -> Res<Option<Joined<L::Buffer>>> {
         if n == 0 || m == 0 {
-            return Ok((self.0.alloc(0)?, self.0.alloc(0)?, 0));
+            return Ok(Some((self.0.alloc(0)?, self.0.alloc(0)?, 0)));
         }
         let mut steps = Steps::on(&self.0);
         let (a, b) = (Place::Given(a), Place::Given(b));
@@ -312,16 +314,19 @@ impl<L: Launcher> Parallel<L> {
         steps.launch(Kernel::Bounds, n, &[n, m, cols, ascending], &[a, b, order], &[starts, counts])?;
         let room = steps.room(n)?;
         let (offsets, total) = steps.prefix_sums(counts, n, &room)?;
-        let total = steps.peek(total, 0)?;
-        if total == NONE {
+        // `NONE` is a number beyond 32 bits.
+        let total = steps.peek(total, 0)? as usize;
+        if total > most {
+            return Ok(None);
+        }
+        if total == NONE as usize {
             return Err("join: the result does not fit in 32 bits".into());
         }
-        let total = total as usize;
         affordable(self, total, 2, 2)?;
         let (left, right) = (steps.alloc(total)?, steps.alloc(total)?);
         let parameters = [total, n, ascending];
         steps.launch(Kernel::Expand, total, &parameters, &[offsets, starts, order], &[left, right])?;
-        Ok((steps.take(left)?, steps.take(right)?, total))
+        Ok(Some((steps.take(left)?, steps.take(right)?, total)))
     }
 }
 
@@ -434,7 +439,7 @@ impl<L: Launcher> Device for Parallel<L> {
         m: usize,
         cols: usize,
     ) -> Res<(L::Buffer, L::Buffer, usize)> {
-        self.joined((a, n), (b, m), cols, false)
+        Ok(self.joined((a, n), (b, m), cols, false, usize::MAX)?.expect("no limit"))
     }
 
     fn join_ascending(
@@ -445,7 +450,18 @@ impl<L: Launcher> Device for Parallel<L> {
         m: usize,
         cols: usize,
     ) -> Res<(L::Buffer, L::Buffer, usize)> {
-        self.joined((a, n), (b, m), cols, true)
+        Ok(self.joined((a, n), (b, m), cols, true, usize::MAX)?.expect("no limit"))
+    }
+
+    fn join_most(
+        &self,
+        a: (&L::Buffer, usize),
+        b: (&L::Buffer, usize),
+        cols: usize,
+        ascending: bool,
+        most: usize,
+    ) -> Res<Option<Joined<L::Buffer>>> {
+        self.joined(a, b, cols, ascending, most)
     }
 
     fn difference(&self, a: &L::Buffer, n: usize, b: &L::Buffer, m: usize, cols: usize) -> Res<L::Buffer> {

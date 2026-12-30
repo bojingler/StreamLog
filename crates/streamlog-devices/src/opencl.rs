@@ -12,6 +12,7 @@ use crate::dynamic::Library;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use streamlog_delta::TOO_LARGE;
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::{Launch, Launcher};
 use streamlog_memory::Beside;
@@ -20,6 +21,8 @@ use streamlog_memory::Beside;
 type Handle = *mut c_void;
 
 const SUCCESS: i32 = 0;
+/// `CL_MEM_OBJECT_ALLOCATION_FAILURE`, `CL_OUT_OF_RESOURCES`, `CL_OUT_OF_HOST_MEMORY` and `CL_INVALID_BUFFER_SIZE`: no memory for a buffer.
+const NO_MEMORY: [i32; 4] = [-4, -5, -6, -61];
 const DEVICE_TYPE_GPU: u64 = 1 << 2;
 const DEVICE_TYPE_ALL: u64 = 0xFFFF_FFFF;
 const DEVICE_NAME: u32 = 0x102B;
@@ -344,6 +347,9 @@ impl OpenCl {
                 )
             },
         };
+        if NO_MEMORY.contains(&status) {
+            return Err(format!("OpenCL: a buffer of {} MiB is {TOO_LARGE} (status {status})", bytes >> 20));
+        }
         ok("clCreateBuffer", status)?;
         self.0.held.fetch_add(bytes, Ordering::Relaxed);
         let held = self.0.shared.map(|_| Beside::new(bytes));

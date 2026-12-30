@@ -24,11 +24,14 @@ the commit message and in this file as it stood at that commit.
 
 - **Predicates with two arguments that call each other go row by row.** The rules of a points-to analysis, `va(X, Y) :- vf(Z, X), ma(Z, W), vf(W, Y)` and others like it, are chains: each atom leads to the next by one variable. Until now
   such a component joined, sorted and compared in every round. Now each first argument belongs to one thread, which marks what is there and follows the chain from what is new. The rows, the rounds and the
-  inferences are the same as before, on every device. That begins when the joins have worked through about as many rows as the rules read, so a small recursion over a large table still ends with joins. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
+  inferences are the same as before, on every device. Such a component begins with joins, and leaves them when they take too long for the new rows that they find.
+  So a recursion that finds few rows twice still ends with joins, above all on a graphics card, and so does a small one over a large table. `streamlog plan` says `row by row` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Predicates that call each other*).
 - A closure by squares, `p(X, Z) :- p(X, Y), p(Y, Z)`, and the same generation go this way too, until a round is large enough for the bit matrices.
+- **A round that is too large for the joins is no error any more** in such a component. It begins again row by row, which needs memory for the rows and not for each way to find them.
 - **A character of a long text is found at once.** `string::code`, `string::slice` and `string::length` counted from the front at each call, so a walk through a text of 1.3 million characters took 15 s. A string of more than 256 bytes now
   notes where its characters begin when somebody first asks for one. In the crate `streamlog-core` the strings of terms have a type of their own for that, `Text`, which is made from a `&str`, a `String` or an `Arc<str>` as before and reads as a `str`.
 - The task of a `host::alarm` may begin after the work that it bounds is done, on a machine with much to do; a `cancel` finds nothing then, and the alarm stands. That was always so, and [`docs/syntax.md`](docs/syntax.md) says it now.
+- When a graphics card has no memory for a buffer, the message says so (`a buffer of 13312 MiB is too large for the device`) instead of the number of an error.
 - In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_rows`), and tests may ask for it (`Dense::Chains`) or for joins until the matrices pay (`Dense::Joined`).
 
 #### Measured
@@ -50,11 +53,11 @@ a million rows of strings takes as long as before.
 
 #### Verified
 
-On an Apple M3 Ultra with other work beside it, on the M4 Max in part. The Linux machine with its RTX 4090 and the one with Windows have not seen this version yet.
+On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and two RTX 5090 has not seen this version yet.
 
-- 852 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
+- 855 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
 - 30,000 random programs whose predicates call each other, some of them with a flaw that keeps the joins, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
-- Of 33 faults that were put into the new code on purpose, the tests find all.
+- Of 37 faults that were put into the new code on purpose, the tests find all.
 
 ## [1.0.0-beta.16] - 2026-12-31
 

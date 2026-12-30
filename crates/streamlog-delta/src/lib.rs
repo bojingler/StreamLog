@@ -39,6 +39,7 @@ pub mod engine;
 pub mod follow;
 mod indexed;
 pub mod kernels;
+mod lists;
 pub mod live;
 mod matrix;
 pub mod pace;
@@ -54,7 +55,7 @@ pub use batcher::{Batcher, Delivery, Policy};
 pub use columnar::{ColumnEngine, Dictionary};
 pub use cores::{Cores, Scoped, Workers};
 pub use demand::Demand;
-pub use device::{Cpu, Device, Multiplier, Products, Together, WithProduct};
+pub use device::{Cpu, Device, Joined, Multiplier, Products, TOO_LARGE, Together, WithProduct};
 pub use engine::{
     Cache, Claim, Claimed, Computed, Engine, Instance, InstanceRules, Instances, Kept, RowEngine, Rows,
 };

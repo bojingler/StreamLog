@@ -71,8 +71,15 @@ pub const ZERO: u32 = 1 << 31;
 
 pub type Res<T> = Result<T, String>;
 
+/// The pairs of a join: the rows of the one side, those of the other, and how many there are.
+pub type Joined<B> = (B, B, usize);
+
 /// The most rows a table may have without a look at the memory that is left.
 const UNASKED: usize = 1 << 26;
+
+/// What an error says when there is no memory for a table or a buffer, or no number for its elements: nothing is wrong with the device then, and
+/// what was to be computed may be in another way.
+pub const TOO_LARGE: &str = "too large for the device";
 
 /// An error if a step with a table of this size, which takes `width` elements for each row of it,
 /// would take more memory than `device` has left. The caller gives the evaluation up then, and
@@ -84,7 +91,7 @@ pub(crate) fn affordable<D: Device + ?Sized>(device: &D, rows: usize, cols: usiz
         if let Some(room) = device.room().filter(|room| bytes > *room) {
             let (mib, left) = (bytes >> 20, room >> 20);
             return Err(format!(
-                "a table of {rows} rows and {cols} columns is too large for the device: a step with it may take {mib} MiB, and {left} MiB are left"
+                "a table of {rows} rows and {cols} columns is {TOO_LARGE}: a step with it may take {mib} MiB, and {left} MiB are left"
             ));
         }
     }
@@ -202,6 +209,21 @@ pub trait Device: Send + Sync + 'static {
         cols: usize,
     ) -> Res<(Self::Buffer, Self::Buffer, usize)> {
         self.join(a, n, b, m, cols)
+    }
+
+    /// [`join`](Device::join), or [`join_ascending`](Device::join_ascending) if the rows of `b` are `ascending`; `None` if there are more than `most`
+    /// pairs. A device that counts them before it writes them takes no memory for them then.
+    fn join_most(
+        &self,
+        (a, n): (&Self::Buffer, usize),
+        (b, m): (&Self::Buffer, usize),
+        cols: usize,
+        ascending: bool,
+        most: usize,
+    ) -> Res<Option<Joined<Self::Buffer>>> {
+        let joined =
+            if ascending { self.join_ascending(a, n, b, m, cols) } else { self.join(a, n, b, m, cols) }?;
+        Ok((joined.2 <= most).then_some(joined))
     }
 
     /// Flags on the rows of `a`: 1 if the row is not a row of `b`. The rows of `b` are
@@ -794,6 +816,17 @@ impl<D: Device, M: Multiplier + 'static> Device for WithProduct<D, M> {
         cols: usize,
     ) -> Res<(D::Buffer, D::Buffer, usize)> {
         self.device.join_ascending(a, n, b, m, cols)
+    }
+
+    fn join_most(
+        &self,
+        a: (&D::Buffer, usize),
+        b: (&D::Buffer, usize),
+        cols: usize,
+        ascending: bool,
+        most: usize,
+    ) -> Res<Option<Joined<D::Buffer>>> {
+        self.device.join_most(a, b, cols, ascending, most)
     }
 
     fn difference(&self, a: &D::Buffer, n: usize, b: &D::Buffer, m: usize, cols: usize) -> Res<D::Buffer> {

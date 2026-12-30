@@ -18,6 +18,7 @@ use crate::objc::{Id, Object, Pool, describe, ns_string, send, text_of};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use streamlog_delta::TOO_LARGE;
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::{Launch, Launcher};
 use streamlog_memory::Beside;
@@ -240,7 +241,7 @@ impl Launcher for Metal {
             send!(self.0.device.0, c"newBufferWithLength:options:", bytes => usize, 0usize => usize; Id)
         };
         if raw.is_null() {
-            return Err(format!("Metal could not allocate a buffer of {len} elements"));
+            return Err(format!("Metal: a buffer of {} MiB is {TOO_LARGE}", bytes >> 20));
         }
         Ok(MetalBuffer { raw: Object(raw), len, _held: self.0.shared.map(|_| Beside::new(bytes)) })
     }

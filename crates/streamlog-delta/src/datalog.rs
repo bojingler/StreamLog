@@ -74,7 +74,7 @@ use crate::chains::{Chain, Chains, Fixed, Link};
 use crate::columnar::Dictionary;
 use crate::device::{
     ADD, ANY, CODE, COLUMN, CONST, COUNT, DIV, Device, EQ, GREATEST, LE, LEAST, LT, MOD, MUL, Multiplier, NE,
-    NONE, Products, Res, SAME, SUB, SUM, ZERO, affordable,
+    NONE, Products, Res, SAME, SUB, SUM, TOO_LARGE, ZERO, affordable,
 };
 use crate::engine::Rows;
 use crate::matrix::{Adding, Adds, Bits, Domain, ELEMENTS, List, Loops, Sum};
@@ -1013,6 +1013,15 @@ struct Compiled {
     posts: Vec<Post>,
 }
 
+impl Compiled {
+    /// The atoms on predicates of its component. A negated atom reads a component below, complete
+    /// (`evaluate_spread_within` refuses one inside its own).
+    fn inside(&self, preds: &[Symbol]) -> Vec<usize> {
+        let reads = |s: &Step| !s.negated && s.aggregate.is_none() && preds.contains(&s.pred);
+        (0..self.steps.len()).filter(|i| reads(&self.steps[*i])).collect()
+    }
+}
+
 /// The most rows a table may have on the device during an evaluation. What bounds a table is
 /// its elements, those of the column of zeros among them: a buffer, a grid and every offset in
 /// the kernels are 32-bit numbers, and [`fits`] sees to it that rows times columns is one. So a
@@ -1027,6 +1036,8 @@ struct Evaluator<'d, D: Device> {
     device: &'d D,
     limit: usize,
     inferences: u64,
+    /// The pairs that a join may have. One with more is [`TOO_LARGE`]: there is a better way then.
+    most: usize,
 }
 
 impl<D: Device> Evaluator<'_, D> {
@@ -1035,6 +1046,11 @@ impl<D: Device> Evaluator<'_, D> {
     fn sized(&self, rows: usize, cols: usize, beside: usize) -> Res<()> {
         fits(rows, cols, self.limit)?;
         affordable(self.device, rows, cols, cols + beside)
+    }
+
+    /// No rows of a predicate with so many columns.
+    fn empty(&self, arity: usize) -> Res<Table<D>> {
+        Ok(self.table_that(true, self.device.upload(&[])?, 0, 1 + arity))
     }
 
     fn table(&self, data: D::Buffer, rows: usize, cols: usize) -> Table<D> {
@@ -1239,14 +1255,13 @@ impl<D: Device> Evaluator<'_, D> {
         // The key: the variables on both sides, as columns in the same order, that of the right side: its
         // first columns ascend if its rows do.
         let shared: Vec<usize> = vars.iter().copied().filter(|v| left_vars.contains(v)).collect();
-        let (rows_left, rows_right, total) = {
+        let pairs = {
             let (a, b) = (of(&left, &left_vars, &shared)?, of(&right, vars, &shared)?);
-            if self.trusted(&b)? {
-                self.device.join_ascending(&a.data, a.rows, &b.data, b.rows, a.cols)?
-            } else {
-                self.device.join(&a.data, a.rows, &b.data, b.rows, a.cols)?
-            }
+            let ascending = self.trusted(&b)?;
+            self.device.join_most((&a.data, a.rows), (&b.data, b.rows), a.cols, ascending, self.most)?
         };
+        let (rows_left, rows_right, total) =
+            pairs.ok_or_else(|| format!("a join of more than {} pairs is {TOO_LARGE}", self.most))?;
         if total == 0 {
             return Ok(None);
         }
@@ -1959,7 +1974,7 @@ pub fn evaluate_from<D: Device>(
         read.iter().filter(|(_, c)| c.ranked()).map(|(_, c)| c.dictionary.clone()).collect();
     let (coding, codes) = numbered(rules, &known)?;
     let mut tables = code_tables(rules, codes, MAX_ROWS)?;
-    let run_on = Evaluator { device, limit: MAX_ROWS, inferences: 0 };
+    let run_on = Evaluator { device, limit: MAX_ROWS, inferences: 0, most: usize::MAX };
 
     // What is given, by the codes of this evaluation.
     let held = Held { device, tables: Mutex::new(BTreeMap::new()) };
@@ -2335,7 +2350,7 @@ fn run(
 /// device: its elements are numbered with 32 bits, and 2³² − 1 is no index (`NONE`).
 fn fits(rows: usize, cols: usize, limit: usize) -> Res<()> {
     if rows > limit || rows.saturating_mul(cols) as u64 >= u64::from(u32::MAX) {
-        return Err(format!("a table of {rows} rows and {cols} columns is too large for the device"));
+        return Err(format!("a table of {rows} rows and {cols} columns is {TOO_LARGE}"));
     }
     Ok(())
 }
@@ -2690,6 +2705,78 @@ pub(crate) fn components<'a>(
 /// distinct), its rounds, its inferences, what each round did, and the plan it took if that was not the joins.
 type Evaluated<D> = (Vec<(Symbol, Lies<D>)>, usize, u64, Vec<RoundReport>, Option<Took>);
 
+/// What a round of joins reads: the relations of the components below, complete, and all rows of its own; whether it is the `first`; and whether the
+/// round may begin `again` in another way, which reads what the last one added too.
+struct Given<'a, D: Device> {
+    known: &'a BTreeMap<Symbol, Table<D>>,
+    full: &'a AllRows<D>,
+    first: bool,
+    again: bool,
+}
+
+/// What a round of joins adds to each predicate of the component, and nothing is changed but the inferences. It reads what the last round added,
+/// `delta`, and gives that back early, unless it may be needed again.
+fn round_of_joins<D: Device>(
+    run: &mut Evaluator<'_, D>,
+    job: &Job<'_>,
+    Given { known, full, first, again }: Given<'_, D>,
+    delta: &mut BTreeMap<Symbol, Table<D>>,
+) -> Res<BTreeMap<Symbol, Table<D>>> {
+    let Job { rules, own, preds, .. } = *job;
+    // The head rows of the round, per predicate.
+    let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
+    for &rule in own {
+        let inside = rule.inside(preds);
+        // In the first round a rule is evaluated once; the relations of the component
+        // are empty then. Later, once for each atom on a predicate of the component,
+        // which reads the delta; atoms on other predicates read complete relations.
+        let variants: Vec<Option<usize>> =
+            if first { vec![None] } else { inside.iter().map(|i| Some(*i)).collect() };
+        for restricted in variants {
+            let mut sources: Vec<&Table<D>> = Vec::with_capacity(rule.steps.len());
+            for (i, step) in rule.steps.iter().enumerate() {
+                // In the first round the one table that there is, an empty one.
+                let all = || full.get(&step.pred).map(|held| &held.tables[0]);
+                let source = if restricted == Some(i) { delta.get(&step.pred) } else { all() };
+                sources.push(
+                    source
+                        .or_else(|| known.get(&step.pred))
+                        .ok_or(format!("`{}` was read before it was computed", step.pred))?,
+                );
+            }
+            // An empty relation of a positive atom makes the rule derive nothing; one of a
+            // negated atom removes nothing.
+            if rule
+                .steps
+                .iter()
+                .zip(&sources)
+                .any(|(s, t)| !s.negated && s.aggregate.is_none() && t.rows == 0)
+            {
+                continue;
+            }
+            if let Some(rows) = run.fire(rule, &sources)? {
+                heads.entry(&rule.head).or_default().push(rows);
+            }
+        }
+    }
+    // The rules have read what the last round added.
+    if !again {
+        delta.clear();
+    }
+
+    // What is new, against the relations as the round found them.
+    let mut next: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    for p in preds {
+        let cols = 1 + rules.arity[p];
+        let new = match heads.remove(p) {
+            None => run.empty(rules.arity[p])?,
+            Some(tables) => run.fresh(run.union(tables, cols)?, &full[p])?,
+        };
+        next.insert(p.clone(), new);
+    }
+    Ok(next)
+}
+
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
 /// `known` has the tables and the relations of every component it depends on, complete. It
 /// goes on from `between`, if that is given, until it is finished or not to stay here.
@@ -2715,29 +2802,22 @@ fn component<D: Device>(
         _ => None,
     };
     let mut ahead: Option<Ahead> = None;
-    let mut run = Evaluator { device, limit, inferences: 0 };
-    let empty = |p: &Symbol| -> Res<Table<D>> {
-        let data = Arc::new(device.upload(&[])?);
-        Ok(Table { data, rows: 0, cols: 1 + rules.arity[p], ascending: true })
-    };
-    // The atoms of a rule on predicates of the component. A negated atom reads a component below,
-    // complete (`evaluate_spread_within` refuses one inside its own).
-    let inside = |rule: &Compiled| -> Vec<usize> {
-        let reads = |s: &Step| !s.negated && s.aggregate.is_none() && preds.contains(&s.pred);
-        (0..rule.steps.len()).filter(|i| reads(&rule.steps[*i])).collect()
-    };
+    let mut run = Evaluator { device, limit, inferences: 0, most: usize::MAX };
     // Beside the delta of one such atom, a rule reads all rows of the others.
     let read_whole: BTreeSet<&Symbol> = own
         .iter()
-        .map(|rule| (rule, inside(rule)))
+        .map(|rule| (rule, rule.inside(preds)))
         .filter(|(_, atoms)| atoms.len() > 1)
         .flat_map(|(rule, atoms)| atoms.into_iter().map(|i| &rule.steps[i].pred))
         .collect();
     let mut full: BTreeMap<Symbol, Layers<D>> = BTreeMap::new();
     let mut delta: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
     for p in preds {
-        full.insert(p.clone(), Layers { tables: vec![empty(p)?], whole: read_whole.contains(p) });
-        delta.insert(p.clone(), empty(p)?);
+        full.insert(
+            p.clone(),
+            Layers { tables: vec![run.empty(rules.arity[p])?], whole: read_whole.contains(p) },
+        );
+        delta.insert(p.clone(), run.empty(rules.arity[p])?);
     }
 
     let mut rounds = 0;
@@ -2755,110 +2835,82 @@ fn component<D: Device>(
     if rounds > 0 && ahead.is_none() {
         form = None;
     }
+    let mut lost = Lost::against(chains.as_ref().map_or(0, |chains| chains.read(known)));
+    for round in report.iter().skip(1) {
+        lost.round(round.time, round.added.iter().map(|(_, rows)| rows).sum());
+    }
+    let held_by = |full: &AllRows<D>| -> usize { full.values().map(Layers::rows).sum() };
     loop {
         let started = std::time::Instant::now();
         let inferences_before = run.inferences;
-        // The head rows of the round, per predicate.
-        let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
-        for &rule in own {
-            let inside = inside(rule);
-            // In the first round a rule is evaluated once; the relations of the component
-            // are empty then. Later, once for each atom on a predicate of the component,
-            // which reads the delta; atoms on other predicates read complete relations.
-            let variants: Vec<Option<usize>> =
-                if rounds == 0 { vec![None] } else { inside.iter().map(|i| Some(*i)).collect() };
-            for restricted in variants {
-                let mut sources: Vec<&Table<D>> = Vec::with_capacity(rule.steps.len());
-                for (i, step) in rule.steps.iter().enumerate() {
-                    // In the first round the one table that there is, an empty one.
-                    let all = || full.get(&step.pred).map(|held| &held.tables[0]);
-                    let source = if restricted == Some(i) { delta.get(&step.pred) } else { all() };
-                    sources.push(
-                        source
-                            .or_else(|| known.get(&step.pred))
-                            .ok_or(format!("`{}` was read before it was computed", step.pred))?,
-                    );
+        // Beside another way a round of joins may have so many pairs only, and that one is too large for them is no error.
+        let beside = chains.is_some() && rounds > 0;
+        run.most = if beside { lost.most(held_by(&full)) } else { usize::MAX };
+        let given = Given { known, full: &full, first: rounds == 0, again: beside };
+        let next = match round_of_joins(&mut run, job, given, &mut delta) {
+            Err(why) if beside && why.contains(TOO_LARGE) => {
+                run.inferences = inferences_before;
+                None
+            }
+            next => Some(next?),
+        };
+        let refused = next.is_none();
+        if let Some(next) = next {
+            rounds += 1;
+            let added: usize = next.values().map(|new| new.rows).sum();
+            report.push(RoundReport {
+                added: preds.iter().map(|p| (p.clone(), next[p].rows)).collect(),
+                inferences: run.inferences - inferences_before,
+                time: started.elapsed(),
+            });
+            if added == 0 && !(rounds == 1 && rules.dense == Dense::Always && form.is_some()) {
+                break;
+            }
+            for (p, new) in &next {
+                run.add(full.get_mut(p).expect("its relation"), new)?;
+            }
+            delta = next;
+            if let (1, Some((p, form))) = (rounds, &form) {
+                ahead = Ahead::of(&run, rules.dense, form, known, &full[*p].tables[0])?;
+                if let (Some(ahead), Some(argument)) = (&ahead, form.keeps()) {
+                    let first = columns(device, &full[*p].tables[0])?;
+                    let values = Values::of(form, argument, ahead, &first);
+                    let apart = match rules.dense {
+                        Dense::Apart => true,
+                        Dense::Auto => values.pay(),
+                        _ => false,
+                    };
+                    if apart {
+                        let constants = &ahead.domain.constants;
+                        let ended =
+                            value_by_value(&run, p, &values, rules.weigh, constants, report, started)?;
+                        return Ok(Ended::Whole(ended));
+                    }
                 }
-                // An empty relation of a positive atom makes the rule derive nothing; one of a
-                // negated atom removes nothing.
-                if rule
-                    .steps
-                    .iter()
-                    .zip(&sources)
-                    .any(|(s, t)| !s.negated && s.aggregate.is_none() && t.rows == 0)
+            }
+            // Adding the new rows to the relation is work of the round.
+            report.last_mut().expect("this round").time = started.elapsed();
+            if let Some((p, recursion)) = &form {
+                let (first, held, added) = (report[0].added[0].1, full[*p].rows(), delta[*p].rows);
+                if let Some(ahead) =
+                    ahead.take_if(|ahead| ahead.pays(rules.dense, &recursion.shapes, first, held, added))
                 {
-                    continue;
+                    let full = run.whole(full.remove(*p).expect("its relation"))?;
+                    let delta = delta.remove(*p).expect("its relation");
+                    let from = Joined { full, delta, rounds, inferences: run.inferences, report };
+                    let forced = rules.dense == Dense::Always;
+                    return Ok(Ended::Whole(dense(&run, p, recursion, ahead, from, forced, placed)?));
                 }
-                if let Some(rows) = run.fire(rule, &sources)? {
-                    heads.entry(&rule.head).or_default().push(rows);
-                }
-            }
-        }
-        rounds += 1;
-        // The rules have read what the last round added.
-        delta.clear();
-
-        // What is new, against the relations as the round found them.
-        let mut added = false;
-        let mut next: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
-        for p in preds {
-            let cols = 1 + rules.arity[p];
-            let new = match heads.remove(p) {
-                None => empty(p)?,
-                Some(tables) => run.fresh(run.union(tables, cols)?, &full[p])?,
-            };
-            added |= new.rows > 0;
-            next.insert(p.clone(), new);
-        }
-        report.push(RoundReport {
-            added: preds.iter().map(|p| (p.clone(), next[p].rows)).collect(),
-            inferences: run.inferences - inferences_before,
-            time: started.elapsed(),
-        });
-        if !added && !(rounds == 1 && rules.dense == Dense::Always && form.is_some()) {
-            break;
-        }
-        for (p, new) in &next {
-            run.add(full.get_mut(p).expect("its relation"), new)?;
-        }
-        delta = next;
-        if let (1, Some((p, form))) = (rounds, &form) {
-            ahead = Ahead::of(&run, rules.dense, form, known, &full[*p].tables[0])?;
-            if let (Some(ahead), Some(argument)) = (&ahead, form.keeps()) {
-                let first = columns(device, &full[*p].tables[0])?;
-                let values = Values::of(form, argument, ahead, &first);
-                let apart = match rules.dense {
-                    Dense::Apart => true,
-                    Dense::Auto => values.pay(),
-                    _ => false,
-                };
-                if apart {
-                    let constants = &ahead.domain.constants;
-                    let ended = value_by_value(&run, p, &values, rules.weigh, constants, report, started)?;
-                    return Ok(Ended::Whole(ended));
+                if ahead.is_none() {
+                    form = None;
                 }
             }
-        }
-        // Adding the new rows to the relation is work of the round.
-        report.last_mut().expect("this round").time = started.elapsed();
-        if let Some((p, recursion)) = &form {
-            let (first, held, added) = (report[0].added[0].1, full[*p].rows(), delta[*p].rows);
-            if let Some(ahead) =
-                ahead.take_if(|ahead| ahead.pays(rules.dense, &recursion.shapes, first, held, added))
-            {
-                let full = run.whole(full.remove(*p).expect("its relation"))?;
-                let delta = delta.remove(*p).expect("its relation");
-                let from = Joined { full, delta, rounds, inferences: run.inferences, report };
-                let forced = rules.dense == Dense::Always;
-                return Ok(Ended::Whole(dense(&run, p, recursion, ahead, from, forced, placed)?));
-            }
-            if ahead.is_none() {
-                form = None;
+            if rounds > 1 {
+                lost.round(started.elapsed(), added);
             }
         }
         let forced = rules.dense == Dense::Chains;
-        let pay = |chains: &mut Chained| forced || chains.pay(known, rounds, run.inferences);
-        if let Some(chains) = chains.take_if(pay) {
+        if let Some(chains) = chains.take_if(|_| forced || refused || lost.enough(held_by(&full))) {
             for rows in full.values_mut() {
                 run.join_up(rows, usize::MAX)?;
             }
@@ -2884,6 +2936,10 @@ fn component<D: Device>(
                     return Ok(Ended::Whole(dense(&run, p, &form, ahead, from, false, placed)?));
                 }
             }
+        }
+        if refused {
+            // With few constants the joins have to do it, whatever it takes.
+            continue;
         }
         let tables = full.values().flat_map(|held| &held.tables);
         let held = tables.chain(delta.values()).map(|t| t.rows * t.cols).sum();
@@ -2964,7 +3020,8 @@ impl Pairs {
                     return Ok(None);
                 }
                 // Its rows are no inferences.
-                let mut aside = Evaluator { device: on.device, limit: on.limit, inferences: 0 };
+                let mut aside =
+                    Evaluator { device: on.device, limit: on.limit, inferences: 0, most: usize::MAX };
                 match aside.fire(rule, &[read(&rule.head)?])? {
                     Some(found) => columns(on.device, &aside.sorted(found)?)?,
                     None => Vec::new(),
@@ -2981,18 +3038,52 @@ struct Chained {
 }
 
 impl Chained {
-    /// Whether it pays to go through all that the rules read, which the joins do not: so many rounds had so many inferences.
-    fn pay<D: Device>(&self, known: &BTreeMap<Symbol, Table<D>>, rounds: usize, inferences: u64) -> bool {
+    /// How many rows the relations have that the rules read, those of the component aside.
+    fn read<D: Device>(&self, known: &BTreeMap<Symbol, Table<D>>) -> usize {
         let read: BTreeSet<&Symbol> = self.pairs.iter().map(Pairs::pred).collect();
-        lists_pay(read.iter().filter_map(|p| known.get(*p)).map(|t| t.rows).sum(), rounds, inferences)
+        read.iter().filter_map(|p| known.get(*p)).map(|t| t.rows).sum()
     }
 }
 
-/// Whether the joins have taken about half as long as it takes to number so many rows and to put them into lists. A round takes them a sixtieth of
-/// that, whatever it derives, and an inference half as long as a row. So a small recursion over a large table ends with joins, and one that
-/// goes on takes at most half as long again as if it had begun with the lists.
-fn lists_pay(read: usize, rounds: usize, inferences: u64) -> bool {
-    inferences as f64 + rounds as f64 * read as f64 / 32.0 >= read as f64
+/// What it takes to number a row and to put it into lists, in nanoseconds: some 50 on an Apple M3 Ultra and on an AMD Threadripper, with all threads.
+const LISTED: f64 = 50.0;
+
+/// What the joins of a recursion have lost against going by lists ([`crate::chains`]).
+///
+/// To go over to the lists has a price: every row that the rules read and every one that is held so far is put into them. From then on a round takes
+/// about as much for each new row, and next to nothing for what it finds again and for what it does not look at. A round of joins takes what it takes:
+/// inference by inference, and often a look at all that the rules read. The joins are left as soon as they have lost half of the price, or an eighth of it in one
+/// round, since where one round loses much the next ones mostly do. So a recursion that finds few rows twice ends with joins, above all on a graphics
+/// card, and so does a small one over a large table. (On the rounds of fifteen programs, on two processors and two graphics cards, this took 1.3 times as long
+/// on average as the best of eight such rules did for each, and joins to the end 2.3 to 3.6 times.)
+struct Lost {
+    /// The rows that the rules read, those of the component aside.
+    read: usize,
+    /// In nanoseconds: in all rounds, and in the last one.
+    all: f64,
+    last: f64,
+}
+
+impl Lost {
+    fn against(read: usize) -> Lost {
+        Lost { read, all: 0.0, last: 0.0 }
+    }
+
+    /// A round of joins, the first one aside, took so long and added so many rows.
+    fn round(&mut self, time: std::time::Duration, added: usize) {
+        self.last = time.as_nanos() as f64 - LISTED * added as f64;
+        self.all = (self.all + self.last).max(0.0);
+    }
+
+    /// Whether to go over, with so many rows held.
+    fn enough(&self, held: usize) -> bool {
+        (2.0 * self.all).max(8.0 * self.last) >= LISTED * (self.read + held) as f64
+    }
+
+    /// The most pairs that a join may have: with more it takes longer than to go over at once, and far more memory.
+    fn most(&self, held: usize) -> usize {
+        (8 * (self.read + held)).max(1 << 16)
+    }
 }
 
 /// The recursive rules of the component of these predicates, if all of them are chains: the atoms lead from the first variable of the head to the
@@ -3116,8 +3207,7 @@ fn row_by_row<D: Device>(
             time: std::mem::replace(&mut started, std::time::Instant::now()).elapsed(),
         });
     });
-    let too_large =
-        |()| format!("a table of more than {most} rows and 3 columns is too large for the device");
+    let too_large = |()| format!("a table of more than {most} rows and 3 columns is {TOO_LARGE}");
     if ended.map_err(too_large)? {
         let (delta, full) =
             (component.added_tables(&domain.constants).pop(), component.tables(&domain.constants).pop());
@@ -3953,15 +4043,27 @@ fn concurrently<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn lists_pay_once_the_joins_have_done_as_much() {
-        let pay = |rounds, inferences| super::lists_pay(1000, rounds, inferences);
-        assert_eq!([pay(1, 968), pay(1, 969), pay(16, 499), pay(16, 500)], [false, true, false, true]);
-        assert_eq!([pay(31, 0), pay(32, 0), super::lists_pay(0, 1, 0)], [false, true, true]);
-    }
-
     use super::*;
     use streamlog_core::Number;
+
+    #[test]
+    fn the_joins_are_left_when_they_have_lost_a_good_part_of_what_the_lists_cost() {
+        let mut lost = Lost::against(1000);
+        let nanoseconds = std::time::Duration::from_nanos;
+        let of = |lost: &Lost| (lost.all, lost.last);
+        // Rows that come once cost no more by joins: nothing is lost, and nothing is won for later.
+        lost.round(nanoseconds(5_000), 200);
+        assert_eq!((of(&lost), lost.enough(0)), ((0.0, -5_000.0), false));
+        // An eighth of the price in one round.
+        lost.round(nanoseconds(15_000), 100);
+        assert_eq!((of(&lost), lost.enough(600), lost.enough(601)), ((10_000.0, 10_000.0), true, false));
+        // Half of it in all.
+        (0..6).for_each(|_| lost.round(nanoseconds(5_000), 0));
+        assert_eq!((of(&lost), lost.enough(600), lost.enough(601)), ((40_000.0, 5_000.0), true, false));
+        lost.round(nanoseconds(5_000), 200);
+        assert_eq!((of(&lost), lost.enough(400), lost.enough(401)), ((35_000.0, -5_000.0), true, false));
+        assert_eq!((lost.most(0), lost.most(9_000)), (1 << 16, 80_000));
+    }
 
     #[test]
     fn a_pair_that_comes_several_times_is_kept_once() {

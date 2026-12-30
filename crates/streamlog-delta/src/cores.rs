@@ -26,8 +26,8 @@
 //! - `scan` and `compact` count per part first, then write per part.
 
 use crate::device::{
-    ANY, CONST, Device, HEAD, Head, NONE, Res, affordable, aggregate, arith_of, check_arith, check_reduce,
-    check_tests, last_mask, need, operand_of, passes, request_of,
+    ANY, CONST, Device, HEAD, Head, Joined, NONE, Res, affordable, aggregate, arith_of, check_arith,
+    check_reduce, check_tests, last_mask, need, operand_of, passes, request_of,
 };
 use crate::shelf::{BEYOND, Shelf, rounded};
 use std::cmp::Ordering;
@@ -935,10 +935,21 @@ impl Device for Cores {
     /// and the pairs are written in parts of equal length, each finding its first row of
     /// `a` by binary search in the offsets.
     fn join(&self, a: &Block, n: usize, b: &Block, m: usize, cols: usize) -> Res<(Block, Block, usize)> {
+        Ok(self.join_most((a, n), (b, m), cols, false, usize::MAX)?.expect("no limit"))
+    }
+
+    fn join_most(
+        &self,
+        (a, n): (&Block, usize),
+        (b, m): (&Block, usize),
+        cols: usize,
+        _ascending: bool,
+        most: usize,
+    ) -> Res<Option<Joined<Block>>> {
         need("join", a, n * cols)?;
         need("join", b, m * cols)?;
         if n == 0 || m == 0 {
-            return Ok((Block(self.take(0)), Block(self.take(0)), 0));
+            return Ok(Some((Block(self.take(0)), Block(self.take(0)), 0)));
         }
         let sorted = self.order(b, m, cols)?;
         let (mut starts, mut counts) = (self.take::<u32>(n), self.take::<u32>(n));
@@ -951,6 +962,9 @@ impl Device for Cores {
         let counts = Block(counts);
         let pairs: u64 =
             self.map(n, LIGHT, |r| counts[r].iter().map(|c| u64::from(*c)).sum::<u64>()).iter().sum();
+        if pairs > most as u64 {
+            return Ok(None);
+        }
         if pairs >= u64::from(NONE) {
             return Err("join: the result does not fit in 32 bits".into());
         }
@@ -972,7 +986,7 @@ impl Device for Cores {
                 *r = sorted.index(starts[i] as usize + (t - offsets[i] as usize));
             }
         });
-        Ok((Block(left), Block(right), total))
+        Ok(Some((Block(left), Block(right), total)))
     }
 
     /// Each piece of `a` walks along `b` from where the row before it belongs: the rows of `a`

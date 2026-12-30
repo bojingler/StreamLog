@@ -291,6 +291,7 @@ accepts the length zero.
 | `unique` | A sorted table | Flags: 1 on the first row of every run of equal rows |
 | `join` | Two tables of key columns | The pairs `(i, j)` of row indices whose rows are equal, ascending in `(i, j)` |
 | `join_ascending` | The same; the rows of the second table ascend | The same. A device that would sort the second table need not |
+| `join_most` | The same; whether the rows of the second table ascend; a number | The same, or nothing if there are more pairs than that number: a device that counts them first takes no memory for them then |
 | `difference` | A table `A`; a table `B` of distinct ascending rows | Flags on `A`: 1 if the row is not a row of `B` |
 | `fresh` | An ascending table; tables as `B` of `difference`, with their numbers of rows | The rows of the table, each once, that none of the others has, and their number; or that these are all its rows |
 | `merge` | Two ascending tables of the same columns | The rows of both in one table, ascending; a row that is in both is there twice |
@@ -389,8 +390,11 @@ a machine. With more constants, or without memory for the matrices, the componen
 
 **Predicates that call each other** (since `1.0.0-beta.17`, `chains.rs`). A points-to analysis has rules like `va(x, y) :- vf(z, x), ma(z, w), vf(w, y)` over three predicates, each of which needs the others. If
 all predicates of a component have two columns of one kind, and in every recursive rule the atoms are a *chain* that leads from the first argument of the head to the second, each to the next by one
-variable, its rounds need no joins and no sorting. They run on the host, whatever the device is. To begin with them means to number the constants of all that the rules read and to put it into lists, which a join over a sorted table does
-not do. So the component begins with joins, and goes over between two rounds as soon as its inferences so far, and a thirty-second of the rows read for each round, are as many as the rows read. A small recursion over a large table ends before that. The rows of each predicate lie in lists by the first constant, and by the second one where a
+variable, its rounds need no joins and no sorting. They run on the host, whatever the device is. To begin with them has a price: the constants of all that the rules read and of all rows held are numbered and put into lists,
+which takes some 50 ns a row. After that a round takes about as much for each new row, and next to nothing for a row that is found again. Joins take next to nothing to begin with, but time for each inference, and in each round often for all that the rules read.
+So the component begins with joins, and from the second round on the engine looks at how long they take. What a round took beyond 50 ns for each new row is lost. The joins are left when half of the price is lost, or an eighth of it in one round
+(`Lost` in `datalog.rs`). A recursion that finds few rows twice ends with joins therefore, above all on a graphics card, whose joins are fast, and so does a small one over a large table. The joins are also left, and the round begins again, when one of them would have
+more than eight pairs for each row read or held (`join_most`), or when the device has no memory for the round. Which round that is may differ from run to run; the rows, the rounds and the inferences do not. The rows of each predicate lie in lists by the first constant, and by the second one where a
 chain is gone through that way; what the last round added stands at the end of each list. A round takes each rule once for each of its atoms on the component:
 
 - *Backwards.* From the last round's rows of this atom the chain is gone back to the first argument of the head. What is found, this constant and the place where the chain goes on, is put into buckets by the constant.
@@ -646,7 +650,7 @@ the longer table between two rows of the shorter one as they lie.
 
 Some primitives have a definition of their own in the trait, for a device that has
 nothing better: `merge` puts the two tables together and sorts them (`assemble`, `sort`, `gather`), `join_ascending`
-is `join`, and `fresh` is `unique` and one `difference` after the other, the rows that are left gathered after each. `cpu` and `cores`
+is `join`, `join_most` is one of the two and a look at the number, and `fresh` is `unique` and one `difference` after the other, the rows that are left gathered after each. `cpu` and `cores`
 take the last two as they are.
 
 The same kernels exist in Rust, one for one. The `host` device runs them on the calling

@@ -18,6 +18,7 @@ use crate::CUDA_DEVICES as LABELS;
 use crate::dynamic::Library;
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use streamlog_delta::TOO_LARGE;
 use streamlog_delta::kernels::{self, Kernel};
 use streamlog_delta::parallel::{Launch, Launcher};
 
@@ -27,6 +28,8 @@ type Handle = *mut c_void;
 type DevicePtr = u64;
 
 const SUCCESS: c_int = 0;
+/// `CUDA_ERROR_OUT_OF_MEMORY`.
+const OUT_OF_MEMORY: c_int = 2;
 /// The threads of one block.
 const BLOCK: usize = 256;
 
@@ -368,7 +371,10 @@ impl Launcher for Cuda {
         let _current = Current::enter(&self.0)?;
         let mut raw: DevicePtr = 0;
         // SAFETY: the context is current; the address is written to `raw`.
-        ok("cuMemAlloc", unsafe { (self.0.api.mem_alloc)(&mut raw, bytes) })?;
+        match unsafe { (self.0.api.mem_alloc)(&mut raw, bytes) } {
+            OUT_OF_MEMORY => return Err(format!("CUDA: a buffer of {} MiB is {TOO_LARGE}", bytes >> 20)),
+            status => ok("cuMemAlloc", status)?,
+        }
         Ok(CudaBuffer { raw, len, owner: self.0.clone() })
     }
 

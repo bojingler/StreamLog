@@ -14,6 +14,7 @@
 //! The rounds, the rows that each adds, and the inferences are those of the joins. Inferences are counted by the lengths of the lists: what is
 //! passed by because it has been seen counts, as the joins would meet it.
 
+use crate::lists::{Block, Lists};
 use crate::matrix::List;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -48,7 +49,7 @@ impl Fixed {
 /// The rows of a predicate by one of its columns.
 #[derive(Default)]
 struct Rows {
-    lists: Vec<Vec<u32>>,
+    lists: Lists,
     /// Where the rows begin in each list that the last round added.
     from: Vec<u32>,
     /// The lists that have such rows.
@@ -57,13 +58,13 @@ struct Rows {
 
 impl Rows {
     fn new_ones(&self, i: usize) -> &[u32] {
-        &self.lists[i][self.from[i] as usize..]
+        &self.lists.get(i)[self.from[i] as usize..]
     }
 
     /// What was added is not new any more.
     fn settle(&mut self) {
         for i in std::mem::take(&mut self.fresh) {
-            self.from[i as usize] = self.lists[i as usize].len() as u32;
+            self.from[i as usize] = self.lists.get(i as usize).len() as u32;
         }
     }
 }
@@ -155,24 +156,33 @@ impl<'a> Chains<'a> {
         }
         let by = |all: &List, new: &List| {
             let mut from = vec![0; n];
-            let mut list = |i: usize| {
-                let (all, new) = (all.slice(i), new.slice(i));
-                if new.len() == all.len() {
-                    return all.to_vec();
+            let size = Lists::in_each(n);
+            let block = |(k, from): (usize, &mut [u32])| {
+                let mut block = Block::default();
+                for (i, from) in (k * size..).zip(from) {
+                    let (all, new) = (all.slice(i), new.slice(i));
+                    if new.len() == all.len() {
+                        block.add(all.iter().copied());
+                        continue;
+                    }
+                    // Both ascend: the others first.
+                    let mut left = new.iter().peekable();
+                    let mut list: Vec<u32> = Vec::with_capacity(all.len());
+                    list.extend(all.iter().filter(|z| left.next_if_eq(z).is_none()));
+                    *from = list.len() as u32;
+                    list.extend(new);
+                    block.add(list.into_iter());
                 }
-                // Both ascend: the others first.
-                let (mut list, mut left) = (Vec::with_capacity(all.len()), new.iter().peekable());
-                list.extend(all.iter().filter(|z| left.next_if_eq(z).is_none()));
-                from[i] = list.len() as u32;
-                list.extend(new);
-                list
+                block
             };
-            let lists = (0..n).map(&mut list).collect();
-            Rows {
-                lists,
-                from,
-                fresh: (0..n as u32).filter(|i| !new.slice(*i as usize).is_empty()).collect(),
-            }
+            // Each thread makes some of the blocks.
+            let some = n.div_ceil(size).div_ceil(parts_for(n + all.len())).max(1);
+            let blocks = at_once(from.chunks_mut(some * size).enumerate(), |(part, from)| {
+                (part * some..).zip(from.chunks_mut(size)).map(block).collect::<Vec<Block>>()
+            });
+            let blocks = blocks.into_iter().flatten().collect();
+            let fresh = (0..n as u32).filter(|i| !new.slice(*i as usize).is_empty()).collect();
+            Rows { lists: Lists::of(n, blocks), from, fresh }
         };
         let exchanged = |list: &List| {
             let pairs = (0..n).flat_map(|i| list.row(i).map(move |j| (j, i)));
@@ -193,7 +203,7 @@ impl<'a> Chains<'a> {
             Link::Fixed { relation, back } => {
                 self.fixed[relation].0[usize::from(back != turned)].slice(i as usize)
             }
-            Link::Own { pred, back } => &self.rows[pred][usize::from(back != turned)].lists[i as usize],
+            Link::Own { pred, back } => self.rows[pred][usize::from(back != turned)].lists.get(i as usize),
         }
     }
 
@@ -323,7 +333,7 @@ impl<'a> Chains<'a> {
             if so_far.are_enough() {
                 return;
             }
-            let there = &self.rows[head][0].lists[x as usize];
+            let there = self.rows[head][0].lists.get(x as usize);
             for z in there {
                 mark(&mut scratch.known, *z);
             }
@@ -394,7 +404,8 @@ impl<'a> Chains<'a> {
             return None;
         }
         let parts = uneven_parts_for(inferences as usize);
-        let size = self.n.div_ceil(parts).max(1);
+        // Whole blocks of lists, each for one thread.
+        let size = self.n.div_ceil(parts).max(1).next_multiple_of(Lists::in_each(self.n));
         let back = |(number, part): (u32, &[u32])| {
             (self.rules[of(number).rule].head, self.backwards(of(number), number, part, size))
         };
@@ -437,8 +448,7 @@ impl<'a> Chains<'a> {
         heavy: &dyn Fn(u64) -> bool,
         told: &mut dyn FnMut(Round),
     ) -> Result<bool, ()> {
-        let mut held: Vec<usize> =
-            self.rows.iter().map(|[rows, _]| rows.lists.iter().map(Vec::len).sum()).collect();
+        let mut held: Vec<usize> = self.rows.iter().map(|[rows, _]| rows.lists.count()).collect();
         loop {
             // One more than there may be is enough to know that there are too many.
             let rows = most.saturating_add(1).saturating_mul(held.len()).saturating_sub(held.iter().sum());
@@ -458,8 +468,16 @@ impl<'a> Chains<'a> {
     /// The rows that the last round added to each predicate, as [`Chains::tables`].
     pub fn added_tables(&self, constants: &[u32]) -> Vec<Vec<u32>> {
         let of = |[rows, _]: &[Rows; 2]| {
-            let lists = (0..self.n).map(|i| rows.new_ones(i).to_vec()).collect();
-            self.table(lists, constants)
+            let block = |some: &[u32]| {
+                let mut block = Block::default();
+                some.iter().for_each(|i| block.add(rows.new_ones(*i as usize).iter().copied()));
+                block
+            };
+            let numbers: Vec<u32> = (0..self.n as u32).collect();
+            self.table(
+                Lists::of(self.n, numbers.chunks(Lists::in_each(self.n)).map(block).collect()),
+                constants,
+            )
         };
         self.rows.iter().map(of).collect()
     }
@@ -470,42 +488,43 @@ impl<'a> Chains<'a> {
         rows.into_iter().map(|[rows, _]| self.table(rows.lists, constants)).collect()
     }
 
-    fn table(&self, mut lists: Vec<Vec<u32>>, constants: &[u32]) -> Vec<u32> {
-        {
-            let count: usize = lists.iter().map(Vec::len).sum();
-            let size = self.n.div_ceil(uneven_parts_for(count)).max(1);
-            at_once(lists.chunks_mut(size), |lists| lists.iter_mut().for_each(|list| list.sort_unstable()));
-            let mut table = vec![0; 3 * count];
-            let (mut firsts, mut seconds) = table[count..].split_at_mut(count);
-            let mut parts = Vec::new();
-            for (k, lists) in lists.chunks(size).enumerate() {
-                let rows = lists.iter().map(Vec::len).sum();
-                let (first, second);
-                (first, firsts) = std::mem::take(&mut firsts).split_at_mut(rows);
-                (second, seconds) = std::mem::take(&mut seconds).split_at_mut(rows);
-                parts.push((k * size, lists, first, second));
-            }
-            at_once(parts, |(start, lists, first, second)| {
-                let mut at = 0;
-                for (list, x) in lists.iter().zip(&constants[start..]) {
-                    first[at..at + list.len()].fill(*x);
-                    second[at..].iter_mut().zip(list).for_each(|(place, z)| *place = constants[*z as usize]);
-                    at += list.len();
-                }
-            });
-            table
+    fn table(&self, mut lists: Lists, constants: &[u32]) -> Vec<u32> {
+        let count = lists.count();
+        let some = lists.blocks.len().div_ceil(uneven_parts_for(count)).max(1);
+        at_once(lists.blocks.chunks_mut(some), |blocks| blocks.iter_mut().for_each(Block::sort));
+        let mut table = vec![0; 3 * count];
+        let (mut firsts, mut seconds) = table[count..].split_at_mut(count);
+        let mut parts = Vec::new();
+        let size = some * Lists::in_each(self.n);
+        for (k, blocks) in lists.blocks.chunks(some).enumerate() {
+            let rows = blocks.iter().map(Block::count).sum();
+            let (first, second);
+            (first, firsts) = std::mem::take(&mut firsts).split_at_mut(rows);
+            (second, seconds) = std::mem::take(&mut seconds).split_at_mut(rows);
+            parts.push((k * size, blocks, first, second));
         }
+        at_once(parts, |(start, blocks, first, second)| {
+            let mut at = 0;
+            for (list, x) in blocks.iter().flat_map(Block::each).zip(&constants[start..]) {
+                first[at..at + list.len()].fill(*x);
+                second[at..].iter_mut().zip(list).for_each(|(place, z)| *place = constants[*z as usize]);
+                at += list.len();
+            }
+        });
+        table
     }
 }
 
-/// Puts the new rows at the end of the lists by the first column. The blocks have `size` lists each.
+/// Puts the new rows at the end of the lists by the first column. Each part of them is for so many blocks of lists.
 fn append(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
-    let work = rows.lists.chunks_mut(size).zip(new).enumerate();
-    let each = |(block, (lists, (firsts, seconds))): (usize, (&mut [Vec<u32>], &New))| {
+    let each_block = Lists::in_each(rows.from.len());
+    let work = rows.lists.blocks.chunks_mut(size / each_block).zip(new).enumerate();
+    let each = |(part, (blocks, (firsts, seconds))): (usize, (&mut [Block], &New))| {
         let mut rest = &seconds[..];
         for (x, count) in firsts {
             let (of_one, others) = rest.split_at(*count as usize);
-            lists[*x as usize - block * size].extend_from_slice(of_one);
+            let i = *x as usize - part * size;
+            blocks[i / each_block].extend(i % each_block, of_one.iter().copied());
             rest = others;
         }
     };
@@ -519,9 +538,10 @@ fn append(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
 
 /// The same by the second column.
 fn append_exchanged(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
-    let blocks = rows.lists.len().div_ceil(size);
+    let each_block = Lists::in_each(rows.from.len());
+    let parts = rows.from.len().div_ceil(size);
     let sort = |(firsts, seconds): &New| {
-        let mut buckets: Vec<Vec<(u32, u32)>> = vec![Vec::new(); blocks];
+        let mut buckets: Vec<Vec<(u32, u32)>> = vec![Vec::new(); parts];
         let mut rest = &seconds[..];
         for (x, count) in firsts {
             let (of_one, others) = rest.split_at(*count as usize);
@@ -533,15 +553,16 @@ fn append_exchanged(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
     let buckets: Vec<Vec<Vec<(u32, u32)>>> =
         if alone { new.iter().map(sort).collect() } else { at_once(new, sort) };
     let from = &rows.from;
-    let work = rows.lists.chunks_mut(size).enumerate();
-    let each = |(block, lists): (usize, &mut [Vec<u32>])| {
+    let work = rows.lists.blocks.chunks_mut(size / each_block).enumerate();
+    let each = |(part, blocks): (usize, &mut [Block])| {
         let mut fresh = Vec::new();
-        for (z, x) in buckets.iter().flat_map(|buckets| &buckets[block]) {
-            let list = &mut lists[*z as usize - block * size];
-            if list.len() == from[*z as usize] as usize {
+        for (z, x) in buckets.iter().flat_map(|buckets| &buckets[part]) {
+            let i = *z as usize - part * size;
+            let (block, i) = (&mut blocks[i / each_block], i % each_block);
+            if block.get(i).len() == from[*z as usize] as usize {
                 fresh.push(*z);
             }
-            list.push(*x);
+            block.extend(i, std::iter::once(*x));
         }
         fresh
     };

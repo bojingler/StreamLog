@@ -206,6 +206,17 @@ fn primitives_once<D: Device>(d: &D, seed: u64, most: usize) -> Result<(), Strin
     }
     same("join_ascending, left rows", seed, &left, &d.download(&dl, total)?)?;
     same("join_ascending, right rows", seed, &right, &d.download(&dr, total)?)?;
+    // As many pairs as may be, and one more.
+    match d.join_most((&up(&a)?, n), (&up(&b)?, m), cols, true, total)? {
+        Some((dl, dr, found)) if found == total => {
+            same("join_most, left rows", seed, &left, &d.download(&dl, total)?)?;
+            same("join_most, right rows", seed, &right, &d.download(&dr, total)?)?;
+        }
+        _ => return Err(format!("join_most (seed {seed}): not the {total} pairs that `cpu` has")),
+    }
+    if total > 0 && d.join_most((&up(&a)?, n), (&up(&b)?, m), cols, true, total - 1)?.is_some() {
+        return Err(format!("join_most (seed {seed}): {total} pairs are more than {}", total - 1));
+    }
 
     // difference
     let cols = 1 + rng.below(3);
