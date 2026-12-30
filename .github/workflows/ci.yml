@@ -89,7 +89,7 @@ jobs:
   loom:
     name: Model check of the wake protocol
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -101,6 +101,12 @@ jobs:
           RUSTFLAGS: --cfg loom
           CARGO_TARGET_DIR: target/loom
         run: cargo test --release -p streamlog-pim --lib model
+      # Few tests have sets as large as those that are kept in pieces. Here nearly every set that a program changes is.
+      - name: Sets in small pieces
+        env:
+          RUSTFLAGS: --cfg small_pieces
+          CARGO_TARGET_DIR: target/small
+        run: cargo test --release -p streamlog-core -p streamlog-delta -p streamlog-pim
 
   proofs:
     name: Lean proofs

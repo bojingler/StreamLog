@@ -120,16 +120,16 @@ impl Printer {
             Term::Asc(b) => format!("({} : {})", self.term(&b.0), ty(&b.1)),
             Term::Str(s) => streamlog_core::quoted(s),
             Term::Ctor(c, args) if args.is_empty() => c.name.to_string(),
-            Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(args)),
+            Term::Ctor(c, args) => format!("{}({})", c.name, self.terms(&args[..])),
             Term::Name(n) => self.name(n),
             Term::End(n, p) => format!("{}{}", self.name(n), p.mark()),
             Term::Set(elems) => format!("{{{}}}", self.terms(elems)),
-            Term::Tup(args) => format!("tup({})", self.terms(args)),
+            Term::Tup(args) => format!("tup({})", self.terms(&args[..])),
         }
     }
 
-    fn terms(&mut self, ts: &[Term]) -> String {
-        ts.iter().map(|t| self.term(t)).collect::<Vec<_>>().join(", ")
+    fn terms<'a>(&mut self, ts: impl IntoIterator<Item = &'a Term>) -> String {
+        ts.into_iter().map(|t| self.term(t)).collect::<Vec<_>>().join(", ")
     }
 
     fn query(&mut self, q: &Query) -> String {

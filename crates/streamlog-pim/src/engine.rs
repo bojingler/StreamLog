@@ -660,8 +660,8 @@ impl Search {
                     let elements = elements(code, store, set).unwrap_or_default();
                     let mark = store.trail.len();
                     let mut i = first;
-                    while i < elements.len() {
-                        if store.unify_value(code, out, &elements[i]) {
+                    while let Some(element) = elements.get(i) {
+                        if store.unify_value(code, out, element) {
                             break;
                         }
                         store.undo_to(mark);

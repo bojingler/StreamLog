@@ -18,14 +18,14 @@
 
 use crate::datalog::Rules;
 use crate::demand::{facts, lock};
-use crate::elements::{Difference, Elements, difference};
+use crate::elements::Elements;
 use crate::engine::Instance;
 use crate::live::{Change, Live, closures};
 use crate::request::{Answer, Arg, Request};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, TryLockError, Weak};
-use streamlog_core::{Elems, Symbol, Term};
+use std::sync::{Arc, Mutex, TryLockError};
+use streamlog_core::{Difference, Elems, Symbol, Term, WeakElems, difference};
 
 /// Whether an engine follows the sets that a predicate is asked about. The answers are the same.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,7 +180,7 @@ struct Line {
     cost: Cost,
     now: Cost,
     /// Sets before the last ones.
-    recent: Vec<Vec<Weak<Vec<Term>>>>,
+    recent: Vec<Vec<WeakElems>>,
     turn: u64,
     /// One for each way of asking.
     followed: Vec<Followed>,
@@ -401,19 +401,19 @@ impl Line {
 
     /// Whether the program still has the last sets.
     fn is_held(&self) -> bool {
-        sets(&self.last).is_some_and(|sets| sets.iter().all(|set| Arc::strong_count(set) > 1))
+        sets(&self.last).is_some_and(|sets| sets.iter().all(|set| set.has_other_owners()))
     }
 
     /// Whether these are its last sets.
     fn has(&self, inst: &Instance) -> bool {
         let (last, sets) = (sets(&self.last), sets(inst));
-        last.zip(sets).is_some_and(|(last, sets)| last.iter().zip(&sets).all(|(a, b)| Arc::ptr_eq(a, b)))
+        last.zip(sets).is_some_and(|(last, sets)| last.iter().zip(&sets).all(|(a, b)| a.same(b)))
     }
 
     /// Whether these are among the sets before.
     fn had(&self, inst: &Instance) -> bool {
         let Some(sets) = sets(inst) else { return false };
-        let same = |a: &Weak<Vec<Term>>, b: &&Elems| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b));
+        let same = |a: &WeakElems, b: &&Elems| a.is_of(b);
         !self.has(inst) && self.recent.iter().any(|old| old.iter().zip(&sets).all(|(a, b)| same(a, b)))
     }
 
@@ -440,9 +440,9 @@ impl Line {
     ) {
         let last = std::mem::replace(&mut self.last, inst.clone());
         // Those that the program holds: of the others not even the memory is to stay.
-        self.recent.retain(|sets| sets.iter().all(|set| set.strong_count() > 0));
+        self.recent.retain(|sets| sets.iter().all(WeakElems::is_held));
         self.recent.truncate(RECENT - 1);
-        self.recent.insert(0, sets(&last).into_iter().flatten().map(Arc::downgrade).collect());
+        self.recent.insert(0, sets(&last).into_iter().flatten().map(Elems::downgrade).collect());
         self.heavy = if self.too_many { self.heavy + 1 } else { 0 };
         if self.now.nanoseconds > 0 {
             self.cost = std::mem::take(&mut self.now);
@@ -533,7 +533,7 @@ impl Line {
             let sets = sets(&self.last)?;
             // A clause reads no other sets than those passed to it (§3.6).
             let tables = made.sets.into_iter().map(|(name, elements)| {
-                let set = sets.iter().position(|set| Arc::ptr_eq(set, &elements.set))?;
+                let set = sets.iter().position(|set| set.same(&elements.set))?;
                 Some(Table { name, set, elements: Elements { set: Elems::default(), ..elements } })
             });
             let tables = tables.collect::<Option<Vec<_>>>()?;

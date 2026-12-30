@@ -9,7 +9,7 @@
 //! decimal, which loses what lies beyond the last place, and so is written only when asked.
 
 use crate::data::{Format, escape, json_quote};
-use streamlog_core::{Integer, Number, Program, Term, Ty};
+use streamlog_core::{Elems, Integer, Number, Program, Term, Ty};
 
 /// How a cell of a row is written: the kind of its column.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -218,7 +218,7 @@ fn json_cell(value: &Term, kind: Cell, layout: Layout, out: &mut String) -> Resu
     Ok(())
 }
 
-fn elements(value: &Term) -> Result<&[Term], String> {
+fn elements(value: &Term) -> Result<&Elems, String> {
     match value {
         Term::Set(items) => Ok(items),
         Term::Asc(a) => elements(&a.0),

@@ -3,7 +3,7 @@
 use crate::Integer;
 use crate::ids::{Name, Symbol, Var};
 use crate::rat::{Number, Rational};
-use crate::sets::Elems;
+use crate::sets::{self, Elems, beside};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -421,9 +421,12 @@ impl Term {
 
     /// Builds the canonical set value of the given elements (§1.3).
     pub fn set(mut elems: Vec<Term>) -> Term {
-        elems.sort_by(canon_cmp);
-        elems.dedup();
-        Term::Set(Arc::from(elems))
+        // The answers of a query mostly are in order already: one look at each says so.
+        if !elems.is_sorted_by(|a, b| canon_cmp(a, b) == Ordering::Less) {
+            elems.sort_by(canon_cmp);
+            elems.dedup();
+        }
+        Term::Set(elems.into())
     }
 
     pub fn constant(name: &str, idx: u32) -> Term {
@@ -477,7 +480,7 @@ impl Term {
                 Term::Name(_) | Term::End(..) => f(t),
                 Term::Asc(b) => stack.push(&b.0),
                 t if !parts.enter(t) => {}
-                t => stack.extend(t.subterms().iter().rev().filter(|u| u.has_names())),
+                t => stack.extend(t.args().iter().rev().filter(|u| u.has_names())),
             }
         }
     }
@@ -531,12 +534,33 @@ impl Term {
 
     /// The arguments of a constructor application or a tuple, the elements of a set value,
     /// and nothing for any other term.
-    pub fn subterms(&self) -> &[Term] {
+    pub fn subterms(&self) -> sets::Terms<'_> {
+        match self {
+            Term::Set(elems) => elems.iter(),
+            other => other.args().into(),
+        }
+    }
+
+    /// The arguments of a constructor application or a tuple, and nothing for any other term, a set value among them.
+    fn args(&self) -> &[Term] {
         match self {
             Term::Ctor(_, args) | Term::Tup(args) => &args[..],
-            Term::Set(elems) => &elems[..],
             Term::Asc(b) => std::slice::from_ref(&b.0),
-            Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => &[],
+            Term::Var(_)
+            | Term::Int(_)
+            | Term::Rat(_)
+            | Term::Str(_)
+            | Term::Name(_)
+            | Term::End(..)
+            | Term::Set(_) => &[],
+        }
+    }
+
+    /// Where the subterms are in memory. It tells two terms that have some apart, unless they share them.
+    pub fn place(&self) -> usize {
+        match self {
+            Term::Set(elems) => elems.address(),
+            other => other.args().as_ptr() as usize,
         }
     }
 
@@ -557,7 +581,7 @@ impl Term {
                 Term::Var(x) if !f(x) => return false,
                 Term::Var(_) => {}
                 t if !parts.enter(t) => {}
-                t => stack.extend(t.subterms().iter().rev().filter(|u| u.has_vars())),
+                t => stack.extend(t.args().iter().rev().filter(|u| u.has_vars())),
             }
         }
         true
@@ -573,14 +597,12 @@ impl Term {
         if f(self) {
             return true;
         }
-        let below: &[Term] = match self {
-            Term::Ctor(_, args) | Term::Tup(args) => &args[..],
-            Term::Set(elems) if into_sets => &elems[..],
-            Term::Asc(b) => std::slice::from_ref(&b.0),
+        let mut parts = Parts::default();
+        let mut stack: Vec<&Term> = match self {
+            Term::Ctor(..) | Term::Tup(_) | Term::Asc(_) => self.args().iter().rev().collect(),
+            Term::Set(elems) if into_sets => elems.iter().rev().collect(),
             _ => return false,
         };
-        let mut parts = Parts::default();
-        let mut stack: Vec<&Term> = below.iter().rev().collect();
         while let Some(t) = stack.pop() {
             if f(t) {
                 return true;
@@ -588,7 +610,9 @@ impl Term {
             match t {
                 t if !parts.enter(t) => {}
                 Term::Ctor(_, args) | Term::Tup(args) => stack.extend(args.iter().rev()),
-                Term::Set(elems) if into_sets => stack.extend(elems.iter().rev()),
+                Term::Set(elems) if into_sets => {
+                    parts.enter_set(elems, || (), |piece| stack.extend(piece.iter().rev()))
+                }
                 Term::Asc(b) => stack.push(&b.0),
                 _ => {}
             }
@@ -689,12 +713,12 @@ impl Term {
     fn has_other_owners(&self) -> bool {
         match self {
             Term::Ctor(_, args) | Term::Tup(args) => args.has_other_owners(),
-            Term::Set(elems) => Arc::strong_count(elems) > 1,
+            Term::Set(elems) => elems.has_other_owners(),
             _ => false,
         }
     }
 
-    fn is_compound(&self) -> bool {
+    pub(crate) fn is_compound(&self) -> bool {
         match self {
             Term::Ctor(_, args) | Term::Tup(args) => !args.is_empty(),
             Term::Set(elems) => !elems.is_empty(),
@@ -707,8 +731,15 @@ impl Term {
 
     /// Whether dropping the term goes further down than to its subterms.
     fn is_deep(&self) -> bool {
-        // In this order: of a large set that somebody else has, too, no element is looked at.
-        !self.has_other_owners() && self.subterms().iter().any(Term::is_compound)
+        match self {
+            // In this order: of arguments that another term has, too, none is looked at.
+            Term::Ctor(_, args) | Term::Tup(args) => {
+                !args.has_other_owners() && args.iter().any(Term::is_compound)
+            }
+            Term::Set(elems) => elems.any_unshared(Term::is_compound),
+            Term::Asc(b) => b.0.is_compound(),
+            _ => false,
+        }
     }
 
     /// The position of the variant in the declaration, which a derived `Ord` compares first.
@@ -758,7 +789,7 @@ impl Drop for Term {
     /// Most terms are atoms, or have only atoms below them, or somebody else has them too: then there is nothing to do here.
     #[inline]
     fn drop(&mut self) {
-        if !self.subterms().is_empty() && self.is_deep() {
+        if self.is_compound() && self.is_deep() {
             release(self);
         }
     }
@@ -773,11 +804,7 @@ fn release(t: &mut Term) {
         match t {
             // Arguments and set values shared with another term are not dropped here.
             Term::Ctor(_, args) | Term::Tup(args) => args.take_unshared(into),
-            Term::Set(elems) => {
-                if let Some(elems) = Arc::get_mut(elems) {
-                    take_deep(elems, into);
-                }
-            }
+            Term::Set(elems) => elems.unshared().for_each(|elems| take_deep(elems, into)),
             Term::Asc(b) => take_deep(std::slice::from_mut(&mut b.0), into),
             Term::Var(_) | Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Name(_) | Term::End(..) => {}
         }
@@ -811,9 +838,19 @@ impl PartialEq for Term {
             if !same {
                 return false;
             }
-            if !a.subterms().is_empty() && pairs.enter(a, b) {
-                // The first ones last, so that they are looked at first: of a list the element before the rest.
-                stack.extend(a.subterms().iter().zip(b.subterms()).rev());
+            if !a.is_compound() || !pairs.enter(a, b) {
+                continue;
+            }
+            // The first ones last, so that they are looked at first: of a list the element before the rest.
+            if let (Term::Set(xs), Term::Set(ys)) = (a, b) {
+                let shared = xs.is_cut() || ys.is_cut();
+                for (xs, ys) in beside(xs, ys).0.into_iter().rev() {
+                    if pairs.enter_beside(xs, ys, shared) {
+                        stack.extend(xs.iter().zip(ys).rev());
+                    }
+                }
+            } else {
+                stack.extend(a.args().iter().zip(b.args()).rev());
             }
         }
         true
@@ -863,7 +900,26 @@ impl<K: Hash + Eq> Parts<K> {
         if self.entered <= SHARING_AFTER || !t.has_other_owners() {
             return true;
         }
-        self.seen.get_or_insert_default().insert((t.subterms().as_ptr() as usize, question()))
+        self.seen.get_or_insert_default().insert((t.place(), question()))
+    }
+
+    /// Hands the elements of a set to `each`, a piece at a time, the last one first; but none that another set has too and that was handed over
+    /// before with this question.
+    pub fn enter_set<'a>(
+        &mut self,
+        set: &'a Elems,
+        question: impl Fn() -> K,
+        mut each: impl FnMut(&'a [Term]),
+    ) {
+        for piece in set.stretches().rev() {
+            self.entered += usize::from(set.is_cut());
+            if self.entered <= SHARING_AFTER
+                || !set.is_cut()
+                || self.seen.get_or_insert_default().insert((piece.as_ptr() as usize, question()))
+            {
+                each(piece);
+            }
+        }
     }
 }
 
@@ -886,8 +942,7 @@ impl<K: Hash + Eq> Parts<K> {
     /// back to the term of a variable that occurs twice, although nothing else owns that term.
     pub(crate) fn enter_bound(&mut self, t: &Term, question: impl FnOnce() -> K) -> bool {
         self.entered += 1;
-        self.entered <= SHARING_AFTER
-            || self.seen.get_or_insert_default().insert((t.subterms().as_ptr() as usize, question()))
+        self.entered <= SHARING_AFTER || self.seen.get_or_insert_default().insert((t.place(), question()))
     }
 }
 
@@ -899,15 +954,18 @@ impl Pairs {
     /// Whether the parts below `a` and `b` are to be compared: not if they are the same in
     /// memory, nor if they have been compared before.
     fn enter(&mut self, a: &Term, b: &Term) -> bool {
-        let (xs, ys) = (a.subterms(), b.subterms());
-        if xs.len() == ys.len() && std::ptr::eq(xs.as_ptr(), ys.as_ptr()) {
-            return false;
-        }
+        let (x, y) = (a.place(), b.place());
+        x != y && self.enter_places((x, y), || a.has_other_owners() || b.has_other_owners())
+    }
+
+    /// The same for what lies beside each other in two pieces of sets. It ends where the shorter one does, so where the two begin says all.
+    fn enter_beside(&mut self, xs: &[Term], ys: &[Term], shared: bool) -> bool {
+        self.enter_places((xs.as_ptr() as usize, ys.as_ptr() as usize), || shared)
+    }
+
+    fn enter_places(&mut self, places: (usize, usize), shared: impl FnOnce() -> bool) -> bool {
         self.entered += 1;
-        if self.entered <= SHARING_AFTER || !(a.has_other_owners() || b.has_other_owners()) {
-            return true;
-        }
-        self.seen.get_or_insert_default().insert((xs.as_ptr() as usize, ys.as_ptr() as usize))
+        self.entered <= SHARING_AFTER || !shared() || self.seen.get_or_insert_default().insert(places)
     }
 }
 
@@ -917,6 +975,30 @@ enum Step<'a> {
     /// The terms are equal if these sequences are, compared lexicographically with a proper
     /// prefix being smaller.
     Sequences(&'a [Term], &'a [Term]),
+    /// The same for the elements of two sets.
+    Sets(&'a Elems, &'a Elems),
+}
+
+/// Two sequences that are being compared, and how far.
+type Sequences<'a> = (&'a [Term], &'a [Term], usize);
+
+/// Puts the elements of two sets on the stack, piece by piece, the first ones last, and gives those. Only what comes last may be of different
+/// length: there the shorter set ends.
+#[inline(never)]
+fn sets_begin<'a>(
+    xs: &'a Elems,
+    ys: &'a Elems,
+    pairs: &mut Pairs,
+    stack: &mut Vec<Sequences<'a>>,
+) -> Sequences<'a> {
+    if let (Some(xs), Some(ys)) = (xs.whole(), ys.whole()) {
+        return (xs, ys, 0);
+    }
+    let (pieces, (left, right)) = beside(xs, ys);
+    stack.push((left, right, 0));
+    let pieces = pieces.into_iter().rev().filter(|(xs, ys)| pairs.enter_beside(xs, ys, true));
+    stack.extend(pieces.map(|(xs, ys)| (xs, ys, 0)));
+    stack.pop().unwrap_or((&[], &[], 0))
 }
 
 /// A lexicographic order on terms, without recursion: `look` compares two terms as far as
@@ -929,12 +1011,19 @@ enum Step<'a> {
 /// pairs of parts met before, are passed by ([`Pairs`]).
 fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> Step<'a>) -> Ordering {
     let mut pairs = Pairs::default();
+    let mut stack: Vec<Sequences<'a>>;
     let mut top = match look(a, b) {
         Step::Decided(order) => return order,
-        Step::Sequences(..) if !pairs.enter(a, b) => return Ordering::Equal,
-        Step::Sequences(xs, ys) => (xs, ys, 0),
+        Step::Sequences(..) | Step::Sets(..) if !pairs.enter(a, b) => return Ordering::Equal,
+        Step::Sequences(xs, ys) => {
+            stack = Vec::new();
+            (xs, ys, 0)
+        }
+        Step::Sets(xs, ys) => {
+            stack = Vec::new();
+            sets_begin(xs, ys, &mut pairs, &mut stack)
+        }
     };
-    let mut stack: Vec<(&[Term], &[Term], usize)> = Vec::new();
     loop {
         let (xs, ys, i) = top;
         if i == xs.len() || i == ys.len() {
@@ -955,8 +1044,12 @@ fn compare<'a>(a: &'a Term, b: &'a Term, look: impl Fn(&'a Term, &'a Term) -> St
             Step::Decided(other) => return other,
             // Two equal constants: nothing below them to compare.
             Step::Sequences([], []) => {}
-            Step::Sequences(..) if !pairs.enter(&xs[i], &ys[i]) => {}
+            Step::Sequences(..) | Step::Sets(..) if !pairs.enter(&xs[i], &ys[i]) => {}
             Step::Sequences(us, vs) => stack.push(std::mem::replace(&mut top, (us, vs, 0))),
+            Step::Sets(us, vs) => {
+                stack.push(top);
+                top = sets_begin(us, vs, &mut pairs, &mut stack);
+            }
         }
     }
 }
@@ -978,7 +1071,7 @@ impl Ord for Term {
                 Ordering::Equal => Step::Sequences(xs, ys),
                 other => Step::Decided(other),
             },
-            (Term::Set(xs), Term::Set(ys)) => Step::Sequences(xs, ys),
+            (Term::Set(xs), Term::Set(ys)) => Step::Sets(xs, ys),
             (Term::Tup(xs), Term::Tup(ys)) => Step::Sequences(xs, ys),
             _ => Step::Decided(a.variant().cmp(&b.variant())),
         })
@@ -1020,7 +1113,7 @@ impl Hash for Term {
             }
             let subterms = t.subterms();
             state.write_usize(subterms.len());
-            stack.extend(subterms.iter().rev());
+            stack.extend(subterms.rev());
         }
     }
 }
@@ -1041,7 +1134,7 @@ impl std::fmt::Debug for Term {
                 }
                 Piece::Term(t) => t,
             };
-            let elems = match t {
+            let elems: sets::Terms<'_> = match t {
                 Term::Var(x) => {
                     write!(f, "Var({x:?})")?;
                     continue;
@@ -1074,19 +1167,19 @@ impl std::fmt::Debug for Term {
                 }
                 Term::Ctor(c, args) => {
                     write!(f, "Ctor({c:?}, [")?;
-                    args.as_slice()
+                    args.as_slice().into()
                 }
                 Term::Set(elems) => {
                     f.write_str("Set([")?;
-                    &elems[..]
+                    elems.iter()
                 }
                 Term::Tup(args) => {
                     f.write_str("Tup([")?;
-                    args.as_slice()
+                    args.as_slice().into()
                 }
             };
             stack.push(Piece::Text("])"));
-            for (i, e) in elems.iter().enumerate().rev() {
+            for (i, e) in elems.enumerate().rev() {
                 stack.push(Piece::Term(e));
                 if i > 0 {
                     stack.push(Piece::Text(", "));
@@ -1134,7 +1227,7 @@ pub fn canon_cmp(a: &Term, b: &Term) -> Ordering {
             Ordering::Equal => Step::Sequences(xs, ys),
             other => Step::Decided(other),
         },
-        (Term::Set(xs), Term::Set(ys)) => Step::Sequences(xs, ys),
+        (Term::Set(xs), Term::Set(ys)) => Step::Sets(xs, ys),
         (Term::Tup(xs), Term::Tup(ys)) => Step::Sequences(xs, ys),
         (Term::Name(x), Term::Name(y)) => Step::Decided(x.cmp(y)),
         (Term::End(x, p), Term::End(y, q)) => Step::Decided((x, p).cmp(&(y, q))),
@@ -1156,7 +1249,7 @@ mod tests {
         let s = Term::set(vec![Term::int(2), Term::int(1), Term::int(2)]);
         assert_eq!(s, Term::set(vec![Term::int(1), Term::int(2)]));
         let Term::Set(e) = &s else { panic!() };
-        assert_eq!(e.as_ref(), &[Term::int(1), Term::int(2)]);
+        assert_eq!(e.iter().collect::<Vec<_>>(), [&Term::int(1), &Term::int(2)]);
     }
 
     #[test]

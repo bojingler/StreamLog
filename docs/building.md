@@ -65,6 +65,13 @@ the only external crate, and one that is fetched and built only for this check:
 RUSTFLAGS="--cfg loom" cargo test -p streamlog-pim --lib model
 ```
 
+A set of more than 512 elements is kept in pieces once a program has changed it, and few tests have sets as large as that. This runs all tests with pieces of
+four elements, so that nearly every set that is changed is in pieces:
+
+```
+RUSTFLAGS="--cfg small_pieces" CARGO_TARGET_DIR=target/small cargo test --workspace
+```
+
 Four crates contain `unsafe` code: `streamlog-web`, whose WebAssembly exports read and
 write the buffers the page hands them (only `src/wasm.rs`, which is built for WebAssembly
 alone), `streamlog-devices`, for the calls into Metal, OpenCL

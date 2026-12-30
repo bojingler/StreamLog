@@ -178,14 +178,14 @@ fn a_row_holds_its_last_set_alone() {
         let set = service.set(&prog);
         engine.evaluate(&[one(&set, "n001", 0)]).unwrap();
         let Term::Set(elements) = &set else { unreachable!("a set") };
-        sets.push(Arc::downgrade(elements));
+        sets.push(elements.downgrade());
     }
-    let held: Vec<usize> = sets.iter().map(|set| usize::from(set.strong_count() > 0)).collect();
+    let held: Vec<usize> = sets.iter().map(|set| usize::from(set.is_held())).collect();
     assert_eq!(held, [0, 0, 0, 0, 0, 0, 0, 1]);
     // Four rows at most: with a fifth one the one left longest ago goes.
     let others: Vec<Term> = (0..4).map(|_| Service::new(rng, 200, 300).set(&prog)).collect();
     others.iter().for_each(|set| drop(engine.evaluate(&[one(set, "n001", 0)]).unwrap()));
-    assert_eq!(sets[7].strong_count(), 0);
+    assert!(!sets[7].is_held());
 }
 
 /// A program that goes back and forth between sets that it holds: each is computed once and kept, and not corrected again and again.
@@ -248,14 +248,13 @@ fn what_is_held_is_given_back() {
         assert_eq!(engine.sets_followed(), 1);
         set
     };
-    let weak =
-        |set: &Term| if let Term::Set(set) = set { Arc::downgrade(set) } else { unreachable!("a set") };
+    let weak = |set: &Term| if let Term::Set(set) = set { set.downgrade() } else { unreachable!("a set") };
     let set = follow(&mut service);
     let last = weak(&set);
     drop(set);
-    assert!(last.strong_count() > 0);
+    assert!(last.is_held());
     engine.spare();
-    assert_eq!((engine.sets_followed(), last.strong_count()), (0, 0));
+    assert_eq!((engine.sets_followed(), last.is_held()), (0, false));
 
     let set = follow(&mut service);
     let other = arcs(&prog, &[("a".into(), "b".into())]);
@@ -269,7 +268,7 @@ fn what_is_held_is_given_back() {
     drop(set);
     ask_others();
     of_size();
-    assert_eq!((engine.sets_followed(), last.strong_count()), (0, 0));
+    assert_eq!((engine.sets_followed(), last.is_held()), (0, false));
 }
 
 /// A program that goes through many short rows of sets pays for one attempt, not for one in each.

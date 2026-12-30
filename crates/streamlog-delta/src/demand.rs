@@ -21,8 +21,8 @@
 
 use crate::engine::Instance;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use streamlog_core::{Elems, Symbol, Term};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use streamlog_core::{Elems, Symbol, Term, WeakElems};
 
 /// Whether an engine that computes instances on its device may compute a part of one. The answers are the
 /// same.
@@ -266,7 +266,7 @@ struct Known<S, F> {
 type Address = (Symbol, Vec<usize>);
 
 struct Share<S, F> {
-    sets: Vec<Weak<Vec<Term>>>,
+    sets: Vec<WeakElems>,
     facts: usize,
     parts: Shared<Parts<S, F>>,
 }
@@ -307,12 +307,12 @@ pub(crate) fn facts(inst: &Instance) -> usize {
 }
 
 /// An instance as somebody remembers it who does not hold its sets.
-pub(crate) struct Remembered(Symbol, Vec<Weak<Vec<Term>>>);
+pub(crate) struct Remembered(Symbol, Vec<WeakElems>);
 
 impl Remembered {
     /// `None` if one of the values of the instance is no set.
     pub fn of(inst: &Instance) -> Option<Remembered> {
-        Some(Remembered(inst.0.clone(), sets(inst)?.into_iter().map(Arc::downgrade).collect()))
+        Some(Remembered(inst.0.clone(), sets(inst)?.into_iter().map(Elems::downgrade).collect()))
     }
 
     /// The instance, if its sets are still there.
@@ -323,7 +323,7 @@ impl Remembered {
 }
 
 fn address(p: &Symbol, sets: &[&Elems]) -> Address {
-    (p.clone(), sets.iter().map(|set| Arc::as_ptr(set).cast::<Term>().addr()).collect())
+    (p.clone(), sets.iter().map(|set| set.address()).collect())
 }
 
 impl<S: Clone, F: Clone> Known<S, F> {
@@ -369,13 +369,13 @@ impl<S: Clone, F: Clone> Shares<S, F> {
         if let Some(share) = known.shares.get(&key) {
             return Some((share.parts.clone(), facts));
         }
-        let held = |share: &Share<S, F>| share.sets.iter().all(|set| set.strong_count() > 0);
+        let held = |share: &Share<S, F>| share.sets.iter().all(WeakElems::is_held);
         let gone: Vec<Address> =
             known.shares.iter().filter(|(_, share)| !held(share)).map(|(key, _)| key.clone()).collect();
         let gone: Vec<Option<Share<S, F>>> = gone.iter().map(|key| known.take(key)).collect();
         let parts = if expect { known.begin(&key, facts) } else { Parts::default() };
         let parts = Arc::new(Mutex::new(parts));
-        let sets = sets.into_iter().map(Arc::downgrade).collect();
+        let sets = sets.into_iter().map(Elems::downgrade).collect();
         known.shares.insert(key, Share { sets, facts, parts: parts.clone() });
         drop(known);
         // They may be large: not under the lock.

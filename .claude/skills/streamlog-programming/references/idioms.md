@@ -221,8 +221,8 @@ main :- S = all(X : between(1, 5, X)), range ! S,
 predicate `main_all1`, and `N * N` is computed by a `once` before the `if`. A partial
 operation in a condition fails the condition rather than the task: with `D = 0`,
 `if X div D > 0 then … else …` takes the `else`. A set written in a program holds values
-only, so `{X}` is rejected; `set::insert(X, {}, S)` builds it. To build a large set one element after the other is cheap as long as each version is read once, by the next
-`set::insert`; a version that is read again (kept in a term, sent, passed to two goals) is copied.
+only, so `{X}` is rejected; `set::insert(X, {}, S)` builds it. To build a large set one element after the other is cheap: if each version is read once, by the next
+`set::insert`, nothing is copied, and a version that is read again (kept in a term, sent, passed to two goals) shares with the next one all but some hundred elements.
 
 ## 9. Generic predicates, folds over a set, and rationals
 

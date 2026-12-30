@@ -16,6 +16,18 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.15`
+
+**A change of a large set copies a small part of it, also if somebody else holds the set.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **Sets share what they have in common.** Since `1.0.0-beta.14` a set that nobody reads any more becomes the next one. But a set that is asked about is held by the bulk engine, which compares it with
+  the next one, and one that another task or a message has is held too, and so is one that a procedure passes to a predicate: it was copied whole. Now a set of more than 512 elements is cut into pieces of some hundred when it is changed for the first time, and
+  a change makes one of them anew. To compare two such sets the engine passes by the pieces that both have. How a set is cut shows nowhere: not in its order, nor in its text, nor in what it is equal to.
+- **An answer is put in order as numbers**, and not sorted again when it becomes a set. That was most of what was left of a round in which the engine corrects its relations.
+- In the crate `streamlog-core` the elements of a set are a type of their own, `Elems`, and no slice any more: `iter`, `get`, `find` and `stretches` read them. `Term::subterms` gives an iterator.
+
 ## [1.0.0-beta.14] - 2026-12-30
 
 The ninth published beta. **It mends bulk queries that could miss rows where a rule names a number beyond 32 bits**, since `0.3.0` (*Fixed*). If your programs have such rules, use this version

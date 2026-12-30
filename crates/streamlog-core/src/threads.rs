@@ -106,6 +106,15 @@ pub fn in_parts<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &[T]) -> R + Sy
     at_once(items.chunks(size).enumerate(), |(k, part)| f(k * size, part))
 }
 
+/// As [`in_parts`], for items that lie in several stretches of about the same length: each part gets some of them.
+pub fn in_parts_of<T: Sync, R: Send>(stretches: &[&[T]], f: impl Fn(&[&[T]]) -> R + Sync) -> Vec<R> {
+    if let [whole] = stretches {
+        return in_parts(whole, |_, part| f(&[part]));
+    }
+    let items = stretches.iter().map(|stretch| stretch.len()).sum();
+    at_once(stretches.chunks(stretches.len().div_ceil(parts_for(items)).max(1)), f)
+}
+
 /// As [`in_parts`], for items to be written.
 pub fn fill_parts<T: Send, R: Send>(items: &mut [T], f: impl Fn(usize, &mut [T]) -> R + Sync) -> Vec<R> {
     let size = items.len().div_ceil(parts_for(items.len())).max(1);
@@ -143,6 +152,12 @@ mod tests {
         let parts = in_parts(&items, |start, part| (start, part.to_vec()));
         assert!(parts.iter().all(|(start, part)| part.first() == Some(start)));
         assert!(parts.into_iter().flat_map(|(_, part)| part).eq(items.iter().copied()));
+        // In one stretch, in some, and in more than there are threads.
+        for size in [items.len(), 70_000, 300] {
+            let stretches: Vec<&[usize]> = items.chunks(size).collect();
+            let parts = in_parts_of(&stretches, |part| part.concat());
+            assert!(parts.into_iter().flatten().eq(items.iter().copied()), "stretches of {size}");
+        }
         let mut written = vec![0; items.len()];
         fill_parts(&mut written, |start, piece| {
             piece.iter_mut().enumerate().for_each(|(i, out)| *out = start + i);

@@ -4,6 +4,7 @@ use crate::ids::{Name, Symbol, Var};
 use crate::notation::{self, Cmp};
 use crate::proc::{Action, Actual, Aggregate, AllKind, Cap, Goal, Proc, Query};
 use crate::program::{Include, PredKind, Program, WrittenBody, WrittenClause};
+use crate::sets;
 use crate::term::{Mode, Msg, ParamTy, Term, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
@@ -186,8 +187,8 @@ impl Printer {
             Text(&'static str),
             Owned(String),
         }
-        fn push_all<'a>(stack: &mut Vec<Piece<'a>>, ts: &'a [Term], sep: &'static str) {
-            for (i, t) in ts.iter().enumerate().rev() {
+        fn push_all<'a>(stack: &mut Vec<Piece<'a>>, ts: sets::Terms<'a>, sep: &'static str) {
+            for (i, t) in ts.enumerate().rev() {
                 stack.push(Piece::Term(t));
                 if i > 0 {
                     stack.push(Piece::Text(sep));
@@ -196,7 +197,7 @@ impl Printer {
         }
         let mut out = String::new();
         let mut stack = Vec::new();
-        push_all(&mut stack, ts, sep);
+        push_all(&mut stack, ts.into(), sep);
         while let Some(piece) = stack.pop() {
             let t = match piece {
                 Piece::Text(s) => {
@@ -292,10 +293,10 @@ impl Printer {
                     if args.is_empty() {
                         continue;
                     }
-                    ("(", ")", args.as_slice())
+                    ("(", ")", t.subterms())
                 }
-                Term::Set(elems) => ("{", "}", &elems[..]),
-                Term::Tup(args) => ("tup(", ")", args.as_slice()),
+                Term::Set(_) => ("{", "}", t.subterms()),
+                Term::Tup(_) => ("tup(", ")", t.subterms()),
             };
             out.push_str(open);
             stack.push(Piece::Text(close));

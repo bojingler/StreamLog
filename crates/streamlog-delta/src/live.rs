@@ -1428,17 +1428,17 @@ impl Live {
         if width == 0 {
             return Answer::ascending(if any { vec![Vec::new()] } else { Vec::new() });
         }
-        let mut rows: Vec<&[u32]> = found.chunks_exact(width).collect();
-        rows.sort_unstable();
-        rows.dedup();
+        let rows = in_order(found, width);
+        let n = rows.len() / width;
         let term = |rank: &u32| constants.terms[constants.order[*rank as usize] as usize].clone();
-        if rows.len() * 8 < constants.terms.len() {
-            return Answer::ascending(rows.into_iter().map(|row| row.iter().map(term).collect()).collect());
+        if n * 8 < constants.terms.len() {
+            return Answer::ascending(
+                rows.chunks_exact(width).map(|row| row.iter().map(term).collect()).collect(),
+            );
         }
         // Terms of their own for so many rows would take longer than all the rest.
-        let mut table = vec![0; rows.len()];
-        (0..width).for_each(|j| table.extend(rows.iter().map(|row| row[j])));
-        let n = rows.len();
+        let mut table = vec![0; n];
+        (0..width).for_each(|j| table.extend(rows.iter().skip(j).step_by(width)));
         drop(constants);
         let constants = self.constants.get_mut();
         let Constants { terms, order, dictionary, .. } = constants;
@@ -1448,10 +1448,55 @@ impl Live {
     }
 }
 
+/// The rows of so many columns, ascending and each once. One or two columns are sorted as numbers, which takes a fraction of the time.
+fn in_order(mut rows: Vec<u32>, width: usize) -> Vec<u32> {
+    match width {
+        1 => {
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        }
+        2 => {
+            let pair = |row: &[u32]| u64::from(row[0]) << 32 | u64::from(row[1]);
+            let mut pairs: Vec<u64> = rows.chunks_exact(2).map(pair).collect();
+            pairs.sort_unstable();
+            pairs.dedup();
+            pairs.into_iter().flat_map(|pair| [(pair >> 32) as u32, pair as u32]).collect()
+        }
+        _ => {
+            let mut all: Vec<&[u32]> = rows.chunks_exact(width).collect();
+            all.sort_unstable();
+            all.dedup();
+            all.concat()
+        }
+    }
+}
+
 /// What changes in a table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub table: Symbol,
     pub gone: Vec<Vec<Term>>,
     pub come: Vec<Vec<Term>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conformance::Rng;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn rows_are_put_in_order_and_each_stands_once() {
+        let rng = &mut Rng::new(3);
+        for round in 0..400 {
+            let (width, n) = (1 + round % 4, rng.below(60));
+            // Few values, so that rows occur again, and the largest one.
+            let mut value = || [0, 1, 7, 1 << 31, u32::MAX - 1, u32::MAX][rng.below(6)];
+            let rows: Vec<u32> = (0..n * width).map(|_| value()).collect();
+            let expected: BTreeSet<&[u32]> = rows.chunks_exact(width).collect();
+            let expected: Vec<u32> = expected.into_iter().flatten().copied().collect();
+            assert_eq!(in_order(rows.clone(), width), expected, "{width} columns: {rows:?}");
+        }
+    }
 }

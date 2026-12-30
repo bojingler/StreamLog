@@ -155,7 +155,8 @@ last one but for a few elements. From the fifth such set in a row on, the engine
 This is done on the host, whatever the device is, and a batch whose requests are all answered so does not reach the device.
 
 - *Rows of sets.* A new instance belongs to a row if each of its sets differs from that of the last instance in few elements, 8 and one more for every 64 facts, all sets together, and if the
-  same ones of its sets are equal. Sets are in canonical order, so two are compared in one pass. For each predicate four rows are held, and of each row the last sets, also if
+  same ones of its sets are equal. Sets are in canonical order, so two are compared in one pass; and a large set that was made by a change of another shares with it all pieces but one or two
+  (`streamlog-core`, `sets.rs`), which are passed by unseen. For each predicate four rows are held, and of each row the last sets, also if
   the program has let go of them.
 - *The relations.* They are those of the rules rewritten as above, from the predicate asked for downwards; the constants asked for are one more table, which changes
   with the questions. A constant that was not asked for about the last set goes. A predicate that does not recur has with each row the number of its derivations; a row goes when

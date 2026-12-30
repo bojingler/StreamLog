@@ -906,8 +906,8 @@ never with a wrong value.
 
 A set value never changes. `streamlog run` makes the new set of `set::insert`, `set::union` and `set::diff` out of the old one all the same if nothing in the program reads
 that again: neither the clause or the procedure, nor what a search comes back to, another task, a message or a kept relation. So a set that is built one element after the other
-costs a search for the place and a move for each. If the old set is read again it is copied, once; so it is where a procedure passes its set to a predicate of the program that changes it, instead of
-asking the built-in itself.
+costs a search for the place and a move for each. If the old set is read again, the two share what they have in common: a set of up to 512 elements is copied, once; a larger one is cut into pieces of
+some hundred elements at its first change, and from then on a change copies one of them. So it is, too, where a procedure passes its set to a predicate of the program that changes it, instead of asking the built-in itself.
 
 ## Operators and lists
 

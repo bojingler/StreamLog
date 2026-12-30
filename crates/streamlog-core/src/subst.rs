@@ -211,9 +211,9 @@ fn unify(a: &Term, b: &Term, bindings: &mut BTreeMap<Var, Term>) -> bool {
             bindings.insert(y, a);
             continue;
         }
-        if !a.subterms().is_empty() {
-            let below = b.subterms().as_ptr() as usize;
-            if below == a.subterms().as_ptr() as usize && a.subterms().len() == b.subterms().len() {
+        if a.is_compound() {
+            let below = b.place();
+            if below == a.place() {
                 continue;
             }
             if !pairs.enter_bound(&a, || below) {
@@ -303,7 +303,7 @@ fn resolve(t: &Term, bindings: &BTreeMap<Var, Term>) -> Term {
                     _ => Term::Tup(args.into()),
                 };
                 if parts.is_long() {
-                    known.insert(t.subterms().as_ptr() as usize, v.clone());
+                    known.insert(t.place(), v.clone());
                 }
                 built.push(v);
             }

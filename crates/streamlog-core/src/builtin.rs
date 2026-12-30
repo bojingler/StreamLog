@@ -18,7 +18,6 @@ use crate::rat::Number;
 use crate::sets::{self, Elems};
 use crate::term::{Ctor, Mode, Term, Ty, canon_cmp};
 use std::cmp::Ordering;
-use std::sync::Arc;
 
 /// The name of the built-in `member : −⋄α × +set(⋄α)`, the first instance of the schema.
 pub const MEMBER: &str = "member";
@@ -356,7 +355,7 @@ impl Builtin {
             (Op::Insert, [v, Term::Set(s)]) => one(Term::Set(sets::insert(v.clone(), s.clone()))),
             (Op::Union, [Term::Set(x), Term::Set(y)]) => one(Term::Set(sets::union(x.clone(), y.clone()))),
             (Op::Inter, [Term::Set(x), Term::Set(y)]) => {
-                one(Term::Set(Arc::new(sets::merge(x, y, [false, true, false]))))
+                one(Term::Set(sets::merge(x, y, [false, true, false]).into()))
             }
             (Op::Diff, [Term::Set(x), Term::Set(y)]) => one(Term::Set(sets::diff(x.clone(), y))),
             (Op::Card, [Term::Set(s)]) => one(Term::Int(count(s.len()))),
@@ -368,7 +367,7 @@ impl Builtin {
                 Some(v) => one(v.clone()),
                 None => none(),
             },
-            (Op::ToList, [Term::Set(s)]) => one(list(s)),
+            (Op::ToList, [Term::Set(s)]) => one(list_of(s.iter())),
             (Op::RatMake, [Term::Int(n), Term::Int(d)]) => match Number::make(n, d) {
                 Some(q) => one(Term::number(q)),
                 None => none(),
@@ -444,7 +443,11 @@ pub fn cons(head: Term, tail: Term) -> Term {
 /// The list of the elements in the order given: `cons(v₁, … cons(vₙ, nil) …)`, built from
 /// the end so that a long list costs no recursion.
 pub fn list(elems: &[Term]) -> Term {
-    elems.iter().rev().fold(nil(), |tail, v| cons(v.clone(), tail))
+    list_of(elems.iter())
+}
+
+fn list_of<'a>(elems: impl DoubleEndedIterator<Item = &'a Term>) -> Term {
+    elems.rev().fold(nil(), |tail, v| cons(v.clone(), tail))
 }
 
 /// A count as an integer value.

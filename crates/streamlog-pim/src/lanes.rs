@@ -461,10 +461,10 @@ mod tests {
         task.owned.push(9);
         task.frames.push(crate::task::Frame { ret: 1, base: 1 });
         task.spawned = 4;
-        assert_eq!(std::sync::Arc::strong_count(&held), 3);
+        assert_eq!(held.holders(), 3);
         let room = task.store.cells.as_ptr();
         end_task(task);
-        assert_eq!(std::sync::Arc::strong_count(&held), 1);
+        assert_eq!(held.holders(), 1);
         let next = new_task(8, 4);
         assert_eq!(next.store.cells.as_ptr(), room, "the room is used again");
         assert_eq!(format!("{next:?}"), format!("{:?}", Task::new(8, 4)));
@@ -513,7 +513,7 @@ mod tests {
         store.cells.push(cell);
         let room = store.cells.as_ptr();
         drop(store);
-        assert_eq!(std::sync::Arc::strong_count(&held), 1);
+        assert_eq!(held.holders(), 1);
 
         // A small one leaves it alone.
         let mut small = store::Store::with_cells(vec![int(7)], Vec::new(), 0);

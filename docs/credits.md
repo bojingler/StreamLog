@@ -63,6 +63,9 @@ When a set changes by a few elements, what was computed for the one before is co
   T. Chikayama and Y. Kimura, [Multiple Reference Management in Flat GHC](https://bibtex.github.io/ICLP-1987-ChikayamaK87.html) (ICLP 1987). For functional languages it is in S. Ullrich and L. de Moura,
   [Counting Immutable Beans](https://arxiv.org/abs/1908.05647) (IFL 2019), and in A. Reinking, N. Xie, L. de Moura and D. Leijen,
   [Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/) (PLDI 2021).
+- **Large sets share their pieces** (`sets.rs`): inspired by two classics. That a change makes anew only what it touches, and every version stays as it was, is in J. Driscoll, N. Sarnak, D. Sleator and R. Tarjan,
+  [Making Data Structures Persistent](https://www.cs.cmu.edu/~sleator/papers/Persistence.htm) (Journal of Computer and System Sciences 38, 1989). That ordered elements lie in pieces, which are cut in two when they grow
+  and joined when they shrink, is in R. Bayer and E. McCreight, [Organization and Maintenance of Large Ordered Indexes](https://doi.org/10.1007/BF00288683) (Acta Informatica 1, 1972), the B-tree. Ours has one level of pieces.
 - **Classics:** strongly connected components after R. Tarjan (1972), and the division of large integers after D. Knuth, The Art of Computer Programming, volume 2 (Algorithm D).
 
 ## Checking it

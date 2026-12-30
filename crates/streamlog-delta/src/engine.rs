@@ -9,7 +9,7 @@ use crate::request::{Answer, Request, answer};
 use crate::tuples::Extensions;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Symbol, Term, WeakElems};
 
 /// `ext(p)` as rows of terms, ascending in the canonical order and without repetition.
 pub use streamlog_core::Rows;
@@ -158,7 +158,7 @@ pub struct Kept<V> {
 struct Held<V> {
     value: V,
     /// Per argument, the sets that asked for the instance with it.
-    askers: Vec<Vec<std::sync::Weak<Vec<Term>>>>,
+    askers: Vec<Vec<WeakElems>>,
     /// Of an instance kept aside, its size.
     aside: Option<usize>,
     /// When it was read last, by the clock.
@@ -167,8 +167,8 @@ struct Held<V> {
 
 /// Whether the entry was asked for with the sets of `inst` themselves.
 fn known<V>((key, held): (&Instance, &Held<V>), inst: &Instance) -> bool {
-    let same = |(askers, v): (&Vec<std::sync::Weak<Vec<Term>>>, &Term)| match v {
-        Term::Set(set) => askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))),
+    let same = |(askers, v): (&Vec<WeakElems>, &Term)| match v {
+        Term::Set(set) => askers.iter().any(|w| w.is_of(set)),
         _ => false,
     };
     !inst.1.is_empty()
@@ -209,9 +209,9 @@ impl<V> Kept<V> {
         held.read = clock;
         for (askers, v) in held.askers.iter_mut().zip(&inst.1) {
             if let Term::Set(set) = v {
-                if !askers.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(set))) {
-                    askers.retain(|w| w.strong_count() > 0);
-                    askers.push(Arc::downgrade(set));
+                if !askers.iter().any(|w| w.is_of(set)) {
+                    askers.retain(WeakElems::is_held);
+                    askers.push(set.downgrade());
                 }
             }
         }
@@ -233,13 +233,12 @@ impl<V> Kept<V> {
         let askers = vs
             .iter()
             .map(|v| match v {
-                Term::Set(set) => vec![Arc::downgrade(set)],
+                Term::Set(set) => vec![set.downgrade()],
                 _ => Vec::new(),
             })
             .collect();
-        let copies = vs
-            .iter()
-            .map(|v| if let Term::Set(set) = v { Term::Set(Arc::new(set.to_vec())) } else { v.clone() });
+        let copies =
+            vs.iter().map(|v| if let Term::Set(set) = v { Term::Set(set.apart()) } else { v.clone() });
         self.clock += 1;
         let held = Held { value, askers, aside, read: self.clock };
         self.entries.insert((p.clone(), copies.collect()), held);
@@ -251,7 +250,7 @@ impl<V> Kept<V> {
             held.askers
                 .iter()
                 .zip(vs)
-                .any(|(askers, v)| matches!(v, Term::Set(_)) && askers.iter().all(|w| w.strong_count() == 0))
+                .any(|(askers, v)| matches!(v, Term::Set(_)) && !askers.iter().any(WeakElems::is_held))
         })
     }
 

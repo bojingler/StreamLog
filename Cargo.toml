@@ -46,7 +46,7 @@ streamlog-host = { path = "crates/streamlog-host", version = "=1.0.0-beta.14" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 # `--cfg loom` selects the model-checked build of the runtime (crates/streamlog-pim).
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(small_pieces)'] }
 
 [profile.dev]
 opt-level = 1

@@ -318,7 +318,7 @@ impl<'a> Checker<'a> {
         let mut stack: Vec<(&Term, Ty, bool)> = vec![(t, ty.clone(), false)];
         while let Some((t, ty, in_set)) = stack.pop() {
             let g = if in_set { &empty } else { g };
-            if !t.subterms().is_empty() && !parts.enter_with(t, || (ty.clone(), in_set)) {
+            if t.subterms().len() > 0 && !parts.enter_with(t, || (ty.clone(), in_set)) {
                 continue;
             }
             match t {
@@ -396,7 +396,10 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     self.note(|| show(t), Ty::set(elem.clone()), true);
-                    stack.extend(elems.iter().rev().map(|e| (e, elem.clone(), true)));
+                    let question = || (elem.clone(), true);
+                    parts.enter_set(elems, question, |piece| {
+                        stack.extend(piece.iter().rev().map(|e| (e, elem.clone(), true)));
+                    });
                 }
                 Term::Asc(b) => {
                     self.expect(&b.1, &ty, t)?;

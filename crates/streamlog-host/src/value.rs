@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
-use streamlog_core::{Ctor, Number, Symbol, Term, canon_cmp};
+use streamlog_core::{Ctor, Number, Symbol, Term, Terms, canon_cmp};
 
 /// A value that crosses the boundary between a program and its host.
 ///
@@ -80,7 +80,7 @@ impl Value {
             Term::Rat(r) => View::Rational(Integer(r.num().clone()), Integer(r.den().clone())),
             Term::Str(s) => View::Text(s),
             Term::Set(items) => View::Set(Items(items.iter())),
-            Term::Ctor(c, args) => View::Constructor(c.name.as_str(), Items(args.iter())),
+            Term::Ctor(c, args) => View::Constructor(c.name.as_str(), Items(args[..].into())),
             // No value that crosses the boundary has channels, futures or variables (§3.2).
             other => unreachable!("`{other}` is no value of the boundary"),
         }
@@ -144,7 +144,7 @@ impl fmt::Debug for Value {
 
 /// The elements of a set, or the arguments of a constructor.
 #[derive(Clone)]
-pub struct Items<'a>(std::slice::Iter<'a, Term>);
+pub struct Items<'a>(Terms<'a>);
 
 impl Iterator for Items<'_> {
     type Item = Value;
