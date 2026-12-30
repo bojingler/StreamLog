@@ -1,6 +1,6 @@
 # What works, part by part
 
-Version `1.0.0-beta.14`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.15`, a beta; the last release is `1.0.0-beta.14`. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and
 keeps its meaning. What is promised, and what is not, is written down
 ([`docs/syntax.md`](syntax.md#what-is-normative-and-what-is-promised)), and a test holds every

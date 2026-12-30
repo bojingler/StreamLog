@@ -108,7 +108,7 @@ The measurements, their conditions and what they do not show are in [`docs/speed
 
 ## Status
 
-Version `1.0.0-beta.14`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
+Version `1.0.0-beta.15`, a beta, and young (the last release is `1.0.0-beta.14`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
 not meant for production.
 
 **The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version accepts
