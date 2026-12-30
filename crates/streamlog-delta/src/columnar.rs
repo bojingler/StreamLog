@@ -329,7 +329,7 @@ fn cost(rules: &datalog::Rules, evaluation: &datalog::Evaluation, given: &BTreeM
             // Fifths of a nanosecond for each element of the matrices.
             (Some(dense), _) => ((c.rounds.len().saturating_sub(dense.from)) * dense.n * dense.n) as u64 / 5,
             (_, Some(apart)) => apart.took,
-            _ if c.by_rows => 3 * inferences,
+            _ if c.by_rows || c.by_index => 3 * inferences,
             _ => 30 * inferences,
         };
     }

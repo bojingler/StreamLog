@@ -48,6 +48,9 @@ When a set changes by a few elements, what was computed for the one before is co
 - **Predicates that call each other, row by row** (`chains.rs`): a row of the result is put together at once, with marks for what is there and a list of it, as F. Gustavson multiplies sparse matrices,
   [Two Fast Algorithms for Sparse Matrices](https://doi.org/10.1145/355791.355796) (ACM Transactions on Mathematical Software 4, 1978). Earlier work on the points-to analysis that we time is by K. Wang, A. Hussain,
   Z. Zuo, G. Xu and A. Amiri Sani, [Graspan](https://aftabhussain.github.io/documents/pubs/asplos17-graspan.pdf) (ASPLOS 2017), who add the edges to a graph on a disk.
+- **Recursions by indices and a set of the rows** (`lookups.rs`): earlier work is Soufflé, which evaluates this way with B-trees and finds the fewest indices that serve all looks, P. Subotić, H. Jordan, L. Chang, A. Fekete and B. Scholz,
+  [Automatic Index Selection for Large-Scale Datalog Computation](https://souffle-lang.github.io/vldb19.html) (PVLDB 12, 2018). The analysis that we time is that of L. O. Andersen,
+  [Program Analysis and Specialization for the C Programming Language](https://www.cmi.ac.in/~madhavan/courses/program-analysis-2014/papers/andersen-thesis94.pdf) (PhD thesis, DIKU, 1994), with fields.
 - **Datalog on a GPU.** The questions and graphs of our table are those of Y. Sun, A. R. Shovon, T. Gilray, K. Micinski and S. Kumar,
   [Optimizing Datalog for the GPU](https://arxiv.org/abs/2311.02206), the paper on GPUlog, and so are the numbers given there for GPUlog and Soufflé. SRDatalog is from Y. Sun, K. Qi, T. Gilray, S. Kumar and K. Micinski,
   [Scaling Worst-Case Optimal Datalog to GPUs](https://arxiv.org/abs/2604.20073) (2026).

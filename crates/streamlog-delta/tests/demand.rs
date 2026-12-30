@@ -58,7 +58,8 @@ fn compared(programs: usize, seed: u64) -> Seen {
             seen.with_rows += usize::from(!expected.is_empty());
             let found = naive(&part.rules).expect("the definition").remove(&part.pred);
             assert_eq!(found.as_ref(), Some(&expected), "{how:?}, the definition: {}", what());
-            for dense in [Dense::Auto, Dense::Never, Dense::Always, Dense::Apart] {
+            let all = [Dense::Auto, Dense::Never, Dense::Always, Dense::Apart, Dense::Chains, Dense::Lookups];
+            for dense in all {
                 let mut rules = part.rules.clone();
                 (rules.dense, rules.weigh) = (dense, rng.below(2) == 0);
                 rules.wanted = Some([part.pred.clone()].into());

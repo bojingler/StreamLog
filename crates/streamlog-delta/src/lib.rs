@@ -41,6 +41,7 @@ mod indexed;
 pub mod kernels;
 mod lists;
 pub mod live;
+mod lookups;
 mod matrix;
 pub mod pace;
 pub mod parallel;

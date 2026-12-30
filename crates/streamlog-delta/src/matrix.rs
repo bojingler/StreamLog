@@ -616,7 +616,8 @@ impl Domain {
         Domain { constants, places: Vec::new() }
     }
 
-    fn place(&self, code: u32) -> usize {
+    /// The place of a constant of the domain.
+    pub fn place(&self, code: u32) -> usize {
         if self.places.is_empty() {
             return self.constants.binary_search(&code).expect("a constant of the domain");
         }

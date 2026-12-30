@@ -116,6 +116,20 @@ impl Lists {
         n.div_ceil(BLOCKS).next_power_of_two()
     }
 
+    /// As many empty lists.
+    pub fn empty(n: usize) -> Lists {
+        let block = |k: usize| {
+            let lists = Lists::in_each(n).min(n - k * Lists::in_each(n));
+            Block { spans: vec![Span::default(); lists], ..Block::default() }
+        };
+        Lists::of(n, (0..n.div_ceil(Lists::in_each(n))).map(block).collect())
+    }
+
+    /// How many lists are in each block but the last.
+    pub fn in_each_block(&self) -> usize {
+        1 << self.shift
+    }
+
     /// These blocks of [`Lists::in_each`] lists.
     pub fn of(n: usize, blocks: Vec<Block>) -> Lists {
         Lists { shift: Lists::in_each(n).trailing_zeros(), blocks }

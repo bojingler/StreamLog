@@ -405,6 +405,26 @@ At the end each list is sorted once. The rows, the rounds and the rows that each
 have constants, more columns and tests on its own variables, and a rule may ask that its two ends differ. A component with fewer than 64 constants stays with the joins, and one whose rules keep an argument goes value by value.
 One that the dense plan takes goes over to the matrices before the first round with more inferences than half the words of a matrix.
 
+**Recursions of any form** (since `1.0.0-beta.18`, `lookups.rs`). A join gives every row that a rule derives, and then the rows are sorted, made unique and compared with those that are held. In a points-to analysis with fields,
+
+```text
+pt(v, o) :- load(v, b, f), pt(b, o1), hpt(o1, f, o)       hpt(o1, f, o) :- store(b, f, w), pt(b, o1), pt(w, o)
+```
+
+a row may be derived some hundred times, and all of them stood in memory at once. What none of the ways above takes is evaluated on the host by *indices*, whatever the device is, from the round on from which it would go row by row:
+
+- *One atom reads the new rows.* As in the joins, each rule is taken once for each of its atoms on the component; that atom goes through the rows of the last round, and the others are looked up by the columns whose values are known by then.
+- *The order of the others* follows the number of rows that a look will find, estimated from how often each constant stands in each column: a constant that many rows have is also asked for often, so it counts as often as it is there. When
+  the component has four times as many rows as at the last time, the order is chosen again.
+- *What a rule only passes on comes last.* In the first of these rules a new row of `hpt` gives `o` to the head and to nothing else. Such rows often differ in that column alone, and each would begin the same search. So the new rows that are alike in all
+  other columns are taken together, the other atoms are looked up once for them, and their last values are gone through at the end.
+- *The set.* A row is one number, the bits of its columns side by side, 64 of them or 128. The rows of a predicate are held by all columns but the last one, and behind each such beginning lie the values of the last: some of them in place, more in a table,
+  and many as bits. The innermost loop gives head rows with the same beginning, so it looks that up once and asks for each value whether it is there. If not, the row goes into the set of the round's new rows, which
+  is cut into parts with a lock each; a thread collects some hundred rows for a part before it takes the lock. So the memory follows the rows that there are, not the ways to them.
+
+The rows, the rounds, the rows that each adds and the inferences are those of the joins. The predicates have one to four arguments, and so have those they read; atoms may be negated, have constants and repeat variables, and there may be tests. A rule with an aggregate or a computed value keeps the joins, and so
+does a component with fewer than 64 constants.
+
 **Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
 the same generation of a tree, adds `E · Δ · F` in a round: the first product goes to a matrix of its own, whose bits are
 counted, and the second takes them. A pair of the first product that several `u` give is met once there, where

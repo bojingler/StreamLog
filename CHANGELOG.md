@@ -16,6 +16,41 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.18`
+
+**No recursion over predicates with up to four arguments keeps every way to a row in memory any more.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **Recursions of any form go by indices.** What was neither a closure nor a chain joined, sorted and compared in every round, and all that a round derived stood in memory at once: a points-to analysis with fields, whose rows are derived
+  some hundred times each, took 13 GB for two million rows. Now each rule goes through the new rows of one of its atoms and looks the others up, in an order that follows the sizes of the relations, and a derived row
+  that is there already is dropped at once. New rows that differ only in a value which the rule passes on to its head share one search. The rows, the rounds and the inferences are the same as before, on every device. `streamlog plan` says `by indices` ([`docs/syntax.md`](docs/syntax.md), [`docs/device-abi.md`](docs/device-abi.md), *Recursions of any
+  form*). Rules with an aggregate or a computed value in the recursion keep the joins. So does a recursion for which they are the faster way: one that finds few rows twice, on a graphics card above all, or a small one over a large table.
+- **A round that is too large for the joins is no error any more** in such a recursion either. It begins again by indices.
+- In the crate `streamlog-delta` a component says whether it went this way (`ComponentReport::by_index`), and tests may ask for it (`Dense::Lookups`).
+
+#### Measured
+
+On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five, from start to exit. The analysis is `examples/knowledge/points-to.kl1` after Andersen, with fields, over made-up programs.
+
+| Variables | Rows | `1.0.0-beta.17` | now |
+| --- | ---: | ---: | ---: |
+| 2,000 that share much | 2.1 million | 2.07 s, 12,928 MiB | 0.13 s, 173 MiB |
+| 100,000 with many loads and stores | 0.7 million | 0.39 s, 265 MiB | 0.14 s, 212 MiB |
+| 200,000 | 0.2 million | 0.10 s, 116 MiB | 0.08 s, 161 MiB |
+| 1,000,000 | 1.4 million | 0.52 s, 722 MiB | 0.36 s, 906 MiB |
+| 4,000,000 | 5.7 million | 2.07 s, 2,862 MiB | 1.45 s, 3,757 MiB |
+
+Where rows are rarely found twice the indices take somewhat more memory than the joins did.
+
+#### Verified
+
+On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and two RTX 5090 has not seen this version yet.
+
+- 862 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
+- 15,000 random components over predicates with one to four arguments have the rows, the rounds and the inferences of the definition, and 26,766 recursions in 40,000 random programs those of the joins.
+- Of 37 faults that were put into the new code on purpose, the tests find all.
+
 ## [1.0.0-beta.17] - 2026-12-31
 
 The eleventh published beta. **Recursions of several predicates that call each other are evaluated without joins, and a program may walk through a long text character by character.** Nothing changed in the language, and no answer changed.

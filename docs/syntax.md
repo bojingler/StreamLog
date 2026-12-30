@@ -1841,6 +1841,9 @@ chain the atoms lead from the first argument of the head to the second, each to 
 of other components may be as for the dense plan, and the clause may ask that the two ends differ. The component says `row by row: …` under its first line. Rows,
 rounds and inferences are those of the joins, and each round has its time. If it is one predicate that the dense plan takes, it goes over to that as soon as a round is large enough.
 
+Any other recursion over predicates with one to four arguments is evaluated **by indices** under the same condition (since `1.0.0-beta.18`), with 64 constants or more, unless a recursive clause of it has an aggregate or computes a value. The
+component says `by indices: …`. The clauses are still shown in the order in which they are written; the indices choose their own. Rows, rounds and inferences are those of the joins.
+
 **What it shows.** The derived predicates the query reaches, by the strongly connected
 components of their dependency graph, in the order they were evaluated; a component is
 recursive if a rule of it reads a predicate of it. Each rule is written as the engine sees

@@ -1,0 +1,298 @@
+//! Components that are evaluated by indices (`streamlog_delta::lookups`): the rows, the rounds and the inferences are those of the joins, and the rows
+//! those of the definition, for random rules of any form over predicates with one to four arguments.
+
+use std::collections::BTreeMap;
+use streamlog_core::{Symbol, Term, Ty};
+use streamlog_delta::conformance::Rng;
+use streamlog_delta::datalog::{
+    Aggregate, Atom, Dense, Evaluation, Rule, Rules, Slot, evaluate, evaluate_within, naive,
+};
+use streamlog_delta::device::LEAST;
+use streamlog_delta::{Cores, Cpu, TOO_LARGE, tuple_cmp};
+
+fn table(rules: &mut Rules, p: &str, columns: usize, typed: bool, rows: Option<Vec<Vec<Term>>>) {
+    let p = Symbol::new(p);
+    rules.arity.insert(p.clone(), columns);
+    if typed {
+        rules.types.insert(p.clone(), vec![Ty::Int; columns]);
+    }
+    if let Some(mut rows) = rows {
+        rows.sort_by(|a, b| tuple_cmp(a, b));
+        rows.dedup();
+        rules.tables.insert(p, rows.into());
+    }
+}
+
+fn program(rng: &mut Rng, n: usize) -> Rules {
+    let typed = rng.below(2) == 0;
+    let constant = |i: usize| match typed {
+        true => Term::int(3 * i as i64 - 4),
+        false => Term::constant(&format!("k{i:03}"), i as u32),
+    };
+    let mut rules = Rules::default();
+    // Few columns where there are many constants: a product of three columns would have a third of a million rows.
+    let most = if n > 20 { 2 } else { 4 };
+    let tables: Vec<(String, usize)> =
+        (0..3).map(|e| (format!("e{e}"), 1 + rng.below(most + usize::from(n > 20)))).collect();
+    let own: Vec<(String, usize)> =
+        (0..1 + rng.below(3)).map(|p| (format!("p{p}"), 1 + rng.below(most))).collect();
+    for (e, columns) in &tables {
+        let rows = (0..if n > 20 { n + rng.below(n) } else { rng.below(4 * n) })
+            .map(|_| (0..*columns).map(|_| constant(rng.below(n))).collect());
+        table(&mut rules, e, *columns, typed, Some(rows.collect()));
+    }
+    own.iter().for_each(|(p, columns)| table(&mut rules, p, *columns, typed, None));
+    let args = |rng: &mut Rng, columns: usize, variables: usize| -> Vec<Slot> {
+        // Mostly each column has a variable of its own.
+        let from = rng.below(variables);
+        let one = |rng: &mut Rng, j: usize| match rng.below(24) {
+            0 => Slot::Const(constant(rng.below(n))),
+            1 | 2 => Slot::Var(rng.below(variables)),
+            _ => Slot::Var((from + j) % variables),
+        };
+        (0..columns).map(|j| one(rng, j)).collect()
+    };
+    let count = own.len();
+    for r in 0..2 * count + rng.below(3) {
+        let (head, columns) = &own[r % count];
+        // Each predicate begins with a table; then each calls the next one, so that they are one component.
+        let begins = r < count;
+        let variables = 2 + rng.below(3);
+        let mut body: Vec<Atom> = (0..1 + if begins { 0 } else { rng.below(3) })
+            .map(|i| {
+                let of = |rng: &mut Rng| {
+                    if begins || rng.below(3) > 0 { &tables[rng.below(3)] } else { &own[rng.below(count)] }
+                };
+                let (p, columns) = if i == 0 && !begins { &own[(r + 1) % count] } else { of(rng) };
+                Atom::new(&Symbol::new(p), args(rng, *columns, variables))
+            })
+            .collect();
+        let at = rng.below(body.len());
+        body.swap(0, at);
+        let bound: Vec<Slot> =
+            (body.iter().flat_map(|a| &a.args)).filter(|s| matches!(s, Slot::Var(_))).cloned().collect();
+        let some = |rng: &mut Rng, others: usize| match rng.below(others) {
+            0 => Slot::Const(constant(rng.below(n))),
+            _ if bound.is_empty() => Slot::Const(constant(rng.below(n))),
+            _ => bound[rng.below(bound.len())].clone(),
+        };
+        if rng.below(4) == 0 {
+            let (e, columns) = &tables[rng.below(3)];
+            let args = (0..*columns).map(|_| some(rng, 9)).collect();
+            body.push(Atom { negated: true, ..Atom::new(&Symbol::new(e), args) });
+        }
+        if rng.below(3) == 0 && !bound.is_empty() {
+            let test = ["ord::lt", "ord::le", "ord::eq", "ord::ne"][rng.below(4)];
+            body.push(Atom::new(
+                &Symbol::new(test),
+                vec![bound[rng.below(bound.len())].clone(), some(rng, 4)],
+            ));
+        }
+        let mut head = Atom::new(&Symbol::new(head), (0..*columns).map(|_| some(rng, 30)).collect());
+        // The least value that the last column of a table has beside values known: the joins evaluate that.
+        let (e, wide) = &tables[rng.below(3)];
+        if !begins && rng.below(9) == 0 && *wide > 1 && !bound.is_empty() {
+            let mut args: Vec<Slot> = (1..*wide).map(|_| some(rng, 30)).collect();
+            args.push(Slot::Var(40));
+            let aggregate = Some(Aggregate { op: LEAST, result: Slot::Var(50), tuple: vec![40] });
+            body.push(Atom { aggregate, ..Atom::new(&Symbol::new(e), args) });
+            head.args[rng.below(*columns)] = Slot::Var(50);
+        }
+        rules.rules.push(Rule { head, body });
+    }
+    rules
+}
+
+/// The rows that a round added to each predicate, and its inferences.
+type Round = (Vec<(Symbol, usize)>, u64);
+
+fn rounds(found: &Evaluation) -> Vec<(Vec<Symbol>, Vec<Round>)> {
+    let of = |c: &streamlog_delta::datalog::ComponentReport| {
+        (c.preds.clone(), c.rounds.iter().map(|round| (round.added.clone(), round.inferences)).collect())
+    };
+    found.components.iter().map(of).collect()
+}
+
+/// `STREAMLOG_DEVICE_RUNS` times forty programs.
+#[test]
+fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
+    let runs = std::env::var("STREAMLOG_DEVICE_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(15);
+    let several = Cores::with(4, 1);
+    // By the way that a component with a second round took by itself: joins, row by row, for each value, by matrices or by indices.
+    let mut ways: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut taken, mut aggregated, mut rows) = (0, 0, 0);
+    for seed in 0..40 * runs {
+        let rng = &mut Rng::new(seed);
+        let n = [3, 5, 9, 70, 70][rng.below(5)];
+        let rules = program(rng, n);
+        rules.check().unwrap_or_else(|e| panic!("seed {seed}: {e}: {:#?}", rules.rules));
+        // What would take the joins long is no question of these tests.
+        let Ok(joins) = evaluate_within(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }, 60_000) else {
+            continue;
+        };
+        if n < 9 {
+            let definition = naive(&rules).expect("the definition");
+            joins.rows().iter().for_each(|(p, rows)| assert_eq!(*rows, definition[p], "seed {seed}, `{p}`"));
+        }
+        rows += joins.rows().values().map(Vec::len).sum::<usize>();
+        for dense in [Dense::Lookups, Dense::Auto] {
+            let rules = Rules { dense, ..rules.clone() };
+            for (device, found) in [("cpu", evaluate(&Cpu, &rules)), ("cores", evaluate(&several, &rules))] {
+                let what = || format!("seed {seed}, {device}, {dense:?}: {:#?}", rules.rules);
+                let found = found.unwrap_or_else(|e| panic!("{e}: {}", what()));
+                assert_eq!(found, joins, "{}", what());
+                assert_eq!(rounds(&found), rounds(&joins), "{}", what());
+                for component in found.components.iter().filter(|c| c.rounds.len() > 1 && device == "cpu") {
+                    if dense == Dense::Lookups {
+                        // Every recursion of these programs has the form, unless something is aggregated in it.
+                        let of = |a: &Atom| component.preds.contains(&a.pred);
+                        let aggregates = rules.rules.iter().any(|rule| {
+                            of(&rule.head)
+                                && rule.body.iter().any(of)
+                                && rule.body.iter().any(|a| a.aggregate.is_some())
+                        });
+                        assert_eq!(component.by_index, !aggregates, "{}", what());
+                        taken += usize::from(!aggregates);
+                        aggregated += usize::from(aggregates);
+                    } else if n > 20 {
+                        let way = match () {
+                            () if component.by_index => "indices",
+                            () if component.by_rows => "row by row",
+                            () if component.apart.is_some() => "for each value",
+                            () if component.dense.is_some() => "matrices",
+                            () => "joins",
+                        };
+                        *ways.entry(way).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{taken} recursions by indices, {aggregated} with an aggregate, {rows} rows; with many constants {ways:?}"
+    );
+    let runs = runs as usize;
+    assert!(taken > 15 * runs && aggregated > runs && rows > 1000 * runs, "{taken} {aggregated} {rows}");
+    assert!(ways.get("indices").is_some_and(|n| *n > runs), "{ways:?}");
+}
+
+/// The points-to analysis of `examples/knowledge/points-to.kl1` over a program of some size, so that several threads find the same rows, and the
+/// order of the atoms changes while the relations grow.
+#[test]
+fn several_threads_find_each_row_once() {
+    let rng = &mut Rng::new(3);
+    let (variables, objects, fields) = (3000, 800, 6);
+    let mut rules = Rules::default();
+    let near = |rng: &mut Rng, x: usize| (x + rng.below(41)).saturating_sub(20).min(variables - 1);
+    let row = |values: &[usize]| values.iter().map(|x| Term::int(*x as i64)).collect::<Vec<Term>>();
+    let (object, field) = (|i: usize| variables + i, |i: usize| 1_000_000 + i);
+    let alloc = (0..objects).map(|i| row(&[rng.below(variables), object(i)])).collect();
+    let assign = (0..3300).map(|_| rng.below(variables)).collect::<Vec<_>>();
+    let assign = assign.into_iter().map(|x| row(&[x, x.saturating_sub(1 + rng.below(20))])).collect();
+    let mut heap = |loads: bool| -> Vec<Vec<Term>> {
+        let one = |rng: &mut Rng| {
+            let (x, f) = (rng.below(variables), field(rng.below(fields)));
+            let y = near(rng, x);
+            if loads { row(&[x, y, f]) } else { row(&[x, f, y]) }
+        };
+        (0..900).map(|_| one(rng)).collect()
+    };
+    let (load, store) = (heap(true), heap(false));
+    for (p, columns, rows) in
+        [("alloc", 2, alloc), ("assign", 2, assign), ("load", 3, load), ("store", 3, store)]
+    {
+        table(&mut rules, p, columns, true, Some(rows));
+    }
+    table(&mut rules, "pt", 2, true, None);
+    table(&mut rules, "hpt", 3, true, None);
+    let atom =
+        |p: &str, args: &[usize]| Atom::new(&Symbol::new(p), args.iter().map(|v| Slot::Var(*v)).collect());
+    rules.rules = vec![
+        Rule { head: atom("pt", &[0, 1]), body: vec![atom("alloc", &[0, 1])] },
+        Rule { head: atom("pt", &[0, 1]), body: vec![atom("assign", &[0, 2]), atom("pt", &[2, 1])] },
+        Rule {
+            head: atom("pt", &[0, 1]),
+            body: vec![atom("load", &[0, 2, 3]), atom("pt", &[2, 4]), atom("hpt", &[4, 3, 1])],
+        },
+        Rule {
+            head: atom("hpt", &[0, 1, 2]),
+            body: vec![atom("store", &[3, 1, 4]), atom("pt", &[3, 0]), atom("pt", &[4, 2])],
+        },
+    ];
+    let joins = evaluate(&Cores::new(), &Rules { dense: Dense::Never, ..rules.clone() }).expect("the joins");
+    let rules = Rules { dense: Dense::Lookups, ..rules };
+    let found = evaluate(&Cores::new(), &rules).expect("by indices");
+    let component = found.components.iter().find(|c| c.preds.len() == 2).expect("both");
+    eprintln!(
+        "{} rounds, {} inferences, {:?}",
+        component.rounds.len(),
+        found.inferences,
+        component.rounds.iter().map(|r| r.inferences).max()
+    );
+    assert!(component.by_index && found.inferences > 1_000_000, "{}", found.inferences);
+    assert_eq!(found, joins);
+    assert_eq!(rounds(&found), rounds(&joins));
+    // One row fewer than there are is too few.
+    let most = joins.rows().values().map(Vec::len).max().expect("rows");
+    assert!(evaluate_within(&Cores::new(), &rules, most - 1).is_err());
+}
+
+/// Four columns of seventy thousand constants take 68 bits, so a row is a number of 128: the paths of 14,000 chains with five nodes each, with a
+/// start that is named three times.
+#[test]
+fn rows_wider_than_a_word_are_told_apart() {
+    const NODES: usize = 70_000;
+    let mut rules = Rules::default();
+    let links = (0..NODES).filter(|i| i % 5 != 4).map(|i| vec![Term::int(i as i64), Term::int(i as i64 + 1)]);
+    table(&mut rules, "link", 2, true, Some(links.collect()));
+    table(&mut rules, "path", 4, true, None);
+    let atom =
+        |p: &str, args: &[usize]| Atom::new(&Symbol::new(p), args.iter().map(|v| Slot::Var(*v)).collect());
+    rules.rules = vec![
+        Rule { head: atom("path", &[0, 0, 0, 1]), body: vec![atom("link", &[0, 1])] },
+        Rule {
+            head: atom("path", &[0, 1, 2, 4]),
+            body: vec![atom("path", &[0, 1, 2, 3]), atom("link", &[3, 4])],
+        },
+    ];
+    let joins = evaluate(&Cores::new(), &Rules { dense: Dense::Never, ..rules.clone() }).expect("the joins");
+    let rules = Rules { dense: Dense::Lookups, ..rules };
+    let found = evaluate(&Cores::new(), &rules).expect("by indices");
+    assert!(found.components[0].by_index);
+    assert_eq!(joins.rows()[&Symbol::new("path")].len(), NODES / 5 * (4 + 3 + 2 + 1));
+    assert_eq!(found, joins);
+    assert_eq!(rounds(&found), rounds(&joins));
+}
+
+/// A round whose joins find most rows many times over may be too large for the device although the rows are not. Then it begins again by indices.
+#[test]
+fn a_round_that_is_too_large_for_the_joins_goes_by_indices() {
+    // The pairs of numbers with a difference below fifty, for one name, and all that they lead to by squares: so many that the second round is too
+    // large, before it can take too long.
+    const NODES: usize = 100;
+    let mut rules = Rules::default();
+    let near = (0..NODES).flat_map(|i| (i..NODES.min(i + 50)).map(move |j| [7, i, j]));
+    let row = |row: [usize; 3]| row.map(|i| Term::int(i as i64)).to_vec();
+    table(&mut rules, "link", 3, true, Some(near.map(row).collect()));
+    table(&mut rules, "path", 3, true, None);
+    let atom =
+        |p: &str, args: &[usize]| Atom::new(&Symbol::new(p), args.iter().map(|v| Slot::Var(*v)).collect());
+    rules.rules = vec![
+        Rule { head: atom("path", &[0, 1, 2]), body: vec![atom("link", &[0, 1, 2])] },
+        Rule {
+            head: atom("path", &[0, 1, 3]),
+            body: vec![atom("path", &[0, 1, 2]), atom("path", &[0, 2, 3])],
+        },
+    ];
+    let joining = Rules { dense: Dense::Never, ..rules.clone() };
+    let whole = evaluate(&Cpu, &joining).expect("no limit");
+    let rows = whole.rows()[&Symbol::new("path")].len();
+    assert_eq!(rows, NODES * (NODES + 1) / 2);
+    let cores = Cores::with(3, 1);
+    // As many rows as there are: the joins would hold each of them several times before they sort them.
+    let refused = |found: Result<Evaluation, String>| found.is_err_and(|why| why.contains(TOO_LARGE));
+    assert!(refused(evaluate_within(&cores, &joining, rows)));
+    let found = evaluate_within(&cores, &rules, rows).expect("by indices");
+    assert!(found == whole && rounds(&found) == rounds(&whole) && found.components[0].by_index);
+    assert!(refused(evaluate_within(&cores, &rules, rows - 1)));
+}

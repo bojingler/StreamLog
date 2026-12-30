@@ -77,6 +77,7 @@ use crate::device::{
     NONE, Products, Res, SAME, SUB, SUM, TOO_LARGE, ZERO, affordable,
 };
 use crate::engine::Rows;
+use crate::lookups;
 use crate::matrix::{Adding, Adds, Bits, Domain, ELEMENTS, List, Loops, Sum};
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
@@ -230,8 +231,10 @@ pub enum Dense {
     /// Never; but where every recursive rule is a chain of binary atoms, the component is evaluated row by row ([`crate::chains`]), however
     /// many predicates and constants it has (tests).
     Chains,
-    /// As [`Dense::Auto`], but by joins until the matrices pay: neither row by row nor for each value (tests).
+    /// As [`Dense::Auto`], but by joins until the matrices pay: neither row by row, nor for each value, nor by indices (tests).
     Joined,
+    /// Never; but every component that the indices take is evaluated with them ([`crate::lookups`]), however few constants it has (tests).
+    Lookups,
 }
 
 /// The most constants that every device multiplies matrices of, and the most with
@@ -886,6 +889,8 @@ pub struct ComponentReport {
     pub apart: Option<ApartReport>,
     /// Whether it was evaluated row by row from the second round on.
     pub by_rows: bool,
+    /// Whether it was evaluated by indices from the second round on.
+    pub by_index: bool,
 }
 
 /// The evaluation of a component for each value of the argument that its recursive rules keep, as it ran.
@@ -907,6 +912,7 @@ enum Took {
     Dense(DenseReport),
     Apart(ApartReport),
     Rows,
+    Index,
 }
 
 /// The dense plan of a component as it ran (A8).
@@ -2296,11 +2302,11 @@ fn run(
         let mut next = Vec::new();
         for (c, result) in ready.iter().zip(results) {
             let (site, moves, (r, i, report, took)) = result?;
-            let by_rows = matches!(took, Some(Took::Rows));
+            let (by_rows, by_index) = (matches!(took, Some(Took::Rows)), matches!(took, Some(Took::Index)));
             let (dense, apart) = match took {
                 Some(Took::Dense(report)) => (Some(report), None),
                 Some(Took::Apart(report)) => (None, Some(report)),
-                Some(Took::Rows) | None => (None, None),
+                Some(Took::Rows | Took::Index) | None => (None, None),
             };
             for p in &components[*c].preds {
                 owner.insert(p.clone(), site);
@@ -2318,6 +2324,7 @@ fn run(
                 dense,
                 apart,
                 by_rows,
+                by_index,
             });
             for d in &dependents[*c] {
                 waiting[*d] -= 1;
@@ -2801,6 +2808,11 @@ fn component<D: Device>(
         }
         _ => None,
     };
+    let mut looked = match rules.dense {
+        Dense::Lookups => looked_up(rules, own, preds),
+        Dense::Auto if form.is_none() && chains.is_none() => looked_up(rules, own, preds),
+        _ => None,
+    };
     let mut ahead: Option<Ahead> = None;
     let mut run = Evaluator { device, limit, inferences: 0, most: usize::MAX };
     // Beside the delta of one such atom, a rule reads all rows of the others.
@@ -2835,7 +2847,9 @@ fn component<D: Device>(
     if rounds > 0 && ahead.is_none() {
         form = None;
     }
-    let mut lost = Lost::against(chains.as_ref().map_or(0, |chains| chains.read(known)));
+    let read =
+        chains.as_ref().map(|chains| chains.read(known)).or(looked.as_ref().map(|looked| looked.read(known)));
+    let mut lost = Lost::against(read.unwrap_or(0));
     for round in report.iter().skip(1) {
         lost.round(round.time, round.added.iter().map(|(_, rows)| rows).sum());
     }
@@ -2844,7 +2858,7 @@ fn component<D: Device>(
         let started = std::time::Instant::now();
         let inferences_before = run.inferences;
         // Beside another way a round of joins may have so many pairs only, and that one is too large for them is no error.
-        let beside = chains.is_some() && rounds > 0;
+        let beside = (chains.is_some() || looked.is_some()) && rounds > 0;
         run.most = if beside { lost.most(held_by(&full)) } else { usize::MAX };
         let given = Given { known, full: &full, first: rounds == 0, again: beside };
         let next = match round_of_joins(&mut run, job, given, &mut delta) {
@@ -2935,6 +2949,16 @@ fn component<D: Device>(
                     };
                     return Ok(Ended::Whole(dense(&run, p, &form, ahead, from, false, placed)?));
                 }
+            }
+        }
+        let forced = rules.dense == Dense::Lookups;
+        if let Some(looked) = looked.take_if(|_| forced || refused || lost.enough(held_by(&full))) {
+            for rows in full.values_mut() {
+                run.join_up(rows, usize::MAX)?;
+            }
+            if let Some(ended) = by_index(&run, preds, &looked, known, (&full, &delta), forced, &mut report)?
+            {
+                return Ok(Ended::Whole(ended));
             }
         }
         if refused {
@@ -3048,7 +3072,7 @@ impl Chained {
 /// What it takes to number a row and to put it into lists, in nanoseconds: some 50 on an Apple M3 Ultra and on an AMD Threadripper, with all threads.
 const LISTED: f64 = 50.0;
 
-/// What the joins of a recursion have lost against going by lists ([`crate::chains`]).
+/// What the joins of a recursion have lost against going by lists ([`crate::chains`], [`crate::lookups`]).
 ///
 /// To go over to the lists has a price: every row that the rules read and every one that is held so far is put into them. From then on a round takes
 /// about as much for each new row, and next to nothing for what it finds again and for what it does not look at. A round of joins takes what it takes:
@@ -3223,6 +3247,154 @@ fn row_by_row<D: Device>(
         .collect();
     let took = Some(Took::Rows);
     Ok(Some(ByRows::Whole((relations, report.len(), inferences, std::mem::take(report), took))))
+}
+
+/// The recursive rules of a component for [`crate::lookups`], with the codes of their constants, and the other predicates that they read.
+struct Looked {
+    rules: Vec<lookups::Rule>,
+    others: Vec<Symbol>,
+}
+
+impl Looked {
+    /// How many rows the relations have that the rules read, those of the component aside.
+    fn read<D: Device>(&self, known: &BTreeMap<Symbol, Table<D>>) -> usize {
+        self.others.iter().filter_map(|p| known.get(p)).map(|t| t.rows).sum()
+    }
+}
+
+/// The recursive rules of the component of these predicates, if indices can evaluate them: all relations have one to four columns, and nothing is
+/// aggregated or computed.
+fn looked_up(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looked> {
+    let narrow = |p: &Symbol| (1..=lookups::COLUMNS).contains(&rules.arity.get(p).copied().unwrap_or(0));
+    let mut others: Vec<Symbol> = Vec::new();
+    let recursive =
+        own.iter().filter(|rule| rule.steps.iter().any(|s| !s.negated && preds.contains(&s.pred)));
+    let of = |rule: &&&Compiled| -> Option<lookups::Rule> {
+        let atoms = rule.steps.iter().map(|step| {
+            if step.aggregate.is_some() || !narrow(&step.pred) {
+                return None;
+            }
+            let of = preds.iter().position(|p| *p == step.pred).map(lookups::Of::Own).unwrap_or_else(|| {
+                let at = others.iter().position(|p| *p == step.pred).unwrap_or(others.len());
+                if at == others.len() {
+                    others.push(step.pred.clone());
+                }
+                lookups::Of::Fixed(at)
+            });
+            let variable = |column: usize| step.vars.iter().find(|(_, c)| *c == column).map(|(v, _)| *v);
+            let args = step.pattern.iter().enumerate().map(|(j, (kind, value))| match *kind {
+                CONST => Some(lookups::Arg::Is(*value)),
+                SAME => variable(*value as usize).map(lookups::Arg::Var),
+                _ => variable(1 + j).map(lookups::Arg::Var),
+            });
+            Some(lookups::Atom { of, args: args.collect::<Option<_>>()?, negated: step.negated })
+        });
+        let atoms = atoms.collect::<Option<Vec<_>>>()?;
+        let side = |operand: &Operand| match operand {
+            Operand::Var(v) => lookups::Side::Var(*v),
+            Operand::Code(code) => lookups::Side::Code(*code),
+        };
+        let tests = rule.posts.iter().map(|post| match post {
+            Post::Test(test) => {
+                Some(lookups::Test { op: test.op, left: side(&test.left), right: side(&test.right) })
+            }
+            Post::Compute(_) => None,
+        });
+        let slots = rule.slots.iter().map(|slot| match slot {
+            HeadSlot::Var(v) => lookups::Arg::Var(*v),
+            HeadSlot::Code(code) => lookups::Arg::Is(*code),
+        });
+        Some(lookups::Rule {
+            head: preds.iter().position(|p| *p == rule.head)?,
+            slots: slots.collect(),
+            tests: tests.collect::<Option<_>>()?,
+            atoms,
+        })
+    };
+    let rules: Vec<lookups::Rule> = recursive.collect::<Vec<_>>().iter().map(of).collect::<Option<_>>()?;
+    (!rules.is_empty() && preds.iter().all(narrow)).then_some(Looked { rules, others })
+}
+
+/// The component of these predicates between two rounds, with all rows and those of the last round, by indices ([`crate::lookups`]), on the host. Its rows, its rounds
+/// and its inferences are those of the joins. `None` if it has too few constants for that, unless it is `forced`.
+fn by_index<D: Device>(
+    on: &Evaluator<'_, D>,
+    preds: &[Symbol],
+    looked: &Looked,
+    known: &BTreeMap<Symbol, Table<D>>,
+    (all, new): (&AllRows<D>, &BTreeMap<Symbol, Table<D>>),
+    forced: bool,
+    report: &mut Vec<RoundReport>,
+) -> Res<Option<Evaluated<D>>> {
+    let started = std::time::Instant::now();
+    let read = |table: &Table<D>| Ok((columns(on.device, table)?, table.rows));
+    let own = preds.iter().map(|p| read(&all[p].tables[0])).collect::<Res<Vec<_>>>()?;
+    let last = preds.iter().map(|p| read(&new[p])).collect::<Res<Vec<_>>>()?;
+    let others = looked
+        .others
+        .iter()
+        .map(|p| read(known.get(p).ok_or(format!("`{p}` was read before it was computed"))?));
+    let others = others.collect::<Res<Vec<_>>>()?;
+    let mut rules = looked.rules.clone();
+    let args = |rule: &mut lookups::Rule, f: &mut dyn FnMut(&mut u32)| {
+        let args = rule.atoms.iter_mut().flat_map(|atom| &mut atom.args).chain(&mut rule.slots);
+        args.for_each(|arg| {
+            if let lookups::Arg::Is(constant) = arg {
+                f(constant)
+            }
+        });
+    };
+    let mut constants = Vec::new();
+    rules.iter_mut().for_each(|rule| args(rule, &mut |constant| constants.push(*constant)));
+    // Their columns, without the zeros before them.
+    let values = own.iter().chain(&others).map(|(data, rows)| &data[*rows..]);
+    let domain = Domain::of(values.chain([&constants[..]]));
+    let n = domain.constants.len();
+    if !forced && n < DENSE_LEAST {
+        return Ok(None);
+    }
+    rules.iter_mut().for_each(|rule| args(rule, &mut |constant| *constant = domain.place(*constant) as u32));
+    let rows = |(data, count): (Vec<u32>, usize), p: &Symbol, arity: &dyn Fn(&Symbol) -> usize| {
+        let columns = arity(p);
+        let mut rows = vec![0; columns * count];
+        fill_parts_of(&mut rows, columns, |i, row| {
+            row.iter_mut().enumerate().for_each(|(j, x)| *x = domain.place(data[(1 + j) * count + i]) as u32);
+        });
+        lookups::Rows { columns, data: rows }
+    };
+    let arity = |p: &Symbol| all.get(p).map_or_else(|| known[p].cols, |own| own.tables[0].cols) - 1;
+    let of_own = |tables: Vec<(Vec<u32>, usize)>| -> Vec<lookups::Rows> {
+        tables.into_iter().zip(preds).map(|(data, p)| rows(data, p, &arity)).collect()
+    };
+    let (own, last) = (of_own(own), of_own(last));
+    let others: Vec<lookups::Rows> =
+        others.into_iter().zip(&looked.others).map(|(data, p)| rows(data, p, &arity)).collect();
+    let columns: Vec<usize> = own.iter().map(|rows| 1 + rows.columns).collect();
+    let given = lookups::Given { constants: domain.constants, rules, fixed: others, all: own, new: last };
+    let (mut started, mut inferences) = (started, on.inferences);
+    let tables = lookups::evaluate(given, on.limit, &|| on.device.room(), &mut |round| {
+        inferences += round.inferences;
+        report.push(RoundReport {
+            added: preds.iter().cloned().zip(round.added).collect(),
+            inferences: round.inferences,
+            time: std::mem::replace(&mut started, std::time::Instant::now()).elapsed(),
+        });
+    });
+    let tables = tables.map_err(|most| format!("a table of more than {most} rows is {TOO_LARGE}"))?;
+    let relations = tables.into_iter().zip(preds).zip(columns).map(|((data, p), cols)| {
+        let rows = data.len() / cols;
+        (p.clone(), Lies::Host(Coded { data: Arc::new(data), rows, cols }))
+    });
+    let relations = relations.collect();
+    Ok(Some((relations, report.len(), inferences, std::mem::take(report), Some(Took::Index))))
+}
+
+/// Fills rows of so many columns, each by its number.
+fn fill_parts_of(data: &mut [u32], columns: usize, f: impl Fn(usize, &mut [u32]) + Sync) {
+    let size = (data.len() / columns).div_ceil(parts_for(data.len())).max(1);
+    streamlog_core::threads::at_once(data.chunks_mut(size * columns).enumerate(), |(k, part)| {
+        part.chunks_mut(columns).enumerate().for_each(|(i, row)| f(k * size + i, row));
+    });
 }
 
 /// What came of a component that was evaluated row by row.
@@ -3429,7 +3601,7 @@ impl Ahead {
             Dense::Auto if form.keeps().is_some() => DENSE_LEAST..=usize::MAX,
             Dense::Auto | Dense::Joined => DENSE_LEAST..=DENSE_MOST,
             Dense::Apart if form.keeps().is_some() => 0..=usize::MAX,
-            Dense::Never | Dense::Apart | Dense::Chains => return Ok(None),
+            Dense::Never | Dense::Apart | Dense::Chains | Dense::Lookups => return Ok(None),
         };
         let few = |table: &[u32]| {
             let most = *constants.end();
@@ -3475,7 +3647,7 @@ impl Ahead {
         let rows = |e: &usize| self.others[*e].len() / 3;
         match plan {
             Dense::Always => true,
-            Dense::Never | Dense::Apart | Dense::Chains => false,
+            Dense::Never | Dense::Apart | Dense::Chains | Dense::Lookups => false,
             Dense::Auto | Dense::Joined => {
                 let multiplied = shapes.iter().map(|s| match s {
                     Shape::Right(e) | Shape::Left(e) => rows(e),
@@ -3971,9 +4143,8 @@ fn value_by_value<D: Device>(
     // The table of the rows, and what the threads have found of it.
     let room = on.device.room().map_or(usize::MAX, |bytes| bytes / (5 * size_of::<u32>()));
     let most = on.limit.min(NONE as usize / 3).min(room);
-    let found = for_each_value(n, first, steps, most).map_err(|()| {
-        format!("a table of more than {most} rows and 3 columns is too large for the device")
-    })?;
+    let found = for_each_value(n, first, steps, most)
+        .map_err(|()| format!("a table of more than {most} rows and 3 columns is {TOO_LARGE}"))?;
     let rows = found.rows();
     let mean = |sum: f64| sum / of.values.max(1) as f64;
     let derived = found.derived.iter().sum::<u64>() as f64;

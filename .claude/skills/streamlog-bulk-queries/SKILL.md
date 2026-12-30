@@ -143,7 +143,9 @@ How to restructure:
   argument by itself, and the plan says `for each value`. So write a closure of a large relation in one of
   these two forms, not as `p(x, y), p(y, z)`. Several predicates that call each other, as in a points-to analysis, are fast if they have two
   arguments and each recursive clause is a chain, whose atoms lead from the first argument of the head to the second by one variable each
-  (`va(x, y) :- vf(z, x), ma(z, w), vf(w, y)`): the plan says `row by row` then, and there is no join. On a Mac with Apple silicon, `--device ane` puts
+  (`va(x, y) :- vf(z, x), ma(z, w), vf(w, y)`): the plan says `row by row` then, and there is no join. Other recursions go `by indices` from
+  `1.0.0-beta.18` on, if their predicates have up to four arguments and no recursive clause has an aggregate or computes a value. Before, and
+  for those still, every way to a row takes memory for the time of a round: ten gigabytes for two million rows happen. On a Mac with Apple silicon, `--device ane` puts
   those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
   form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.05 s with the
   products and 13 s with joins. Where a GPU pays

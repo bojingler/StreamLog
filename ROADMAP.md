@@ -614,7 +614,8 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   where the relations multiplied have few pairs; and predicates that call each other, as in a points-to analysis, row by row without a
   join (`1.0.0-beta.17`). Still to do: rows with many of all pairs as bits there, too.
 - *Recursions that keep an argument.* Built and timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
-  argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns.
+  argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns, which go
+  by indices now, without a join (`1.0.0-beta.18`).
 - *Only what is asked for.* Built: a query on a relation that depends on a set, and that names a constant, computes the
   rows with this constant only, where the recursion has one of the usual forms (`1.0.0-beta.13`); so does a query on a predicate that calls the recursive
   one, for the values that its rules read, and what was asked about the last sets is expected of the next (`1.0.0-beta.14`); and all values are

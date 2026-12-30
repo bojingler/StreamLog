@@ -235,6 +235,16 @@ and `vf(X, X)` and `ma(X, X)` for each variable that is assigned or assigned fro
 | 200,000, 160,000, 60,000 | 4.7 million | 0.20 s | 544 MiB |
 | 30,000, 30,000, 12,000 | 6.1 million | 0.15 s | 337 MiB |
 
+**Recursions of any form**: the points-to analysis after Andersen with fields, `examples/knowledge/points-to.kl1`, whose predicate `hpt` has three arguments, over made-up programs. With `1.0.0-beta.18`, which evaluates it by indices, on the M4 Max with `cores` (2026-12-31, medians of
+five; from start to exit):
+
+| Variables | Rows | From start to exit | Memory |
+| --- | ---: | ---: | ---: |
+| 2,000 that share much | 2.1 million | 0.13 s | 173 MiB |
+| 100,000 with many loads and stores | 0.7 million | 0.14 s | 212 MiB |
+| 1,000,000 | 1.4 million | 0.36 s | 906 MiB |
+| 4,000,000 | 5.7 million | 1.45 s | 3,757 MiB |
+
 **Sets that are built**: a program puts pairs into a set one after the other, first in a predicate and then in a loop of a task. For 10,000 pairs that takes 0.015 s from start to exit and 12 MiB, for
 50,000 pairs 0.037 s and 25 MiB.
 
