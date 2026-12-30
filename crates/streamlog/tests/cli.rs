@@ -2148,37 +2148,45 @@ main :- host::start(K), rounds(K, 4), new D : fut(int), host::after(K, 80, D!), 
 }
 
 /// Relation values on the device (0.3.37): under `--device`, a relation instance is
-/// computed on that device, its closure by the dense plan once its domain is large enough
-/// (each round has one closure, which both of its questions read);
-/// without `--device`, on `cores`, and on `rows`, by the machine's own evaluator on the CPU. The exposure service of
+/// computed on that device, and without it on `cores`; on `rows` by the machine's own evaluator on the CPU. The exposure service of
 /// the examples at 512 hosts: its trace was established by the joins, with the dense plan
-/// off. At 128 hosts the CPU's evaluator, which knows no dense plan, gives what the device gives.
+/// off. At 128 hosts the CPU's evaluator, which knows no dense plan, gives what the device gives. Its questions are a search each (1.0.0-beta.16).
+/// If it counts the pairs of the closure instead, it needs all of that, and has it by the dense plan, as soon as its domain is large enough.
 #[test]
 fn relation_values_are_computed_on_the_device_and_their_closures_by_the_dense_plan() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/knowledge/exposure.kl1");
+    let text = std::fs::read_to_string(&file).expect("the example");
     let file = file.to_str().expect("a UTF-8 path");
-    let counted = |options: &[&str], input: &str, expected: &str, computed: &str| {
+    let counted = |file: &str, options: &[&str], input: &str, expected: &str, computed: [&str; 2]| {
         let ran = run(&["run"], file, options, input);
         assert_eq!((ran.status, ran.stdout.as_str()), (0, expected), "{options:?} {input}\n{}", ran.stderr);
-        assert!(
-            ran.stderr.contains(&format!("streamlog: relation instances: {computed}\n")),
-            "{}",
-            ran.stderr
-        );
+        // What the choice of a plan for a search depends on, the threads among it, is another one on every machine.
+        let line = ran.stderr.lines().find(|line| line.starts_with("streamlog: relation instances: "));
+        let line = line.unwrap_or_else(|| panic!("{}", ran.stderr));
+        assert!(computed.iter().all(|part| line.contains(part)), "{line}");
+        assert!(line.ends_with("0 followed from the one before, 0 on the CPU"), "{line}");
     };
     let large = "net?run(8, 64, 20, 3, 1)\n";
     let trace = "beat!seen(1,384,512)\nbeat!seen(2,384,0)\nbeat!seen(3,384,448)\ndone!3\n";
-    counted(
-        &["--device", "cores", "--counters"],
-        large,
-        trace,
-        "6 computed on the device `cores` (3 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 followed from the one before, 0 on the CPU",
-    );
+    let on_cores = ["6 computed on the device `cores` (", "6 from a part of a recursion below)"];
+    counted(file, &["--device", "cores", "--counters"], large, trace, on_cores);
     let small = "net?run(8, 16, 20, 4, 1)\n";
     let trace = "beat!seen(1,96,16)\nbeat!seen(2,96,112)\nbeat!seen(3,96,112)\nbeat!seen(4,112,0)\ndone!4\n";
-    let on_cores = "8 computed on the device `cores` (4 by the dense plan, 0 only for the constants asked for, 0 from a part of a recursion below), 0 followed from the one before, 0 on the CPU";
-    counted(&["--counters"], small, trace, on_cores);
-    counted(&["--device", "cores", "--counters"], small, trace, on_cores);
+    let on_cores = ["8 computed on the device `cores` (", "8 from a part of a recursion below)"];
+    counted(file, &["--counters"], small, trace, on_cores);
+    counted(file, &["--device", "cores", "--counters"], small, trace, on_cores);
+    // Every pair counts: the closure of each round is read by both questions.
+    let (one, all) = ("N = count{X | exposed(P, I, X)}", "N = count{X, Y | reach(P, I, X, Y)}");
+    assert_eq!(text.matches(one).count(), 1);
+    let pairs = program("exposure-pairs.kl1", &text.replace(one, all));
+    // At 512 hosts the evaluator on the CPU would take half a minute.
+    for (input, rounds, other) in [(small, 4, "rows"), (large, 3, "cpu")] {
+        let expected = run(&["run"], &pairs, &["--device", other], input);
+        assert_eq!(expected.status, 0, "{}", expected.stderr);
+        let computed = format!("{} computed on the device `cores` ({rounds} by the dense plan", 2 * rounds);
+        let from = "0 from a part of a recursion below)";
+        counted(&pairs, &["--counters"], input, &expected.stdout, [&computed, from]);
+    }
     let on_rows = run(&["run"], file, &["--device", "rows"], small);
     assert_eq!((on_rows.status, on_rows.stdout.as_str()), (0, trace), "{}", on_rows.stderr);
     // Two instances of one predicate in one evaluation, each a predicate of its own.

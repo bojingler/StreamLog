@@ -12,10 +12,13 @@
 % - how many hosts can reach the sensitive subnet, over any number of hops (`exposure`);
 % - how many hosts a host drawn at random can reach (`from`).
 %
-% Under `--device`, each answer is computed on that device: the links by joins, and their
-% closure by products of bit matrices once the network is large and dense enough (the
-% dense plan): on the GPU with `--device metal`, on the Neural Engine with `--device ane`.
-% Without `--device`, on the CPU. A change replaces the oldest rule by a new one, drawn by
+% Under `--device`, each answer is computed on that device; without it, on the CPU. Neither
+% question needs the whole closure: the first one does not say which sensitive host was
+% reached, so all of them are one search (since `1.0.0-beta.16`), and the second one is a
+% search from the host drawn. A program that asks for the closure itself, as
+% `N = count{X, Y | reach(P, I, X, Y)}`, has it computed by products of bit matrices once the
+% network is large and dense enough (the dense plan): on the GPU with `--device metal`, on the
+% Neural Engine with `--device ane`. A change replaces the oldest rule by a new one, drawn by
 % a generator of the program, so that every run is the same.
 %
 % The input `net?run(Subnets, Hosts, Rules, Rounds, Every)` sets the size: `Subnets`

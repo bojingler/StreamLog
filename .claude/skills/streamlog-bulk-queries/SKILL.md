@@ -213,8 +213,8 @@ plan, how many only for the constants asked for and how many from a part of a re
 asking again about the same links costs nothing, and released once none does (the last sets of a predicate stay a little longer), so a
 service that runs long with ever new links does not grow with them. The program above is
 complete; the StreamLog repository has the same service with four nodes, as
-`examples/knowledge/reachability.kl1`, and a network exposure service large enough to keep
-a GPU or the Neural Engine busy, as `examples/knowledge/exposure.kl1`, if you have a
+`examples/knowledge/reachability.kl1`, and a network exposure service with thousands of
+hosts and rules, as `examples/knowledge/exposure.kl1`, if you have a
 clone.
 
 ## Results
