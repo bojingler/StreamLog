@@ -69,17 +69,17 @@ main :- S = @gpu all(Y : reach(0, Y)), once set::card(S, N), n ! N.
 
 If most nodes reach most others, the closure goes over to bit matrices, up to 65,536 constants. Four shapes qualify: `p(x, y), e(y, z)`, its mirror, `p(x, y), p(y, z)`, and `e(x, u), p(u, v), f(v, z)`. In place of `e` one atom with
 constants, more columns and tests on its own variables does as well (`road(Y, open, W, Z), W \== toll`), and the two ends may have to differ (`X \== Z`). Any other test that compares variables of two atoms keeps it from them. On an M4 Max
-the closure of a ring of 4,096 constants, 17 million pairs, takes 0.05 s that way.
+the closure of a ring of 4,096 constants, 17 million pairs, takes 0.05 s that way. The engine estimates both ways, for the cores that the machine has: on a few cores, or where only half of all pairs are there, it may go value by value instead.
+
+Here each number leads to the ten that begin with its last digit, so two steps lead from any of them to any other:
 
 ```kl1
-% prints: n!99
+% prints: n!100
 % plan: reach: dense
 :- ext n : ch(int).
 :- table digit(-int) = {(0), (1), (2), (3), (4), (5), (6), (7), (8), (9)}.
-:- pred node(-int).
-node(N) :- digit(A), digit(B), int::mul(A, 10, T), int::add(T, B, N).
 :- pred link(-int, -int).
-link(X, Y) :- node(X), int::add(X, 1, Y), node(Y).
+link(X, Y) :- digit(A), digit(B), digit(C), X = 10 * A + B, Y = 10 * B + C.
 
 :- pred reach(-int, -int).
 reach(X, Y) :- link(X, Y).
