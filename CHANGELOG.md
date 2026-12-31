@@ -16,11 +16,11 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.21`
+## [1.0.0-beta.21] - 2026-12-31
 
-**`tabled all` over a set that the program holds is as fast as `@gpu all`, and a rule that computes a value takes memory for its rows, not for the ways to them.** Nothing changed in the language, and no answer changed.
+The fifteenth published beta. **`tabled all` over a set that the program holds is as fast as `@gpu all`, and a rule that computes a value takes memory for its rows, not for the ways to them.** Nothing changed in the language, and no answer changed.
 
-#### Changed
+### Changed
 
 - **The bulk engine answers `tabled all` over sets that the query passes**, if they have 16 elements or more, all together. The two forms mean the same (Theorem 4), but `tabled all` computed the whole relation from terms, on one thread, for each new set. Now it is computed on the device
   of the run, for the constants of the query alone where that is enough, and from the last one if the set has changed a little. Smaller sets stay where they were, since the way there and back takes longer than computing them.
@@ -29,7 +29,7 @@ the commit message and in this file as it stood at that commit.
   or a result beyond 32 bits, the joins stay.
 - **The sample that decides between joins and indices looks at all rows of some values of the head.** Before, it did not see that rows come many times if the atom that a rule begins with has three columns or more, and the joins stayed. This helps rules without a computed value, too.
 
-#### Measured
+### Measured
 
 On the M4 Max, which did nothing else, 2026-12-31; medians of five, from start to exit, the versions in turn.
 
@@ -56,11 +56,12 @@ Who shares a label with whom, 2,000 nodes with 45 of 50 labels each, and a weigh
 
 The lookups run on the processor with `metal`, too.
 
-#### Verified
+### Verified
 
-On an Apple M3 Ultra and on Linux with an RTX 4090.
+On an Apple M3 Ultra, on Linux with an RTX 4090, and under Windows with two RTX 5090.
 
 - 883 tests on macOS and 881 on Linux, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device of the two machines, and every device check.
+- Under Windows CUDA on both cards, OpenCL and `xpu` passed the conformance cases, the device checks, and the tests with generated programs.
 - 872 evaluations of random rules with computed values have the rows and the inferences of the joins.
 - Of 17 faults that were put into the new code on purpose, the tests find all.
 
@@ -68,40 +69,12 @@ On an Apple M3 Ultra and on Linux with an RTX 4090.
 
 The fourteenth published beta. **The documentation is sorted by what a reader wants, explains with pictures, and is held to the program by tests.** Nothing changed in the language, and no answer changed.
 
-### Added
+In short: the one long page about syntax is ten pages, [`docs/README.md`](docs/README.md) leads to all of them, and tests compare links, programs, commands and options with the program. New are the pages on tasks, search, relations, modes and types, the diagrams, [which form is fast](docs/performance/choosing-a-form.md) and the [white paper](docs/white-paper.md).
+`run --bulk-report` and `streamlog plan` no longer fail for a program whose numbers go beyond 32 bits.
 
-- **Which form is fast.** [`docs/performance/choosing-a-form.md`](docs/performance/choosing-a-form.md), also in the plugin for Claude Code, says which form of a rule to write for which question, with an example for each way in which the bulk engine evaluates. A test compares every
-  example with what the engine really does, and a new way of evaluation without an example turns it red.
-- **Five pages on the language**: [tasks, channels and failure](docs/language/concurrency.md), [rules and search](docs/language/search.md), [relations](docs/language/relations.md), [modes and promises](docs/language/modes.md), [types](docs/language/types.md).
-- **Diagrams**: the lives of a task, a channel and a future; the way of a promise from hand to hand; what a failure reaches; a search tree; a relation computed round by round; what runs on the processor and what on a device; how specification, Lean and Rust hang together.
-- [`docs/verification/README.md`](docs/verification/README.md): what holds each part to the next, and what that does not show.
-- **A [white paper](docs/white-paper.md)** for researchers: the design, the theorems and what they assume, the implementation, how it is held to the language, what was measured, related work, and the limits.
-- **Tests for the documents** (`crates/streamlog/tests/documents.rs`): every link and heading, every program, the output that the pages show, commands, options, exit statuses, devices, built-ins, the rules and sections of the specification that a page names. `CONTRIBUTING.md` says which
-  page belongs to which source.
-
-### Changed
-
-- **`docs/syntax.md` was 2,900 lines, and only 1,200 of them about syntax.** Its text stands on ten pages now, under the same headings: `docs/language/syntax.md`, `docs/reference/` (commands, queries, files, library, host interface, tests, diagnostics, what is promised) and
-  `docs/integrations/`. The old place is a signpost, since the messages of earlier versions name it. What was normative is normative on its new page. [`docs/README.md`](docs/README.md) lists all pages.
-- **Claims are as strong as the facts.** Two readers went through all overview pages and all skills with the program at hand. Some of what was too broad, or no longer true:
-  - `explain` is for relations, the predicates that `tabled all` takes. A predicate that is searched from the top down has answers and no explanation.
-  - A deadlock is reported when no task at all can move, not when two are stuck and others go on.
-  - `streamlog test` finds a rare deadlock among the first 5,000 states; only if its line says that every run was explored is there none.
-  - The clock, timers, random numbers and arguments need no option on the command line.
-  - That `@gpu` changes no result is proved for the language, and tested for the devices.
-  - A set as an argument wants `@gpu all`: `tabled all` gives the same answers, and computes the whole relation again for each new set.
-
-### Fixed
-
-- `run --bulk-report` ended with status 70 for a program whose numbers go beyond the 32 bits of a device's column, which runs well without the option. It says now that the processor computed the relations, and runs the program. `streamlog plan` says the same instead of failing.
-- Five options of `conform`, `bench` and `device check` were on no page.
-
-### Verified
-
-On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
-
-- 878 tests on macOS and 876 on Linux, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device of the two machines, and every device check.
-- The new tests found a fault of the documents themselves before the release: an example whose evaluation depended on the number of cores. It holds from one core to 24 now.
+It passed with 878 tests on macOS and 876 on Linux, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.20`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.20/CHANGELOG.md).
 
 ## [1.0.0-beta.19] - 2026-12-31
 
