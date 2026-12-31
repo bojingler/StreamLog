@@ -16,76 +16,37 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.22`
+## [1.0.0-beta.22] - 2026-12-31
 
-**Programs written for Soufflé run on StreamLog, and a comparison with Soufflé can be repeated by anybody.** Nothing changed in the language or in the engine, and no answer changed.
+The sixteenth published beta. **Programs written for Soufflé run on StreamLog, and a comparison with Soufflé can be repeated by anybody.** Nothing changed in the language or in the engine, and no answer changed.
 
-#### Added
+### Added
 
 - **Programs written for Soufflé run on StreamLog.** [`tools/from-souffle.py`](tools/from-souffle.py) translates a Datalog program for [Soufflé](https://souffle-lang.github.io) with its fact files, and refuses what it cannot translate, with the line. Of the 266 test programs in Soufflé's repository, 109 give the
   same results as there and none gives another one; 152 are refused, most often for a value computed inside a recursion, records or components. [`docs/integrations/souffle.md`](docs/integrations/souffle.md) says what is translated.
 - **A comparison with Soufflé that anybody can repeat**: [`public-data/souffle`](public-data/souffle/README.md) has the questions, the rules of the measurement, written down before the first timed run, the scripts, and the results. On one machine StreamLog was faster in all questions but one, 1.4 to 9 times outside the dense graphs, and took two to eight times the memory there.
 
-#### Changed
+### Changed
 
 - The page of measurements says that the Linux machine has memory in seven of its eight channels, and the Windows machine faster memory in all eight.
 - **`1.0.0` waits for others.** It follows six months after StreamLog was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. Until now the second half was the whole condition, and gave the date 24 June 2027. `ROADMAP.md` (*Decided*, item 50) says what counts as use.
 
-#### Verified
+### Verified
 
 On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
 
-- @@M tests on macOS and @@L on Linux, the 385 conformance cases on every device of the two machines, and every device check.
+- 887 tests on macOS and 885 on Linux, the 385 conformance cases on every device of the two machines, and every device check.
 - The translator on the 266 test programs of Soufflé 2.5: 109 with the results that lie beside them, 2 that only print sizes, one that did not finish in 40 seconds, 2 without their facts, 152 refused, none with another result.
 
 ## [1.0.0-beta.21] - 2026-12-31
 
 The fifteenth published beta. **`tabled all` over a set that the program holds is as fast as `@gpu all`, and a rule that computes a value takes memory for its rows, not for the ways to them.** Nothing changed in the language, and no answer changed.
 
-### Changed
+In short: the bulk engine answers `tabled all` over sets with 16 elements or more, so that a thousand questions about a chain of 64 links take 0.13 s instead of 1.18 on the M4 Max. A rule with a sum or another computed value goes by indices where a sample says that it pays: 20 million rows from 162 million pairs take 0.70 s and 1,838 MiB instead of 1.11 s and 15,700 MiB.
 
-- **The bulk engine answers `tabled all` over sets that the query passes**, if they have 16 elements or more, all together. The two forms mean the same (Theorem 4), but `tabled all` computed the whole relation from terms, on one thread, for each new set. Now it is computed on the device
-  of the run, for the constants of the query alone where that is enough, and from the last one if the set has changed a little. Smaller sets stay where they were, since the way there and back takes longer than computing them.
-- `run --batches` and `--counters` count these questions, too. The batch record of the test mode names `@gpu all` alone, as §5.1 has it.
-- **Rules with a computed value can go by indices**, as others do since `1.0.0-beta.19`: `cost(X, Z, C) :- road(X, Y, A), road(Y, Z, B), C = A + B`. The results for all values that the operands can have are a small table, and the computation is one more atom. With more than 1,048,576 of them,
-  or a result beyond 32 bits, the joins stay.
-- **The sample that decides between joins and indices looks at all rows of some values of the head.** Before, it did not see that rows come many times if the atom that a rule begins with has three columns or more, and the joins stayed. This helps rules without a computed value, too.
-
-### Measured
-
-On the M4 Max, which did nothing else, 2026-12-31; medians of five, from start to exit, the versions in turn.
-
-`tabled all` with `cores`: a chain of links with one link more in each round, and the question what a node near its end reaches.
-
-| Links | Rounds | `1.0.0-beta.19` | now | now with `@gpu all` |
-| ---: | ---: | ---: | ---: | ---: |
-| 4 | 4,000 | 0.06 s | 0.06 s | 0.15 s |
-| 16 | 3,000 | 0.22 s | 0.23 s | 0.23 s |
-| 64 | 1,000 | 1.18 s | 0.13 s | 0.13 s |
-| 256 | 60 | 1.39 s | 0.02 s | 0.02 s |
-| 1,024 | 6 | 2.70 s | 0.02 s | 0.02 s |
-
-At 16 elements, where the engine takes over, it is no faster yet. Below, `tabled all` stays the faster form.
-
-Who shares a label with whom, 2,000 nodes with 45 of 50 labels each, and a weight from 0 to 2 at each; 162 million pairs, each counted once for each label in common. The memory is the largest that the process held, that of the GPU included.
-
-| | Device | Rows | `1.0.0-beta.19` | now |
-| --- | --- | ---: | ---: | ---: |
-| with the sum of the two weights | `cores` | 19.9 million | 1.11 s, 15,700 MiB | 0.70 s, 1,838 MiB |
-| | `metal` | | 2.15 s, 10,576 MiB | 0.75 s, 2,220 MiB |
-| with both weights | `cores` | 35.7 million | 1.73 s, 12,302 MiB | 1.24 s, 4,234 MiB |
-| | `metal` | | 2.44 s, 10,737 MiB | 1.34 s, 4,332 MiB |
-
-The lookups run on the processor with `metal`, too.
-
-### Verified
-
-On an Apple M3 Ultra, on Linux with an RTX 4090, and under Windows with two RTX 5090.
-
-- 883 tests on macOS and 881 on Linux, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device of the two machines, and every device check.
-- Under Windows CUDA on both cards, OpenCL and `xpu` passed the conformance cases, the device checks, and the tests with generated programs.
-- 872 evaluations of random rules with computed values have the rows and the inferences of the joins.
-- Of 17 faults that were put into the new code on purpose, the tests find all.
+It passed with 883 tests on macOS and 881 on Linux, and 385 conformance cases on the runtime and every
+device, under Windows with CUDA, too. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.21`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.21/CHANGELOG.md).
 
 ## [1.0.0-beta.20] - 2026-12-31
 

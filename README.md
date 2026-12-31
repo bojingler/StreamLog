@@ -13,7 +13,7 @@ an implementation that is checked against it.
 **Try it** [in the browser](https://bojingler.github.io/StreamLog/), with nothing to install, or on the command line (Rust 1.85 or later):
 
 ```
-cargo install streamlog --version 1.0.0-beta.21
+cargo install streamlog --version 1.0.0-beta.22
 ```
 
 ## A taste
@@ -123,7 +123,7 @@ The measurements, their conditions and what they do not show are in [`docs/perfo
 
 ## Status
 
-Version `1.0.0-beta.22`, a beta, and young (the last release is `1.0.0-beta.21`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
+Version `1.0.0-beta.22`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
 not meant for production.
 
 **The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version
@@ -210,7 +210,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 | see programs | [`examples/`](examples/README.md), each with the trace it is tested against |
 | run, test and query programs, choose a device | [`docs/guides/running.md`](docs/guides/running.md) |
 | write a relation so that it is fast | [`docs/performance/choosing-a-form.md`](docs/performance/choosing-a-form.md) |
-| run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.21"`) and [`docs/integrations/rust.md`](docs/integrations/rust.md) |
+| run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.22"`) and [`docs/integrations/rust.md`](docs/integrations/rust.md) |
 | try rules that you wrote for Soufflé | [`docs/integrations/souffle.md`](docs/integrations/souffle.md): a translator |
 | write StreamLog with Claude Code | [`docs/integrations/claude-code.md`](docs/integrations/claude-code.md): skills and a workspace server |
 | look something up | [`docs/README.md`](docs/README.md), all pages by topic; [`docs/language/syntax.md`](docs/language/syntax.md) is the syntax |

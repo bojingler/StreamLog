@@ -2,7 +2,7 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 31 December 2026 · version 1.0.0-beta.21, specification v0.13.12
+The StreamLog Authors · 31 December 2026 · version 1.0.0-beta.22, specification v0.13.12
 
 *The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
@@ -17,7 +17,7 @@ specification and under hypotheses that we name. **The proofs are about the lang
 machine that follows the rules one by one, a parallel runtime, and a bulk engine for processors and GPUs. Tests connect it with the language.
 
 This paper describes the design, the theorems with their assumptions, the implementation, the ways in which it is held to the language, and the measurements that exist, including those
-in which a GPU does not pay. The system is a beta, its first commit is a little over three weeks old, and we know of no users outside the project. We have not run other engines on our machines.
+in which a GPU does not pay. The system is a beta, its first commit is a little over three weeks old, and we know of no users outside the project. Of other engines only Soufflé was run on one of our machines, on seven questions ([results](../public-data/souffle/README.md)).
 
 ## 1. Introduction
 
@@ -50,7 +50,7 @@ StreamLog takes up this line. From our point of view the project left four thing
 What the combination is for is the *borders*. A search inside a task leaks nothing but its answers (rule (all), Section 3.1), no other task can influence it (Theorem 5(e)), and an answer that is owed to somebody has an owner wherever it travels, in a task, a message or a group
 (Theorem 3(b)). Between separate systems no such statement can be made.
 
-**What this paper does not claim.** The Rust code is not verified. There is no comparison with other engines on common hardware. The specification, code, proofs and tests are young, and no outside
+**What this paper does not claim.** The Rust code is not verified. The only comparison on common hardware is with one engine, Soufflé, on seven questions ([results](../public-data/souffle/README.md)). The specification, code, proofs and tests are young, and no outside
 expert has reviewed them as far as we know. Section 9 has the full list.
 
 ```mermaid
@@ -525,7 +525,7 @@ Papers on Datalog engines often ask which node reaches which, and which two node
 
 GPUlog is not the fastest published engine here: SRDatalog [32] reports 3.23 s for the same generation of `fe_body` and 1.04 s for that of `fe_sphere`, on an NVIDIA RTX 6000 Ada.
 
-**This is no race on equal terms, and it does not show that StreamLog is a faster Datalog engine.** The machines differ. We did not run the other engines, and we found no statement in that paper on whether loading is included. Above all the methods differ. Those engines join tables. Here the same
+**This is no race on equal terms, and it does not show that StreamLog is a faster Datalog engine.** The machines differ. We did not run the other engines on these graphs, and we found no statement in that paper on whether loading is included. Above all the methods differ. Those engines join tables. Here the same
 generation is computed as products of bit matrices, and reachability so or value by value. The graphs were chosen because their nodes, at most 65,536, fit such matrices. Bit matrices for exactly these two questions were used by RecStep before [30]. On rules with many joins, as program analysis has them, for which Soufflé, GPUlog, SRDatalog [32] and FlowLog
 [33] are built, we have no comparison at all.
 
@@ -601,7 +601,7 @@ Motik et al. [38]. DBSP [39] is a general theory, which we do not use.
 
 **Of the bulk engine.** A program without a relational predicate gets nothing from it. Rationals, strings and sets that a rule creates are computed by a plain evaluator on the processor. Joins have no optimizer. It runs on one machine, in memory.
 
-**Of the evaluation.** No other engine was run on our hardware. Two questions on six public graphs, chosen to fit the method, say little about other workloads. The program analyses that we timed are made up. The baselines in Section 7.2 are our own older versions. The classics of logic programming are small.
+**Of the evaluation.** Of other engines only Soufflé was run on our hardware, on seven questions: StreamLog was faster in six of them and took two to eight times the memory outside of dense graphs ([results](../public-data/souffle/README.md)). Two questions on six public graphs, chosen to fit the method, say little about other workloads. The program analyses that we timed are made up. The baselines in Section 7.2 are our own older versions. The classics of logic programming are small.
 
 **Of the proofs.** They are about definitions that were transcribed by hand from the specification. If a rule was misread in the same way in Lean and in Rust, neither would tell.
 
@@ -613,7 +613,7 @@ from each other. We know of no review by an outside expert.
 ## 10. Conclusion
 
 StreamLog puts search, tasks and relations into one small language and makes the borders between them explicit. What crosses a border is a complete value, a set, or a promise with one owner. The theorems of its specification are mechanized, and that work found errors in it. The implementation is fast on a narrow class of relations, ordinary elsewhere, and tied to the
-language by tests rather than proofs. Three things would change this assessment most: an evaluation against other engines on common hardware and real analyses, a proof or a verified test oracle that reaches the checker, and readers who try to break it.
+language by tests rather than proofs. Three things would change this assessment most: an evaluation against more engines and on more real analyses, a proof or a verified test oracle that reaches the checker, and readers who try to break it.
 
 ## References
 
@@ -681,7 +681,7 @@ language by tests rather than proofs. Three things would change this assessment 
 
 ## Appendix: how to check the claims
 
-Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.21` or a build.
+Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.22` or a build.
 
 | Claim | Where, or how |
 | --- | --- |
