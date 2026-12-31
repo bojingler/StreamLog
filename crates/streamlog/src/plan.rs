@@ -269,7 +269,12 @@ pub fn report(
             );
         }
         // The same without a derived row that is not new.
-        if component.by_index {
+        if component.by_index && !recursive {
+            let _ = writeln!(
+                out,
+                "  by indices: the joins would have too many pairs, and derive most rows many times; so each rule goes through the rows of one atom and looks the others up, on the host, and a row that is derived again is dropped at once",
+            );
+        } else if component.by_index {
             let _ = writeln!(
                 out,
                 "  by indices: from the round on where the joins took too long for what they found, or had no memory for it, each rule goes through the new rows of one atom and looks the others up, on the host; a derived row that is there already is dropped at once, so nothing is sorted or merged",

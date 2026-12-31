@@ -16,6 +16,38 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.19`
+
+**A rule that derives its rows many times over takes memory for the rows, with recursion or without.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **Rules without recursion go by indices where that pays**, and so does the first round of a recursion. `pair(X, Z) :- has(X, L), has(Z, L)`, who shares a label with whom, finds each pair once for each label that the two have in common, and the joins hold all of these in memory at once. If
+  they have more than a million pairs and eight for each row that they read, a sample now tells how often a row is derived; from four times on, each rule goes through the rows of one atom, looks the others up, and drops what is there already. The rows and the inferences are the same as before, on every device
+  ([`docs/device-abi.md`](docs/device-abi.md), *Rules without recursion*).
+- **What is too large for the joins is no error any more** here either, if the rules have a form that indices can evaluate: up to four arguments, no aggregate and no computed value.
+
+#### Measured
+
+On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five, from start to exit. The versions before evaluated such rules as `1.0.0-beta.16` did. Pairs are counted once for each label in common.
+
+| Program | Pairs | Rows | `1.0.0-beta.16` | now |
+| --- | ---: | ---: | ---: | ---: |
+| who shares a label, 3,000 nodes, 200 labels, 300,000 links | 279 million | 9.0 million | 1.53 s, 18,174 MiB | 0.63 s, 836 MiB |
+| with 1,000 labels | 82 million | 9.0 million | 0.50 s, 5,719 MiB | 0.33 s, 845 MiB |
+| 100,000 nodes, 100,000 labels, a million links | 11 million | 10.1 million | 0.27 s, 1,223 MiB | 0.29 s, 1,235 MiB |
+| all pairs two links apart, a million links | 10 million | 10.0 million | 0.26 s, 1,134 MiB | 0.28 s, 1,151 MiB |
+
+The last two find each pair about once. They stay with the joins, and the question to the sample is what they take longer.
+
+#### Verified
+
+On an Apple M3 Ultra and on Linux with an RTX 4090. The machine with Windows and two RTX 5090 has not seen this version yet.
+
+- 863 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
+- 17,482 components without recursion in 40,000 random programs, and 16,360 with it, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
+- Of 13 faults that were put into the new code on purpose, the tests find all.
+
 ## [1.0.0-beta.18] - 2026-12-31
 
 The twelfth published beta. **No recursion over predicates with up to four arguments keeps every way to a row in memory any more.** Nothing changed in the language, and no answer changed.

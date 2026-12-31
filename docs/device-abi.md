@@ -425,6 +425,11 @@ a row may be derived some hundred times, and all of them stood in memory at once
 The rows, the rounds, the rows that each adds and the inferences are those of the joins. The predicates have one to four arguments, and so have those they read; atoms may be negated, have constants and repeat variables, and there may be tests. A rule with an aggregate or a computed value keeps the joins, and so
 does a component with fewer than 64 constants.
 
+**Rules without recursion** (since `1.0.0-beta.19`), and the first round of a recursion, are one round of the same: one atom of each rule, the one with the most variables that the head has before its last column, takes the part of the new rows, and the others are looked up.
+Joins are the better way if each row is derived once or twice, and nobody knows that before. So the joins begin with a limit, a million pairs or eight for each row read, whatever is more. Only if one of them has more, 256 beginnings of rows, spread evenly over that atom, are evaluated
+by indices, which tells how often a row is derived. If that is four times or more, the round goes by indices, and else by joins without a limit. If the device has no memory for these, the indices do it after all. Who shares a label with whom, 3,000 nodes with 200 labels and
+280 million pairs for 9 million rows, took 18 GB by joins on an M4 Max, and takes 0.8 GB.
+
 **Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
 the same generation of a tree, adds `E · Δ · F` in a round: the first product goes to a matrix of its own, whose bits are
 counted, and the second takes them. A pair of the first product that several `u` give is met once there, where

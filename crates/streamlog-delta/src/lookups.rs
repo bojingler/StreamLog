@@ -92,6 +92,10 @@ pub struct Given {
     /// The rows of each predicate, and those of them that the last round added.
     pub all: Vec<Rows>,
     pub new: Vec<Rows>,
+    /// So many predicates at the end are complete relations whose rows take the part of new ones in one round, and are in `new` alone. They are no heads, and no other atom reads them.
+    pub passing: usize,
+    /// Whether to look first if this pays against joins, by some of the new rows.
+    pub doubtful: bool,
 }
 
 /// What a round added to each predicate, and how many head rows its rules derived.
@@ -195,7 +199,7 @@ pub fn evaluate(
     limit: usize,
     room: &dyn Fn() -> Option<usize>,
     told: &mut dyn FnMut(Round),
-) -> Result<Vec<Vec<u32>>, usize> {
+) -> Result<Option<Vec<Vec<u32>>>, usize> {
     let widest = given.all.iter().chain(&given.fixed).map(|rows| rows.columns).max().unwrap_or(1);
     match fits(widest, given.constants.len()) {
         true => evaluated::<u64>(given, limit, room, told),
@@ -208,7 +212,10 @@ fn evaluated<K: Key>(
     limit: usize,
     room: &dyn Fn() -> Option<usize>,
     told: &mut dyn FnMut(Round),
-) -> Result<Vec<Vec<u32>>, usize> {
+) -> Result<Option<Vec<Vec<u32>>>, usize> {
+    if given.doubtful && !pays::<K>(&given) {
+        return Ok(None);
+    }
     let mut component = Lookups::<K>::new(given);
     // A row stands in its set, which is at most half full, twice while that grows, and in some indices.
     let bytes = 8 * size_of::<K>() + 32;
@@ -216,7 +223,79 @@ fn evaluated<K: Key>(
     let most =
         limit.min(u32::MAX as usize / (1 + COLUMNS)).min(room().map_or(usize::MAX, |left| left / bytes));
     component.run(most, told).map_err(|()| most)?;
-    Ok(component.tables())
+    Ok(Some(component.tables()))
+}
+
+/// How many beginnings of the new rows tell whether the indices pay, and how often each row has to be derived for that.
+const SAMPLE: usize = 256;
+const OFTEN: f64 = 4.0;
+
+/// For some columns of a relation the constants that its rows may have there, to be of use.
+type Marks = Vec<(usize, Vec<bool>)>;
+
+/// Whether the rules, none of which is recursive, derive most rows several times, so that this takes less time than joins: a guess from some of the rows that take the part
+/// of new ones. Of the other relations only what these can meet is looked at.
+fn pays<K: Key>(given: &Given) -> bool {
+    let heads = given.all.len() - given.passing;
+    let mut some =
+        Given { constants: given.constants.clone(), rules: given.rules.clone(), ..Given::default() };
+    (some.all, some.passing) = (given.all.clone(), given.passing);
+    let mut scale = 1f64;
+    for (p, new) in given.new.iter().enumerate() {
+        let (begins, columns) = (begins(new), new.columns);
+        let all = begins.len() - 1;
+        if p < heads || all <= SAMPLE {
+            some.new.push(new.clone());
+            continue;
+        }
+        scale = scale.max(all as f64 / SAMPLE as f64);
+        let each = (0..SAMPLE).map(|k| k * all / SAMPLE);
+        let rows = each.flat_map(|k| &new.data[begins[k] * columns..begins[k + 1] * columns]);
+        some.new.push(Rows { columns, data: rows.copied().collect() });
+    }
+    // Unless an atom has no variable in common with the first one of its rule.
+    let mut marks: Vec<Option<Marks>> = vec![Some(Vec::new()); given.fixed.len()];
+    for rule in &given.rules {
+        let passes = |atom: &&Atom| matches!(atom.of, Of::Own(_));
+        let Some(first) = rule.atoms.iter().find(passes) else { return false };
+        let Of::Own(p) = first.of else { return false };
+        for atom in &rule.atoms {
+            let Of::Fixed(e) = atom.of else { continue };
+            let common =
+                |arg: &Arg| matches!(arg, Arg::Var(_)).then(|| first.args.iter().position(|a| a == arg))?;
+            let shared = atom.args.iter().enumerate().find_map(|(j, arg)| Some((j, common(arg)?)));
+            let Some((j, k)) = shared.filter(|_| !atom.negated) else {
+                marks[e] = None;
+                continue;
+            };
+            let Some(marks) = &mut marks[e] else { continue };
+            let at = marks.iter().position(|(column, _)| *column == j).unwrap_or(marks.len());
+            if at == marks.len() {
+                marks.push((j, vec![false; given.constants.len()]));
+            }
+            some.new[p].each().for_each(|row| marks[at].1[row[k] as usize] = true);
+        }
+    }
+    some.fixed = (given.fixed.iter().zip(&marks))
+        .map(|(rows, marks)| {
+            let Some(marks) = marks else { return rows.clone() };
+            let columns = rows.columns;
+            let met = |row: &&[u32]| marks.iter().any(|(j, marked)| marked[row[*j] as usize]);
+            let size = rows.count().div_ceil(parts_for(rows.data.len())).max(1) * columns;
+            let part = |some: &[u32]| {
+                some.chunks_exact(columns).filter(met).flatten().copied().collect::<Vec<u32>>()
+            };
+            Rows { columns, data: at_once(rows.data.chunks(size), part).concat() }
+        })
+        .collect();
+    let some = Lookups::<K>::new(some);
+    let Ok((fresh, inferences, _)) = some.derived(usize::MAX) else { return false };
+    // A head has no more rows than its constants allow, however many the sample would lead to.
+    let rows = fresh.iter().zip(&some.own).map(|(parts, own)| {
+        let found: usize = parts.iter().map(|part| part.count).sum();
+        (found as f64 * scale).min((some.constants.len() as f64).powi(own.columns as i32))
+    });
+    inferences as f64 * scale >= OFTEN * rows.sum::<f64>()
 }
 
 /// A set of keys, each with a number: open addressing, at most half full.
@@ -831,7 +910,7 @@ impl<K: Key> Out<'_, K> {
 }
 
 impl<K: Key> Lookups<K> {
-    fn new(Given { constants, rules, fixed, all, new }: Given) -> Lookups<K> {
+    fn new(Given { constants, rules, fixed, all, new, .. }: Given) -> Lookups<K> {
         let (bits, n) = (bits(constants.len()), constants.len());
         let sized = |rows: &Rows| {
             let mut size = Size::new(rows.columns, n);
@@ -1022,7 +1101,10 @@ impl<K: Key> Lookups<K> {
     }
 
     /// The next round. `Err` if it adds more than so many rows.
-    fn round(&mut self, most: usize) -> Result<Round, ()> {
+    /// What the rules derive from the new rows: the rows that are not there yet, for each predicate in parts; how many head rows there were; and how many rows were
+    /// looked at.
+    #[allow(clippy::type_complexity)]
+    fn derived(&self, most: usize) -> Result<(Vec<Vec<Table<K>>>, u64, u64), ()> {
         let found = Found { rows: AtomicUsize::new(0), most };
         let fresh: Vec<Vec<Mutex<Table<K>>>> = (self.own.iter())
             .map(|own| own.held.iter().map(|_| Mutex::new(Table::new())).collect())
@@ -1066,15 +1148,22 @@ impl<K: Key> Lookups<K> {
             return Err(());
         }
         let (inferences, looked) = done.iter().fold((0, 0), |sum, of| (sum.0 + of.0, sum.1 + of.1));
+        let inner = |part: Mutex<Table<K>>| part.into_inner().unwrap_or_else(PoisonError::into_inner);
+        Ok((
+            fresh.into_iter().map(|parts| parts.into_iter().map(inner).collect()).collect(),
+            inferences,
+            looked,
+        ))
+    }
+
+    fn round(&mut self, most: usize) -> Result<Round, ()> {
+        let (fresh, inferences, looked) = self.derived(most)?;
+        let all: usize = self.plans.iter().map(|plan| self.own[plan.first].new.count()).sum();
         self.each = (looked / all.max(1) as u64).clamp(1, 1 << 20) as usize;
         let bits = self.bits;
         let n = self.constants.len();
         for (own, fresh) in self.own.iter_mut().zip(fresh) {
             let columns = own.columns;
-            let fresh: Vec<Table<K>> = fresh
-                .into_iter()
-                .map(|part| part.into_inner().unwrap_or_else(PoisonError::into_inner))
-                .collect();
             // The new rows for each stretch of the parts of the others, which one thread enters.
             let threads = parts_for(8 * fresh.iter().map(|part| part.count).sum::<usize>());
             let (parts, some) = (own.held.len(), own.held.len().div_ceil(threads));
@@ -1437,8 +1526,14 @@ mod tests {
                 relations.iter().zip(columns).map(rows).collect()
             };
             let (fixed, first, last) = (flat(&fixed, &columns), flat(&first, &own), flat(&last, &own));
-            let given =
-                Given { constants: constants.clone(), rules: rules.clone(), fixed, all: first, new: last };
+            let given = Given {
+                constants: constants.clone(),
+                rules: rules.clone(),
+                fixed,
+                all: first,
+                new: last,
+                ..Given::default()
+            };
             let new = || Lookups::<K>::new(given.clone());
             let run = |lookups: &mut Lookups<K>, most: usize| {
                 let mut told = Vec::new();

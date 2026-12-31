@@ -23,7 +23,7 @@ fn table(rules: &mut Rules, p: &str, columns: usize, typed: bool, rows: Option<V
     }
 }
 
-fn program(rng: &mut Rng, n: usize) -> Rules {
+fn program(rng: &mut Rng, n: usize, recursive: bool) -> Rules {
     let typed = rng.below(2) == 0;
     let constant = |i: usize| match typed {
         true => Term::int(3 * i as i64 - 4),
@@ -55,10 +55,10 @@ fn program(rng: &mut Rng, n: usize) -> Rules {
     let count = own.len();
     for r in 0..2 * count + rng.below(3) {
         let (head, columns) = &own[r % count];
-        // Each predicate begins with a table; then each calls the next one, so that they are one component.
-        let begins = r < count;
+        // Each predicate begins with tables; then each calls the next one, so that they are one component.
+        let begins = r < count || !recursive;
         let variables = 2 + rng.below(3);
-        let mut body: Vec<Atom> = (0..1 + if begins { 0 } else { rng.below(3) })
+        let mut body: Vec<Atom> = (0..1 + rng.below(if r < count { 2 } else { 3 }))
             .map(|i| {
                 let of = |rng: &mut Rng| {
                     if begins || rng.below(3) > 0 { &tables[rng.below(3)] } else { &own[rng.below(count)] }
@@ -91,7 +91,7 @@ fn program(rng: &mut Rng, n: usize) -> Rules {
         let mut head = Atom::new(&Symbol::new(head), (0..*columns).map(|_| some(rng, 30)).collect());
         // The least value that the last column of a table has beside values known: the joins evaluate that.
         let (e, wide) = &tables[rng.below(3)];
-        if !begins && rng.below(9) == 0 && *wide > 1 && !bound.is_empty() {
+        if r >= count && rng.below(9) == 0 && *wide > 1 && !bound.is_empty() {
             let mut args: Vec<Slot> = (1..*wide).map(|_| some(rng, 30)).collect();
             args.push(Slot::Var(40));
             let aggregate = Some(Aggregate { op: LEAST, result: Slot::Var(50), tuple: vec![40] });
@@ -120,11 +120,12 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
     let several = Cores::with(4, 1);
     // By the way that a component with a second round took by itself: joins, row by row, for each value, by matrices or by indices.
     let mut ways: BTreeMap<&str, usize> = BTreeMap::new();
-    let (mut taken, mut aggregated, mut rows) = (0, 0, 0);
+    let (mut taken, mut aggregated, mut first, mut rows) = (0, 0, 0, 0);
     for seed in 0..40 * runs {
         let rng = &mut Rng::new(seed);
         let n = [3, 5, 9, 70, 70][rng.below(5)];
-        let rules = program(rng, n);
+        let recursive = rng.below(3) > 0;
+        let rules = program(rng, n, recursive);
         rules.check().unwrap_or_else(|e| panic!("seed {seed}: {e}: {:#?}", rules.rules));
         // What would take the joins long is no question of these tests.
         let Ok(joins) = evaluate_within(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }, 60_000) else {
@@ -143,7 +144,23 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
                 assert_eq!(found, joins, "{}", what());
                 assert_eq!(rounds(&found), rounds(&joins), "{}", what());
                 for component in found.components.iter().filter(|c| c.rounds.len() > 1 && device == "cpu") {
-                    if dense == Dense::Lookups {
+                    if !recursive {
+                        // An atom beside another one, and nothing aggregated.
+                        let heads =
+                            rules.rules.iter().filter(|rule| component.preds.contains(&rule.head.pred));
+                        let positive = |rule: &&Rule| {
+                            let atoms = rule.body.iter().filter(|a| rules.arity.contains_key(&a.pred));
+                            atoms.filter(|a| !a.negated && a.aggregate.is_none()).count()
+                        };
+                        let joins = heads.clone().any(|rule| positive(&rule) > 1);
+                        let plain = heads.clone().all(|rule| rule.body.iter().all(|a| a.aggregate.is_none()));
+                        // With small pieces the engine asks its sample early, and may find that the indices pay.
+                        if dense == Dense::Lookups || !cfg!(small_pieces) {
+                            let forced = dense == Dense::Lookups;
+                            assert_eq!(component.by_index, forced && joins && plain, "{}", what());
+                        }
+                        first += usize::from(component.by_index);
+                    } else if dense == Dense::Lookups {
                         // Every recursion of these programs has the form, unless something is aggregated in it.
                         let of = |a: &Atom| component.preds.contains(&a.pred);
                         let aggregates = rules.rules.iter().any(|rule| {
@@ -169,10 +186,10 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
         }
     }
     eprintln!(
-        "{taken} recursions by indices, {aggregated} with an aggregate, {rows} rows; with many constants {ways:?}"
+        "{taken} recursions by indices, {aggregated} with an aggregate, {first} without recursion, {rows} rows; with many constants {ways:?}"
     );
     let runs = runs as usize;
-    assert!(taken > 15 * runs && aggregated > runs && rows > 1000 * runs, "{taken} {aggregated} {rows}");
+    assert!(taken > 10 * runs && aggregated > runs && first > 5 * runs && rows > 1000 * runs);
     assert!(ways.get("indices").is_some_and(|n| *n > runs), "{ways:?}");
 }
 
@@ -295,4 +312,68 @@ fn a_round_that_is_too_large_for_the_joins_goes_by_indices() {
     let found = evaluate_within(&cores, &rules, rows).expect("by indices");
     assert!(found == whole && rounds(&found) == rounds(&whole) && found.components[0].by_index);
     assert!(refused(evaluate_within(&cores, &rules, rows - 1)));
+}
+
+/// Who has a label in common with whom, without recursion: by indices if most pairs have many labels in common, which a sample tells, or if the joins have no memory.
+#[test]
+fn a_first_round_goes_by_indices_where_most_rows_come_many_times() {
+    let atom =
+        |p: &str, args: &[usize]| Atom::new(&Symbol::new(p), args.iter().map(|v| Slot::Var(*v)).collect());
+    let shared = Rule { head: atom("pair", &[0, 2]), body: vec![atom("has", &[0, 1]), atom("has", &[2, 1])] };
+    let program = |nodes: usize, labels: usize, links: usize, recursive: bool| {
+        let rng = &mut Rng::new(5);
+        let mut rules = Rules::default();
+        let has =
+            (0..links).map(|_| [rng.below(nodes), rng.below(labels)].map(|i| Term::int(i as i64)).to_vec());
+        table(&mut rules, "has", 2, true, Some(has.collect()));
+        table(&mut rules, "pair", 2, true, None);
+        // Some pairs of their own, whose second name is a node only here: a rule before the one that is too large, whose inferences count once.
+        let next = (0..40).map(|i| [i, nodes + i].map(|i| Term::int(i as i64)).to_vec());
+        table(&mut rules, "next", 2, true, Some(next.collect()));
+        rules.rules.push(Rule { head: atom("pair", &[0, 1]), body: vec![atom("next", &[0, 1])] });
+        rules.rules.push(shared.clone());
+        if recursive {
+            let body = vec![atom("pair", &[0, 1]), atom("next", &[1, 2])];
+            rules.rules.push(Rule { head: atom("pair", &[0, 2]), body });
+        }
+        rules
+    };
+    let cores = Cores::with(4, 1);
+    let mut counts = Vec::new();
+    for (nodes, labels, links, by_index) in [(300, 16, 12_000, true), (1500, 1500, 45_000, false)] {
+        for recursive in [false, true] {
+            let rules = program(nodes, labels, links, recursive);
+            let joining = Rules { dense: Dense::Never, ..rules.clone() };
+            let joins = evaluate(&cores, &joining).expect("the joins");
+            let found = evaluate(&cores, &rules).expect("by itself");
+            assert!(found == joins && rounds(&found) == rounds(&joins), "{nodes} {recursive}");
+            if recursive {
+                continue;
+            }
+            let rows = joins.rows()[&Symbol::new("pair")].len();
+            counts.push((joins.inferences, rows));
+            // More pairs than are looked at without asking, whatever the way.
+            assert!(joins.inferences > 1 << 20);
+            assert_eq!(found.components[0].by_index, by_index, "{counts:?}");
+            // As many rows as there are: too few for the joins, and enough for the indices.
+            assert!(evaluate_within(&cores, &joining, rows).is_err_and(|why| why.contains(TOO_LARGE)));
+            let found = evaluate_within(&cores, &rules, rows).expect("by indices");
+            assert!(found == joins && found.components[0].by_index);
+            assert!(evaluate_within(&cores, &rules, rows - 1).is_err_and(|why| why.contains(TOO_LARGE)));
+        }
+    }
+    eprintln!("inferences and rows: {counts:?}");
+    // What anybody sees: each beginning leads to other rows, and only all together to the same ones again and again.
+    let mut rules = Rules::default();
+    let ints = |row: [usize; 2]| row.map(|i| Term::int(i as i64)).to_vec();
+    table(&mut rules, "at", 2, true, Some((0..150_000).map(|x| ints([x, x % 5000])).collect()));
+    let near = (0..5000).flat_map(|y| (0..10).map(move |k| ints([y, (y * 2 + k * 997) % 10_000])));
+    table(&mut rules, "near", 2, true, Some(near.collect()));
+    table(&mut rules, "seen", 1, true, None);
+    rules.rules =
+        vec![Rule { head: atom("seen", &[2]), body: vec![atom("at", &[0, 1]), atom("near", &[1, 2])] }];
+    let joins = evaluate(&cores, &Rules { dense: Dense::Never, ..rules.clone() }).expect("the joins");
+    let found = evaluate(&cores, &rules).expect("by itself");
+    assert_eq!((joins.inferences, joins.rows()[&Symbol::new("seen")].len()), (1_500_000, 10_000));
+    assert!(found == joins && rounds(&found) == rounds(&joins) && found.components[0].by_index);
 }

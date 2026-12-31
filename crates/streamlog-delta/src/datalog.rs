@@ -2784,6 +2784,59 @@ fn round_of_joins<D: Device>(
     Ok(next)
 }
 
+/// A first round has at least so many pairs before anybody asks whether there is a better way than joins.
+const FIRST_PAIRS: usize = if cfg!(small_pieces) { 64 } else { 1 << 20 };
+
+/// What came of a first round that had two ways: what it adds to each predicate, or the whole component if none of its rules is recursive.
+enum Begun<D: Device> {
+    Joined(BTreeMap<Symbol, Table<D>>),
+    Whole(Evaluated<D>),
+}
+
+/// The first round by joins, or by indices if the joins would have many pairs, and a sample derives most rows several times; or if there is no memory for the joins.
+fn first_round<D: Device>(
+    run: &mut Evaluator<'_, D>,
+    job: &Job<'_>,
+    known: &BTreeMap<Symbol, Table<D>>,
+    (full, delta): (&AllRows<D>, &mut BTreeMap<Symbol, Table<D>>),
+    looked: &Looked,
+    report: &mut Vec<RoundReport>,
+) -> Res<Begun<D>> {
+    let Job { rules, own, preds, .. } = *job;
+    let forced = rules.dense == Dense::Lookups;
+    let joins = |run: &mut Evaluator<'_, D>, most: usize, delta: &mut BTreeMap<Symbol, Table<D>>| {
+        run.most = most;
+        round_of_joins(run, job, Given { known, full, first: true, again: true }, delta)
+    };
+    let read: usize = looked.passing.iter().map(|p| known[p].rows).sum();
+    let mut next = match forced {
+        true => Err(TOO_LARGE.into()),
+        false => joins(run, (8 * read).max(FIRST_PAIRS), delta),
+    };
+    for doubtful in [!forced, false] {
+        if !matches!(&next, Err(why) if why.contains(TOO_LARGE)) {
+            break;
+        }
+        run.inferences = 0;
+        if let Some(ended) = by_index(run, preds, looked, known, (full, delta), (forced, doubtful), report)? {
+            if own.iter().all(|rule| rule.inside(preds).is_empty()) {
+                return Ok(Begun::Whole(ended));
+            }
+            let (relations, _, inferences, ..) = ended;
+            run.inferences = inferences;
+            let there = relations.into_iter().map(|(p, lies)| {
+                let Lies::Host(table) = lies else { unreachable!("it was made on the host") };
+                Ok((p, run.table_that(true, run.device.upload(&table.data)?, table.rows, table.cols)))
+            });
+            return Ok(Begun::Joined(there.collect::<Res<_>>()?));
+        }
+        if doubtful {
+            next = joins(run, usize::MAX, delta);
+        }
+    }
+    next.map(Begun::Joined)
+}
+
 /// The least fixpoint of the rules for the predicates `preds`, one component, semi-naive.
 /// `known` has the tables and the relations of every component it depends on, complete. It
 /// goes on from `between`, if that is given, until it is finished or not to stay here.
@@ -2811,6 +2864,10 @@ fn component<D: Device>(
     let mut looked = match rules.dense {
         Dense::Lookups => looked_up(rules, own, preds),
         Dense::Auto if form.is_none() && chains.is_none() => looked_up(rules, own, preds),
+        _ => None,
+    };
+    let mut first = match rules.dense {
+        Dense::Auto | Dense::Lookups if between.is_none() => looked_up_first(rules, own, preds),
         _ => None,
     };
     let mut ahead: Option<Ahead> = None;
@@ -2857,11 +2914,20 @@ fn component<D: Device>(
     loop {
         let started = std::time::Instant::now();
         let inferences_before = run.inferences;
+        let begun = match first.take() {
+            Some(looked) => {
+                match first_round(&mut run, job, known, (&full, &mut delta), &looked, &mut report)? {
+                    Begun::Joined(next) => Some(next),
+                    Begun::Whole(ended) => return Ok(Ended::Whole(ended)),
+                }
+            }
+            None => None,
+        };
         // Beside another way a round of joins may have so many pairs only, and that one is too large for them is no error.
         let beside = (chains.is_some() || looked.is_some()) && rounds > 0;
         run.most = if beside { lost.most(held_by(&full)) } else { usize::MAX };
         let given = Given { known, full: &full, first: rounds == 0, again: beside };
-        let next = match round_of_joins(&mut run, job, given, &mut delta) {
+        let next = match begun.map_or_else(|| round_of_joins(&mut run, job, given, &mut delta), Ok) {
             Err(why) if beside && why.contains(TOO_LARGE) => {
                 run.inferences = inferences_before;
                 None
@@ -2956,7 +3022,8 @@ fn component<D: Device>(
             for rows in full.values_mut() {
                 run.join_up(rows, usize::MAX)?;
             }
-            if let Some(ended) = by_index(&run, preds, &looked, known, (&full, &delta), forced, &mut report)?
+            if let Some(ended) =
+                by_index(&run, preds, &looked, known, (&full, &delta), (forced, false), &mut report)?
             {
                 return Ok(Ended::Whole(ended));
             }
@@ -3253,6 +3320,8 @@ fn row_by_row<D: Device>(
 struct Looked {
     rules: Vec<lookups::Rule>,
     others: Vec<Symbol>,
+    /// For a first round: the relations whose rows take the part of new ones, as predicates behind those of the component.
+    passing: Vec<Symbol>,
 }
 
 impl Looked {
@@ -3265,11 +3334,40 @@ impl Looked {
 /// The recursive rules of the component of these predicates, if indices can evaluate them: all relations have one to four columns, and nothing is
 /// aggregated or computed.
 fn looked_up(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looked> {
+    let recursive = |rule: &Compiled| !rule.inside(preds).is_empty();
+    converted(rules, own.iter().copied().filter(|rule| recursive(rule)), preds)
+}
+
+/// The rules that are not recursive, if indices can evaluate all of them, and one may derive rows several times. One atom of each takes the part of the new
+/// rows: that with the most variables which the head has before its last column, so that rows with the same beginning are derived one after the other.
+fn looked_up_first(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looked> {
+    let first = |rule: &Compiled| rule.inside(preds).is_empty();
+    let mut looked = converted(rules, own.iter().copied().filter(|rule| first(rule)), preds)?;
+    let atoms = |rule: &lookups::Rule| rule.atoms.iter().filter(|atom| !atom.negated).count();
+    if looked.rules.iter().all(|rule| atoms(rule) < 2) {
+        return None;
+    }
+    for rule in &mut looked.rules {
+        let begins = &rule.slots[..rule.slots.len() - 1];
+        let shared = |atom: &lookups::Atom| begins.iter().filter(|slot| atom.args.contains(slot)).count();
+        let positive = rule.atoms.iter().enumerate().filter(|(_, atom)| !atom.negated);
+        let (at, _) = positive.max_by_key(|(i, atom)| (shared(atom), std::cmp::Reverse(*i)))?;
+        let lookups::Of::Fixed(e) = rule.atoms[at].of else { return None };
+        rule.atoms[at].of = lookups::Of::Own(preds.len() + looked.passing.len());
+        looked.passing.push(looked.others[e].clone());
+    }
+    Some(looked)
+}
+
+/// Rules of a component for [`crate::lookups`], if all of them have a form that this can evaluate.
+fn converted<'r>(
+    rules: &Rules,
+    some: impl Iterator<Item = &'r Compiled>,
+    preds: &[Symbol],
+) -> Option<Looked> {
     let narrow = |p: &Symbol| (1..=lookups::COLUMNS).contains(&rules.arity.get(p).copied().unwrap_or(0));
     let mut others: Vec<Symbol> = Vec::new();
-    let recursive =
-        own.iter().filter(|rule| rule.steps.iter().any(|s| !s.negated && preds.contains(&s.pred)));
-    let of = |rule: &&&Compiled| -> Option<lookups::Rule> {
+    let of = |rule: &Compiled| -> Option<lookups::Rule> {
         let atoms = rule.steps.iter().map(|step| {
             if step.aggregate.is_some() || !narrow(&step.pred) {
                 return None;
@@ -3311,8 +3409,8 @@ fn looked_up(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looke
             atoms,
         })
     };
-    let rules: Vec<lookups::Rule> = recursive.collect::<Vec<_>>().iter().map(of).collect::<Option<_>>()?;
-    (!rules.is_empty() && preds.iter().all(narrow)).then_some(Looked { rules, others })
+    let rules: Vec<lookups::Rule> = some.map(of).collect::<Option<_>>()?;
+    (!rules.is_empty() && preds.iter().all(narrow)).then_some(Looked { rules, others, passing: Vec::new() })
 }
 
 /// The component of these predicates between two rounds, with all rows and those of the last round, by indices ([`crate::lookups`]), on the host. Its rows, its rounds
@@ -3323,7 +3421,7 @@ fn by_index<D: Device>(
     looked: &Looked,
     known: &BTreeMap<Symbol, Table<D>>,
     (all, new): (&AllRows<D>, &BTreeMap<Symbol, Table<D>>),
-    forced: bool,
+    (forced, doubtful): (bool, bool),
     report: &mut Vec<RoundReport>,
 ) -> Res<Option<Evaluated<D>>> {
     let started = std::time::Instant::now();
@@ -3366,11 +3464,18 @@ fn by_index<D: Device>(
     let of_own = |tables: Vec<(Vec<u32>, usize)>| -> Vec<lookups::Rows> {
         tables.into_iter().zip(preds).map(|(data, p)| rows(data, p, &arity)).collect()
     };
-    let (own, last) = (of_own(own), of_own(last));
+    let (mut own, mut last) = (of_own(own), of_own(last));
     let others: Vec<lookups::Rows> =
         others.into_iter().zip(&looked.others).map(|(data, p)| rows(data, p, &arity)).collect();
+    // What takes the part of new rows is one of the others.
+    for p in &looked.passing {
+        let rows = &others[looked.others.iter().position(|e| e == p).expect("one of them")];
+        own.push(lookups::Rows { data: Vec::new(), ..*rows });
+        last.push(rows.clone());
+    }
     let columns: Vec<usize> = own.iter().map(|rows| 1 + rows.columns).collect();
-    let given = lookups::Given { constants: domain.constants, rules, fixed: others, all: own, new: last };
+    let (constants, passing) = (domain.constants, looked.passing.len());
+    let given = lookups::Given { constants, rules, fixed: others, all: own, new: last, passing, doubtful };
     let (mut started, mut inferences) = (started, on.inferences);
     let tables = lookups::evaluate(given, on.limit, &|| on.device.room(), &mut |round| {
         inferences += round.inferences;
@@ -3381,6 +3486,7 @@ fn by_index<D: Device>(
         });
     });
     let tables = tables.map_err(|most| format!("a table of more than {most} rows is {TOO_LARGE}"))?;
+    let Some(tables) = tables else { return Ok(None) };
     let relations = tables.into_iter().zip(preds).zip(columns).map(|((data, p), cols)| {
         let rows = data.len() / cols;
         (p.clone(), Lies::Host(Coded { data: Arc::new(data), rows, cols }))

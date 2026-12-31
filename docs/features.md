@@ -60,7 +60,7 @@ products of bit matrices from where that is less work than joins (since 0.3.25).
 is evaluated for each value of it, one after the other, where the relation is large and has few of all pairs (since
 `1.0.0-beta.5`). Binary relations that need each other, as in a points-to analysis, are evaluated row by row if their clauses are chains of
 atoms (since `1.0.0-beta.17`), and other recursions over up to four arguments by indices, in memory that follows their rows (since
-`1.0.0-beta.18`). Either way its rows, rounds and
+`1.0.0-beta.18`; clauses without recursion since `1.0.0-beta.19`, where they derive most rows many times). Either way its rows, rounds and
 inferences are those of the joins. On a Mac with Apple silicon the products can run on
 the Neural Engine, through Core ML (the device `ane`, since 0.3.26); `xpu` gives each product
 to the device that was the fastest at its size so far, and tries the others now and then.
