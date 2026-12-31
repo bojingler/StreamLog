@@ -42,7 +42,7 @@ sequenceDiagram
     E->>T: commit: each task gets its set
 ```
 
-Only columns of numbers cross the line in the middle. `tabled all` doesn't cross it at the moment of the question: it is answered on the processor, from the same relations. If a device fails, the processor does its work again, and the result
+Only columns of numbers cross the line in the middle. `tabled all` doesn't cross it at the moment of the question: it is answered on the processor, from the same relations. Over sets that the query passes, 16 elements or more, it goes with the batches (since `1.0.0-beta.21`). If a device fails, the processor does its work again, and the result
 is the same.
 
 **A GPU gets joins, sorting and products of bit matrices.** The other ways through a relation, `for each value`, `row by row` and `by indices`, run on the cores of the processor whatever `--device` says; the plan calls it *on the host*. So a program whose relations go one of these ways
@@ -448,13 +448,14 @@ a row may be derived some hundred times, and all of them stood in memory at once
   and many as bits. The innermost loop gives head rows with the same beginning, so it looks that up once and asks for each value whether it is there. If not, the row goes into the set of the round's new rows, which
   is cut into parts with a lock each; a thread collects some hundred rows for a part before it takes the lock. So the memory follows the rows that there are, not the ways to them.
 
-The rows, the rounds, the rows that each adds and the inferences are those of the joins. The predicates have one to four arguments, and so have those they read; atoms may be negated, have constants and repeat variables, and there may be tests. A rule with an aggregate or a computed value keeps the joins, and so
-does a component with fewer than 64 constants.
+The rows, the rounds, the rows that each adds and the inferences are those of the joins. The predicates have one to four arguments, and so have those they read; atoms may be negated, have constants and repeat variables, and there may be tests. A rule with an aggregate keeps the joins, and so does a component with fewer than 64 constants.
 
 **Rules without recursion** (since `1.0.0-beta.19`), and the first round of a recursion, are one round of the same: one atom of each rule, the one with the most variables that the head has before its last column, takes the part of the new rows, and the others are looked up.
-Joins are the better way if each row is derived once or twice, and nobody knows that before. So the joins begin with a limit, a million pairs or eight for each row read, whatever is more. Only if one of them has more, 256 beginnings of rows, spread evenly over that atom, are evaluated
-by indices, which tells how often a row is derived. If that is four times or more, the round goes by indices, and else by joins without a limit. If the device has no memory for these, the indices do it after all. Who shares a label with whom, 3,000 nodes with 200 labels and
-280 million pairs for 9 million rows, took 18 GB by joins on an M4 Max, and takes 0.8 GB.
+Joins are the better way if each row is derived once or twice, and nobody knows that before. So the joins begin with a limit, a million pairs or eight for each row read, whatever is more. Only if one of them has more, a sample is evaluated by indices, which tells how often a row is derived: all rows of that atom that have one of up to 256 values, spread evenly over those that it gives to the first
+place of the head that it can fill, and at most an eighth of them. (Rows that come several times agree in that place. Until `1.0.0-beta.20` the sample were 256 beginnings of rows, and with three columns it did not see that they lead to the same.) If that is four times or more, the round goes by indices, and else by joins without a limit. If the device has no memory for these, the indices do it after all. Who shares a label with whom, 3,000 nodes with 200 labels and 280 million pairs for 9 million rows, took 18 GB by joins on an M4 Max, and takes 0.8 GB.
+
+A computation in such a rule, `c = a + b`, is an atom, too (since `1.0.0-beta.21`): of a relation with a row `(a, b, a + b)` for each value that `a` can have and each that `b` can have, as the atoms before it give them; a division by zero has no row. No recursive
+clause computes a value (§3.6), so these are known when the round begins. If there are more than 1,048,576 such rows, or a result is beyond 32 bits, the joins stay: only they know which of them the rule comes to.
 
 **Two products in a row.** A recursive clause `p(x, z) :- e(x, u), p(u, v), f(v, z)`, with `p` between two atoms as in
 the same generation of a tree, adds `E · Δ · F` in a round: the first product goes to a matrix of its own, whose bits are

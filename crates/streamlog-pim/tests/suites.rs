@@ -194,6 +194,9 @@ fn single_component_bulk_cases() {
             let required = parse_script(&prog, &events).unwrap();
             let required: Vec<String> = required.iter().map(ToString::to_string).collect();
             assert_eq!(result.trace(), required.join(" "), "{what}\n{}", result.log.join("\n"));
+            // The batch record of §5.1 is about `@gpu all`: no other form is staged.
+            let batches = test_mode.test_log().expect("the test mode keeps the record").batches;
+            assert!(op == "@gpu all" || batches.is_empty(), "{what}: {batches:?}");
 
             // "The required events are the same under every schedule."
             passes(&what, &prog, &code, &events);

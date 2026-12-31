@@ -221,7 +221,7 @@ streamlog: inspect after 30 ms: 1 task(s)
   task 0: runnable, at a call in `count`
 ```
 
-- **`--batches`** (0.3.17): at the end, a line per batch of `@gpu all` requests, in the
+- **`--batches`** (0.3.17): at the end, a line per batch of `@gpu all` requests (and, since `1.0.0-beta.21`, of `tabled all` over sets that the query passes), in the
   order they were evaluated: its number, the device, its requests counted by the
   predicate (or relation) queried, and why it was formed: `when full` (`--batch`),
   `after the timeout` (`--flush`), or `when the workers were idle`.
@@ -234,7 +234,7 @@ streamlog: 2 batch(es) of @gpu all requests
 
 ### Bulk queries
 
-On `run`, the queries of `@gpu all` are collected into batches and
+On `run`, the queries of `@gpu all`, and those of `tabled all` over sets that they pass with 16 elements or more, are collected into batches and
 evaluated on a device (§5, *GPU phases*). Three options say how, and none of them can
 change what a program does, because batching must not be observable:
 

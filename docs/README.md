@@ -33,7 +33,7 @@ same thing, the specification decides.
 
 ## What works, part by part
 
-Version `1.0.0-beta.20`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.21`, a beta; the last release is `1.0.0-beta.20`. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and keeps its meaning (the one exception: a program that was accepted by mistake, against the specification). What is promised, and what is not, is written down
 ([`docs/reference/compatibility.md`](reference/compatibility.md)), and a test holds every
 version to it with the 588 programs of the [compatibility corpus](../corpus/README.md). All of v0.13.12

@@ -226,6 +226,18 @@ fn evaluated<K: Key>(
     Ok(Some(component.tables()))
 }
 
+impl Rows {
+    /// The rows that have one of the constants that are of use in one of these columns.
+    fn met(&self, marks: &Marks) -> Rows {
+        let met = |row: &&[u32]| marks.iter().any(|(j, marked)| marked[row[*j] as usize]);
+        let size = self.count().div_ceil(parts_for(self.data.len())).max(1) * self.columns;
+        let part = |some: &[u32]| {
+            some.chunks_exact(self.columns).filter(met).flatten().copied().collect::<Vec<u32>>()
+        };
+        Rows { columns: self.columns, data: at_once(self.data.chunks(size), part).concat() }
+    }
+}
+
 /// How many beginnings of the new rows tell whether the indices pay, and how often each row has to be derived for that.
 const SAMPLE: usize = 256;
 const OFTEN: f64 = 4.0;
@@ -242,6 +254,20 @@ fn pays<K: Key>(given: &Given) -> bool {
     (some.all, some.passing) = (given.all.clone(), given.passing);
     let mut scale = 1f64;
     for (p, new) in given.new.iter().enumerate() {
+        // Rows that come several times have the same value in each place of the head. So all rows are looked at that have some of the values that go to one: with
+        // some of the rows alone, those that the others lead to again would seem to come once.
+        if let Some(j) = by_head(given, p).filter(|_| p >= heads) {
+            let mut marked = vec![false; given.constants.len()];
+            new.each().for_each(|row| marked[row[j] as usize] = true);
+            let there: Vec<usize> = (0..marked.len()).filter(|i| marked[*i]).collect();
+            let count = SAMPLE.min(there.len().div_ceil(8));
+            marked.fill(false);
+            (0..count).for_each(|k| marked[there[k * there.len() / count]] = true);
+            let rows = new.met(&vec![(j, marked)]);
+            scale = scale.max(new.count() as f64 / rows.count().max(1) as f64);
+            some.new.push(rows);
+            continue;
+        }
         let (begins, columns) = (begins(new), new.columns);
         let all = begins.len() - 1;
         if p < heads || all <= SAMPLE {
@@ -277,16 +303,7 @@ fn pays<K: Key>(given: &Given) -> bool {
         }
     }
     some.fixed = (given.fixed.iter().zip(&marks))
-        .map(|(rows, marks)| {
-            let Some(marks) = marks else { return rows.clone() };
-            let columns = rows.columns;
-            let met = |row: &&[u32]| marks.iter().any(|(j, marked)| marked[row[*j] as usize]);
-            let size = rows.count().div_ceil(parts_for(rows.data.len())).max(1) * columns;
-            let part = |some: &[u32]| {
-                some.chunks_exact(columns).filter(met).flatten().copied().collect::<Vec<u32>>()
-            };
-            Rows { columns, data: at_once(rows.data.chunks(size), part).concat() }
-        })
+        .map(|(rows, marks)| marks.as_ref().map_or_else(|| rows.clone(), |marks| rows.met(marks)))
         .collect();
     let some = Lookups::<K>::new(some);
     let Ok((fresh, inferences, _)) = some.derived(usize::MAX) else { return false };
@@ -296,6 +313,15 @@ fn pays<K: Key>(given: &Given) -> bool {
         (found as f64 * scale).min((some.constants.len() as f64).powi(own.columns as i32))
     });
     inferences as f64 * scale >= OFTEN * rows.sum::<f64>()
+}
+
+/// The column of this relation, whose rows take the part of new ones, that gives the head a value before its last one: the first such, if there is one.
+fn by_head(given: &Given, p: usize) -> Option<usize> {
+    let mut read = given.rules.iter().flat_map(|rule| rule.atoms.iter().map(move |atom| (rule, atom)));
+    let (rule, atom) = read.find(|(_, atom)| atom.of == Of::Own(p))?;
+    let begins = &rule.slots[..rule.slots.len() - 1];
+    let mut places = begins.iter().filter(|slot| matches!(slot, Arg::Var(_)));
+    places.find_map(|slot| atom.args.iter().position(|arg| arg == slot))
 }
 
 /// A set of keys, each with a number: open addressing, at most half full.

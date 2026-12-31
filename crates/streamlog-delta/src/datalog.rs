@@ -2830,7 +2830,7 @@ fn first_round<D: Device>(
             });
             return Ok(Begun::Joined(there.collect::<Res<_>>()?));
         }
-        if doubtful {
+        if doubtful || forced {
             next = joins(run, usize::MAX, delta);
         }
     }
@@ -3316,10 +3316,25 @@ fn row_by_row<D: Device>(
     Ok(Some(ByRows::Whole((relations, report.len(), inferences, std::mem::take(report), took))))
 }
 
+/// A computation of a rule for [`crate::lookups`]: an atom of a relation that has a row for all that the operands can be, with the result. The variables among
+/// the operands are its first columns, the result is the last one.
+#[derive(Clone)]
+struct Function {
+    op: u32,
+    operands: [Operand; 2],
+    /// The rule and its atom.
+    at: (usize, usize),
+}
+
+/// How many rows the relation of a [`Function`] may have.
+const COMBINED: usize = 1 << 20;
+
 /// The recursive rules of a component for [`crate::lookups`], with the codes of their constants, and the other predicates that they read.
 struct Looked {
     rules: Vec<lookups::Rule>,
     others: Vec<Symbol>,
+    /// Their computations, in the order of the bodies. Their relations stand behind those of the other predicates.
+    functions: Vec<Function>,
     /// For a first round: the relations whose rows take the part of new ones, as predicates behind those of the component.
     passing: Vec<Symbol>,
 }
@@ -3329,13 +3344,74 @@ impl Looked {
     fn read<D: Device>(&self, known: &BTreeMap<Symbol, Table<D>>) -> usize {
         self.others.iter().filter_map(|p| known.get(p)).map(|t| t.rows).sum()
     }
+
+    /// The rows of the computations, for the relations that the others have: columns of codes, one after the other, behind one that says nothing. `None` if one of
+    /// them has too many, or a result that is no code: only the joins know whether a rule comes to it.
+    fn computed(&self, preds: usize, others: &[(Vec<u32>, usize)]) -> Option<Vec<(Vec<u32>, usize)>> {
+        let mut found: Vec<(Vec<u32>, usize)> = Vec::new();
+        for function in &self.functions {
+            let rule = &self.rules[function.at.0];
+            // What a variable can be: the values of a column where it stands, of the atom with the fewest rows, or the results that it is.
+            let values = |v: usize| -> Option<Vec<u32>> {
+                let columns = rule.atoms[..function.at.1].iter().filter(|atom| !atom.negated);
+                let columns = columns.filter_map(|atom| {
+                    let j = atom.args.iter().position(|arg| *arg == lookups::Arg::Var(v))?;
+                    let e = match atom.of {
+                        lookups::Of::Fixed(e) => e,
+                        // The one that the rule begins with, behind the predicates of the component.
+                        lookups::Of::Own(p) => {
+                            let first = self.passing.get(p.checked_sub(preds)?)?;
+                            self.others.iter().position(|other| other == first)?
+                        }
+                    };
+                    let (data, rows) = others.get(e).or_else(|| found.get(e - others.len()))?;
+                    Some(&data[(1 + j) * rows..(2 + j) * rows])
+                });
+                let column = columns.min_by_key(|column| column.len())?;
+                Some(Domain::of([column].into_iter()).constants)
+            };
+            let each = |operand: &Operand| match operand {
+                Operand::Var(v) => values(*v),
+                Operand::Code(code) => Some(vec![*code]),
+            };
+            let [left, right] = &function.operands;
+            let same = matches!((left, right), (Operand::Var(v), Operand::Var(w)) if v == w);
+            let (a, b) = (each(left)?, if same { vec![0] } else { each(right)? });
+            if a.len().saturating_mul(b.len()) > COMBINED {
+                return None;
+            }
+            let mut columns: [Vec<u32>; 3] = Default::default();
+            for (x, y) in a.iter().flat_map(|x| b.iter().map(move |y| (*x, if same { *x } else { *y }))) {
+                let number = |code: u32| i64::from(code) - i64::from(ZERO);
+                if let Some(result) = crate::device::arith_of(function.op, number(x), number(y)).ok()? {
+                    [x, y, result]
+                        .into_iter()
+                        .zip(&mut columns)
+                        .for_each(|(value, column)| column.push(value));
+                }
+            }
+            let rows = columns[2].len();
+            let [x, y, result] = columns;
+            let mut data = vec![0; rows];
+            if matches!(left, Operand::Var(_)) {
+                data.extend(x);
+            }
+            if matches!(right, Operand::Var(_)) && !same {
+                data.extend(y);
+            }
+            data.extend(result);
+            found.push((data, rows));
+        }
+        Some(found)
+    }
 }
 
 /// The recursive rules of the component of these predicates, if indices can evaluate them: all relations have one to four columns, and nothing is
-/// aggregated or computed.
+/// aggregated or computed (the language has no computations in a recursion).
 fn looked_up(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looked> {
     let recursive = |rule: &Compiled| !rule.inside(preds).is_empty();
     converted(rules, own.iter().copied().filter(|rule| recursive(rule)), preds)
+        .filter(|looked| looked.functions.is_empty())
 }
 
 /// The rules that are not recursive, if indices can evaluate all of them, and one may derive rows several times. One atom of each takes the part of the new
@@ -3343,14 +3419,19 @@ fn looked_up(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looke
 fn looked_up_first(rules: &Rules, own: &[&Compiled], preds: &[Symbol]) -> Option<Looked> {
     let first = |rule: &Compiled| rule.inside(preds).is_empty();
     let mut looked = converted(rules, own.iter().copied().filter(|rule| first(rule)), preds)?;
-    let atoms = |rule: &lookups::Rule| rule.atoms.iter().filter(|atom| !atom.negated).count();
+    // Computations are atoms that no rule begins with.
+    let read = |of: lookups::Of| matches!(of, lookups::Of::Fixed(e) if e < looked.others.len());
+    let positive = |atom: &lookups::Atom| !atom.negated && read(atom.of);
+    let atoms = |rule: &lookups::Rule| rule.atoms.iter().filter(|atom| positive(atom)).count();
     if looked.rules.iter().all(|rule| atoms(rule) < 2) {
         return None;
     }
+    let count = looked.others.len();
     for rule in &mut looked.rules {
         let begins = &rule.slots[..rule.slots.len() - 1];
         let shared = |atom: &lookups::Atom| begins.iter().filter(|slot| atom.args.contains(slot)).count();
-        let positive = rule.atoms.iter().enumerate().filter(|(_, atom)| !atom.negated);
+        let read = |of: lookups::Of| matches!(of, lookups::Of::Fixed(e) if e < count);
+        let positive = rule.atoms.iter().enumerate().filter(|(_, atom)| !atom.negated && read(atom.of));
         let (at, _) = positive.max_by_key(|(i, atom)| (shared(atom), std::cmp::Reverse(*i)))?;
         let lookups::Of::Fixed(e) = rule.atoms[at].of else { return None };
         rule.atoms[at].of = lookups::Of::Own(preds.len() + looked.passing.len());
@@ -3367,7 +3448,8 @@ fn converted<'r>(
 ) -> Option<Looked> {
     let narrow = |p: &Symbol| (1..=lookups::COLUMNS).contains(&rules.arity.get(p).copied().unwrap_or(0));
     let mut others: Vec<Symbol> = Vec::new();
-    let of = |rule: &Compiled| -> Option<lookups::Rule> {
+    let mut functions: Vec<Function> = Vec::new();
+    let of = |(k, rule): (usize, &Compiled)| -> Option<lookups::Rule> {
         let atoms = rule.steps.iter().map(|step| {
             if step.aggregate.is_some() || !narrow(&step.pred) {
                 return None;
@@ -3387,30 +3469,53 @@ fn converted<'r>(
             });
             Some(lookups::Atom { of, args: args.collect::<Option<_>>()?, negated: step.negated })
         });
-        let atoms = atoms.collect::<Option<Vec<_>>>()?;
+        let mut atoms = atoms.collect::<Option<Vec<_>>>()?;
+        let slot = |slot: &HeadSlot| match slot {
+            HeadSlot::Var(v) => lookups::Arg::Var(*v),
+            HeadSlot::Code(code) => lookups::Arg::Is(*code),
+        };
+        for post in &rule.posts {
+            let Post::Compute(c) = post else { continue };
+            let mut args: Vec<lookups::Arg> = Vec::new();
+            for operand in [&c.left, &c.right] {
+                if let Operand::Var(v) = operand {
+                    if !args.contains(&lookups::Arg::Var(*v)) {
+                        args.push(lookups::Arg::Var(*v));
+                    }
+                }
+            }
+            args.push(slot(&c.out));
+            functions.push(Function {
+                op: c.op,
+                operands: [c.left.clone(), c.right.clone()],
+                at: (k, atoms.len()),
+            });
+            // Its relation gets its number when all the others have one.
+            atoms.push(lookups::Atom { of: lookups::Of::Fixed(usize::MAX), args, negated: false });
+        }
         let side = |operand: &Operand| match operand {
             Operand::Var(v) => lookups::Side::Var(*v),
             Operand::Code(code) => lookups::Side::Code(*code),
         };
-        let tests = rule.posts.iter().map(|post| match post {
+        let tests = rule.posts.iter().filter_map(|post| match post {
             Post::Test(test) => {
                 Some(lookups::Test { op: test.op, left: side(&test.left), right: side(&test.right) })
             }
             Post::Compute(_) => None,
         });
-        let slots = rule.slots.iter().map(|slot| match slot {
-            HeadSlot::Var(v) => lookups::Arg::Var(*v),
-            HeadSlot::Code(code) => lookups::Arg::Is(*code),
-        });
         Some(lookups::Rule {
             head: preds.iter().position(|p| *p == rule.head)?,
-            slots: slots.collect(),
-            tests: tests.collect::<Option<_>>()?,
+            slots: rule.slots.iter().map(slot).collect(),
+            tests: tests.collect(),
             atoms,
         })
     };
-    let rules: Vec<lookups::Rule> = some.map(of).collect::<Option<_>>()?;
-    (!rules.is_empty() && preds.iter().all(narrow)).then_some(Looked { rules, others, passing: Vec::new() })
+    let mut rules: Vec<lookups::Rule> = some.enumerate().map(of).collect::<Option<_>>()?;
+    for (k, Function { at: (rule, atom), .. }) in functions.iter().enumerate() {
+        rules[*rule].atoms[*atom].of = lookups::Of::Fixed(others.len() + k);
+    }
+    let looked = Looked { rules, others, functions, passing: Vec::new() };
+    (!looked.rules.is_empty() && preds.iter().all(narrow)).then_some(looked)
 }
 
 /// The component of these predicates between two rounds, with all rows and those of the last round, by indices ([`crate::lookups`]), on the host. Its rows, its rounds
@@ -3432,7 +3537,9 @@ fn by_index<D: Device>(
         .others
         .iter()
         .map(|p| read(known.get(p).ok_or(format!("`{p}` was read before it was computed"))?));
-    let others = others.collect::<Res<Vec<_>>>()?;
+    let mut others = others.collect::<Res<Vec<_>>>()?;
+    let Some(computed) = looked.computed(preds.len(), &others) else { return Ok(None) };
+    others.extend(computed);
     let mut rules = looked.rules.clone();
     let args = |rule: &mut lookups::Rule, f: &mut dyn FnMut(&mut u32)| {
         let args = rule.atoms.iter_mut().flat_map(|atom| &mut atom.args).chain(&mut rule.slots);
@@ -3452,8 +3559,7 @@ fn by_index<D: Device>(
         return Ok(None);
     }
     rules.iter_mut().for_each(|rule| args(rule, &mut |constant| *constant = domain.place(*constant) as u32));
-    let rows = |(data, count): (Vec<u32>, usize), p: &Symbol, arity: &dyn Fn(&Symbol) -> usize| {
-        let columns = arity(p);
+    let rows = |(data, count): (Vec<u32>, usize), columns: usize| {
         let mut rows = vec![0; columns * count];
         fill_parts_of(&mut rows, columns, |i, row| {
             row.iter_mut().enumerate().for_each(|(j, x)| *x = domain.place(data[(1 + j) * count + i]) as u32);
@@ -3462,11 +3568,13 @@ fn by_index<D: Device>(
     };
     let arity = |p: &Symbol| all.get(p).map_or_else(|| known[p].cols, |own| own.tables[0].cols) - 1;
     let of_own = |tables: Vec<(Vec<u32>, usize)>| -> Vec<lookups::Rows> {
-        tables.into_iter().zip(preds).map(|(data, p)| rows(data, p, &arity)).collect()
+        tables.into_iter().zip(preds).map(|(data, p)| rows(data, arity(p))).collect()
     };
     let (mut own, mut last) = (of_own(own), of_own(last));
+    let widths = looked.others.iter().map(arity);
+    let computed = looked.functions.iter().map(|f| looked.rules[f.at.0].atoms[f.at.1].args.len());
     let others: Vec<lookups::Rows> =
-        others.into_iter().zip(&looked.others).map(|(data, p)| rows(data, p, &arity)).collect();
+        others.into_iter().zip(widths.chain(computed)).map(|(data, columns)| rows(data, columns)).collect();
     // What takes the part of new rows is one of the others.
     for p in &looked.passing {
         let rows = &others[looked.others.iter().position(|e| e == p).expect("one of them")];

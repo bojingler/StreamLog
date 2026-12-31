@@ -34,7 +34,7 @@ So the task is to write a form that *lets* it: predicates with up to four argume
 | --- | --- | --- |
 | who reaches whom, all pairs | a closure that passes one argument on: `reach(X, Z) :- reach(X, Y), link(Y, Z)` | `reach(X, Y), reach(Y, Z)` over a large graph: each pair is found once for each node between |
 | what *one* node reaches, in a large table | a predicate that begins at that node: `from(Y) :- from(X), link(X, Y)` | the closure of the whole table and a constant in the query: what has no relation parameter is computed whole when the program is loaded |
-| the same about a set that a task holds | the closure over the set, asked with `@gpu all` and with the constant in the query | `tabled all`, which computes the whole on one thread for each new set; or all pairs, and a filter afterwards |
+| the same about a set that a task holds | the closure over the set, with the constant in the query | all pairs, and a filter afterwards |
 | who has something in common with whom | one clause, `share(X, Z) :- has(X, L), has(Z, L)` | a set of names for each label, and pairs built from it in a task |
 | relations that need each other | predicates with two arguments that call each other, each clause a chain from the first argument of the head to the second | one predicate with a tag as a third argument: it works too (`by indices`), but takes more memory for each row |
 | how many | an aggregate in a clause *above* the recursion: `N = count{Y \| from(Y)}` | an aggregate inside the recursion, which is mostly refused, and keeps the joins where it is not |
@@ -180,8 +180,7 @@ main :- S = @gpu all(X : two(X, _)), once set::card(S, N), n ! N.
 
 ## Knowledge that changes: ask for what you need
 
-**Ask with `@gpu all`, also a single question**, with or without a GPU. It computes such a relation on the device (`cores` unless you name another), for the constants only, and follows a set that changes. `tabled all` has the same answers and does none of this: twelve
-questions about a set of 400 links that grew by one each time took 0.9 s with it and less than 0.01 s with `@gpu all`.
+Such a relation is computed when it is asked for, on the device (`cores` unless you name another), and `tabled all` and `@gpu all` are equally fast. (Before `1.0.0-beta.21` ask with `@gpu all`: `tabled all` computed the whole relation on one thread for each new set, 0.45 s for a set of 1,024 links.)
 
 Over a set that a task holds, a query with a constant computes only what that constant needs (since `1.0.0-beta.13`), if the recursion passes an argument on and the set has 128 elements or more for each constant. Four hundred links are there, and only what node 390 reaches is computed.
 
@@ -254,7 +253,8 @@ main :- grow(0, {}, 0).
 
 - **A GPU for the wrong work.** Joins, sorting and products of bit matrices can run on it. `for each value`, `row by row` and `by indices` run on the cores whatever `--device` says; the plan calls it *on the host*.
 - **Large results.** A relation with a hundred million rows takes gigabytes, however it is computed. Ask whether the program needs it, or only a count, or the part that belongs to one constant.
-- **More than four arguments in a recursion, or an aggregate or a computed value in a clause that has many ways to a row.** These keep the joins. Split the predicate: compute the pairs that the recursion needs in one with two arguments, and add the
+- **More than four arguments, or an aggregate, in a clause that has many ways to a row.** These keep the joins. Split the predicate: compute the pairs that the recursion needs in one with two arguments, and add the
   other columns in a clause above it.
+- **A computed value of two operands with many values each**, in such a clause. `C = A + B` can go by indices since `1.0.0-beta.21`, if the values that `A` can have times those that `B` can have are at most 1,048,576: a table of all results is made first. With more, as for two columns of measured prices, the joins stay. Compute the pairs first and the value in a clause above them, if the pairs are few.
 - **Queries one at a time where one would do.** A thousand `@gpu all` queries with a constant each are a batch and fast, but one query with a table of the thousand constants beside the recursion is one search.
 - **Rationals, strings and sets made by a predicate** are computed on the CPU by the plain evaluator. Compute them above the relation, in the template of the query or in a task.

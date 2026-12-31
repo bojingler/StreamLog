@@ -112,7 +112,7 @@ There is no count, sum or least value *inside* a recursion: a shortest path thro
 
 ## Knowledge that changes
 
-No store of facts is shared between tasks. Knowledge that changes is a set that a task holds: it makes a new set when a fact comes or goes, and hands the set to the predicate as an argument. Each answer belongs to the set it was asked about. Ask with `@gpu all`, also a single question: only it computes just the part that the question needs. If sets differ
+No store of facts is shared between tasks. Knowledge that changes is a set that a task holds: it makes a new set when a fact comes or goes, and hands the set to the predicate as an argument. Each answer belongs to the set it was asked about. Only the part that a question needs is computed. If sets differ
 little from question to question, the engine corrects what it has computed instead of computing it again ([choosing-a-form.md](../performance/choosing-a-form.md)). The example is
 [`examples/knowledge/authz-service.kl1`](../../examples/knowledge/authz-service.kl1).
 

@@ -148,6 +148,12 @@ pub enum Ran {
     Stopped,
 }
 
+/// How many elements the sets of a `tabled all` need, all together, for the engine to answer it. With fewer, the way there and
+/// back takes longer than computing the relation from terms: on an M4 Max a question about a chain of 4 links takes 12 µs
+/// from terms and 34 through the batcher, 16 links take 70 and 75, 64 links 1,170 and 120, and 1,024 links 450,000 and less than
+/// 2,000. With `--cfg small_pieces` the engine gets all but the empty sets.
+const FOR_ENGINE: usize = if cfg!(small_pieces) { 1 } else { 16 };
+
 impl Task {
     pub fn new(id: u64, node: NodeId) -> Task {
         Task {
@@ -196,19 +202,47 @@ impl Task {
         self.store.is_small() && self.frames.capacity() <= 64 && self.owned.capacity() <= 64
     }
 
-    /// The `@gpu all` form at the head, if there is one: its query and its template.
-    fn bulk_head(&self, code: &Code) -> Option<(GoalId, TermId)> {
+    /// The bulk form at the head, if there is one: its kind, its query and its template.
+    fn bulk_head(&self, code: &Code) -> Option<(AllKind, GoalId, TermId)> {
         match code.node(self.node) {
-            CProc::All { kind: AllKind::Gpu, template, query, .. } => Some((*query, *template)),
+            CProc::All { kind: kind @ (AllKind::Gpu | AllKind::Tabled), template, query, .. } => {
+                Some((*kind, *query, *template))
+            }
             _ => None,
         }
     }
 
-    /// The request for the `@gpu all` query at the head: the query under the bindings of
-    /// the task, and the columns that its template needs. `Ok(None)` if no such query is
-    /// at the head. Reading it changes nothing (§5.1, *Staging and commitment*, rule 1).
+    /// Whether the batcher answers the `tabled all` at the head, as it answers every `@gpu all`. The two
+    /// have the same transitions (Theorem 4(a)), so where the answer comes from is ours to choose: from
+    /// the engine if the relation is one over sets that the query passes, and these are not tiny. The
+    /// engine computes it on its device, only for the constants of the query where that is enough, and
+    /// from the last one if the sets have changed a little; [`crate::relations`] computes the whole, from
+    /// terms, on this thread. The batch record of §5.1 names the requests of `@gpu all` alone, so a run
+    /// that keeps it stays with the letter.
+    fn is_for_engine(&self, code: &Code, query: GoalId) -> bool {
+        let QueryCode { callee: Callee::Pred(p), args, .. } = code.goal(query) else { return false };
+        let pred = code.pred(*p);
+        let inputs = code.relations.as_ref().and_then(|r| r.inputs(&pred.name));
+        let size = |i: &usize| match &self.store.resolve(code, Cell::code(args[*i], self.base)) {
+            Some(Term::Set(set)) => set.len(),
+            _ => 0,
+        };
+        inputs.is_some_and(|inputs| inputs.iter().map(size).sum::<usize>() >= FOR_ENGINE)
+    }
+
+    /// The request for the `@gpu all` query at the head. `Ok(None)` if no such query is at the head.
+    /// Reading it changes nothing (§5.1, *Staging and commitment*, rule 1).
     pub fn request(&self, code: &Code) -> Result<Option<Request>, String> {
-        let Some((query, template)) = self.bulk_head(code) else { return Ok(None) };
+        match self.bulk_head(code) {
+            Some((AllKind::Gpu, ..)) => self.bulk_request(code),
+            _ => Ok(None),
+        }
+    }
+
+    /// The request for the bulk query at the head, `tabled all` or `@gpu all`: the query under the
+    /// bindings of the task, and the columns that its template needs.
+    fn bulk_request(&self, code: &Code) -> Result<Option<Request>, String> {
+        let Some((_, query, template)) = self.bulk_head(code) else { return Ok(None) };
         let QueryCode { callee: Callee::Pred(p), args, .. } = code.goal(query) else {
             return Err("a bulk query on a built-in predicate".into());
         };
@@ -247,10 +281,12 @@ impl Task {
     /// under each row of the answer. The bindings of a row do not outlast it.
     fn collect(&mut self, code: &Code, answer: &Answer) -> Result<Term, String> {
         const WRONG: &str = "an answer row does not have the columns of the projection";
-        let Some(request) = self.request(code)? else {
+        let Some(request) = self.bulk_request(code)? else {
             return Err("an answer arrived for a task that is not at a bulk query".into());
         };
-        let Some((query, template)) = self.bulk_head(code) else { unreachable!("checked by `request`") };
+        let Some((_, query, template)) = self.bulk_head(code) else {
+            unreachable!("checked by `bulk_request`")
+        };
         let args = &code.goal(query).args;
         let base = self.base;
         if let Some(template) = &request.template {
@@ -1400,18 +1436,27 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
                 }
                 // The name of a batched query in the test log, under the workers.
                 let mut logged = None;
+                let batched = match kind {
+                    AllKind::Dfs => false,
+                    AllKind::Gpu => rt.bulk.is_some(),
+                    // Without the batch record, that is: so never under the controlled harness, which keeps it.
+                    AllKind::Tabled => {
+                        rt.bulk.as_ref().is_some_and(|bulk| bulk.record.is_none())
+                            && task.is_for_engine(code, *query)
+                    }
+                };
                 let set = match kind {
-                    // With a batcher, `@gpu all` takes two turns. In the first the request
-                    // is staged and the task goes to the batcher, which is not a step of
-                    // the task. In the second the answer is there, and the task takes the
-                    // transition R-GPU-ALL or R-GPU-FAIL: only now does the result have
-                    // an effect (§5.1, *Staging and commitment*).
-                    AllKind::Gpu if rt.bulk.is_some() => match task.delivered.take() {
+                    // With a batcher, `@gpu all` takes two turns, and so does a `tabled all` that goes
+                    // there. In the first the request is staged and the task goes to the batcher, which
+                    // is not a step of the task. In the second the answer is there, and the task takes
+                    // the transition R-GPU-ALL or R-GPU-FAIL (R-TAB-ALL or R-TAB-FAIL): only now does
+                    // the result have an effect (§5.1, *Staging and commitment*).
+                    AllKind::Gpu | AllKind::Tabled if batched => match task.delivered.take() {
                         None if matches!(mode, Mode::Commit(_)) => {
                             return fault(task, rt, "a commit began without the answer of its batch");
                         }
                         None => {
-                            let request = match task.request(code) {
+                            let request = match task.bulk_request(code) {
                                 Ok(Some(request)) => request,
                                 Ok(None) => return fault(task, rt, "no bulk query at the head"),
                                 Err(why) => return fault(task, rt, &why),

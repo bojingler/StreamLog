@@ -33,9 +33,8 @@ deliberately:
   eligibility*, below). Keep the search trees of `all` finite. `streamlog run` lets workers that have no task
   of their own search parts of a large `all`, `once` or `if` at the same time. A program needs no change
   for it: `all` gives the same set, and `once` and `if` still take the first answer of the depth-first order.
-- **A set as an argument (`+set(ρ)`) → `@gpu all`, also for a single query.** Only `@gpu all` computes such a relation on a device, computes just what a
-  constant in the query asks for, and corrects the last result when the set has changed a little. `tabled all` gives the same answer, but computes the whole relation
-  on one thread of the CPU for each new set: twelve questions about a set of 400 links took it 0.9 s, and `@gpu all` less than 0.01 s.
+- **A set as an argument (`+set(ρ)`) → either.** The engine computes such a relation when it is asked for, on the device of the run, just what a constant in the query asks for, and corrects the last result when the set has changed a little. `tabled all` goes that way
+  since `1.0.0-beta.21`, if the sets of the query have 16 elements or more; before, it computed the whole relation on one thread for each new set, and `@gpu all` was hundreds of times faster over a set of a thousand.
 
 ## GPU eligibility
 
@@ -138,7 +137,7 @@ How to restructure:
   a relation of two million rows can need ten gigabytes; the others need memory for the rows only. What you write decides which of them are open to it:
   - a closure that passes one argument on, `p(x, z) :- p(x, y), e(y, z)` or its mirror, and not `p(x, y), p(y, z)`, over a large relation;
   - for relations that need each other, as in a points-to analysis, predicates with two arguments whose recursive clauses are chains;
-  - otherwise at most four arguments, and no aggregate or computed value in a recursive clause.
+  - otherwise at most four arguments, and no aggregate in the clause.
 
   With fewer than 64 constants everything is done by joins, and it is fast enough. Where the joins find what is new quickly, the engine stays with them, and the plan shows only their steps. The page has the conditions, the versions and
   an example for each. On a Mac with Apple silicon, `--device ane` puts the products of bit matrices on the Neural Engine (Core ML), everything else on `cores`. Where a GPU pays depends on the machine and the relation; `xpu` finds out by
@@ -231,7 +230,7 @@ the idiom).
 `streamlog run` collects the `@gpu all` queries of all tasks into batches and evaluates
 each batch on a device. When the program is loaded, `ext(p)` of every eligible predicate
 is computed on every core of the CPU (the device `cores`), or with `--device` on that
-device. `tabled all` is answered at its own step, on the CPU, from the same `ext(p)`.
+device. `tabled all` is answered at once, on the CPU, from the same `ext(p)`; over sets that the query passes it goes into the batches as well (since `1.0.0-beta.21`).
 `ref run` (the reference machine) evaluates every query at its own step and has no
 batches.
 

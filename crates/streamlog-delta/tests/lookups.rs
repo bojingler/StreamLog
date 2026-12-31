@@ -23,6 +23,20 @@ fn table(rules: &mut Rules, p: &str, columns: usize, typed: bool, rows: Option<V
     }
 }
 
+/// Its square is beyond the numbers of a device, and so may be a sum with it.
+const HUGE: i64 = 2_000_000_000;
+
+/// Whether a rule computes with that, so that the joins may be the only way: they know which rows it comes to.
+fn huge(rule: &Rule) -> bool {
+    rule.body.iter().any(|atom| atom.args.contains(&Slot::Const(Term::int(HUGE))))
+}
+
+fn computes(rule: &Rule) -> bool {
+    rule.body.iter().any(|atom| {
+        ["int::add", "int::sub", "int::mul", "int::div", "int::mod"].contains(&atom.pred.as_str())
+    })
+}
+
 fn program(rng: &mut Rng, n: usize, recursive: bool) -> Rules {
     let typed = rng.below(2) == 0;
     let constant = |i: usize| match typed {
@@ -89,6 +103,30 @@ fn program(rng: &mut Rng, n: usize, recursive: bool) -> Rules {
             ));
         }
         let mut head = Atom::new(&Symbol::new(head), (0..*columns).map(|_| some(rng, 30)).collect());
+        // Computations, where no recursion is: their result goes to the head, to the next one, or is compared.
+        if typed && !recursive && rng.below(2) == 0 {
+            let mut operands = bound.clone();
+            for k in 0..1 + rng.below(2) {
+                let operand = |rng: &mut Rng| match rng.below(6) {
+                    0 => Slot::Const(Term::int([0, 0, 1, -2, 7, HUGE][rng.below(6)])),
+                    _ if operands.is_empty() => Slot::Const(constant(rng.below(n))),
+                    _ => operands[rng.below(operands.len())].clone(),
+                };
+                let (left, right) = (operand(rng), operand(rng));
+                let new = Slot::Var(60 + k);
+                let out = match rng.below(5) {
+                    0 => operand(rng),
+                    1 => Slot::Const(constant(rng.below(n))),
+                    _ => new.clone(),
+                };
+                let op = ["int::add", "int::sub", "int::mul", "int::div", "int::mod"][rng.below(5)];
+                if out == new {
+                    operands.push(new.clone());
+                    head.args[rng.below(*columns)] = new;
+                }
+                body.push(Atom::new(&Symbol::new(op), vec![left, right, out]));
+            }
+        }
         // The least value that the last column of a table has beside values known: the joins evaluate that.
         let (e, wide) = &tables[rng.below(3)];
         if r >= count && rng.below(9) == 0 && *wide > 1 && !bound.is_empty() {
@@ -120,7 +158,7 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
     let several = Cores::with(4, 1);
     // By the way that a component with a second round took by itself: joins, row by row, for each value, by matrices or by indices.
     let mut ways: BTreeMap<&str, usize> = BTreeMap::new();
-    let (mut taken, mut aggregated, mut first, mut rows) = (0, 0, 0, 0);
+    let (mut taken, mut aggregated, mut first, mut computed, mut beyond, mut rows) = (0, 0, 0, 0, 0, 0);
     for seed in 0..40 * runs {
         let rng = &mut Rng::new(seed);
         let n = [3, 5, 9, 70, 70][rng.below(5)];
@@ -128,8 +166,19 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
         let rules = program(rng, n, recursive);
         rules.check().unwrap_or_else(|e| panic!("seed {seed}: {e}: {:#?}", rules.rules));
         // What would take the joins long is no question of these tests.
-        let Ok(joins) = evaluate_within(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }, 60_000) else {
-            continue;
+        let joins = match evaluate_within(&Cpu, &Rules { dense: Dense::Never, ..rules.clone() }, 60_000) {
+            Ok(joins) => joins,
+            // A result that no device can hold is never left out: every way says so, and the rows are computed from terms.
+            Err(why) if why.contains("32 bits") => {
+                for dense in [Dense::Lookups, Dense::Auto] {
+                    let found = evaluate(&several, &Rules { dense, ..rules.clone() });
+                    let same = found.as_ref().is_err_and(|why| why.contains("32 bits"));
+                    assert!(same, "seed {seed}, {dense:?}: {:#?}", rules.rules);
+                }
+                beyond += 1;
+                continue;
+            }
+            Err(_) => continue,
         };
         if n < 9 {
             let definition = naive(&rules).expect("the definition");
@@ -157,9 +206,13 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
                         // With small pieces the engine asks its sample early, and may find that the indices pay.
                         if dense == Dense::Lookups || !cfg!(small_pieces) {
                             let forced = dense == Dense::Lookups;
-                            assert_eq!(component.by_index, forced && joins && plain, "{}", what());
+                            let expected = forced && joins && plain;
+                            if !(expected && heads.clone().any(huge)) {
+                                assert_eq!(component.by_index, expected, "{}", what());
+                            }
                         }
                         first += usize::from(component.by_index);
+                        computed += usize::from(component.by_index && heads.clone().any(computes));
                     } else if dense == Dense::Lookups {
                         // Every recursion of these programs has the form, unless something is aggregated in it.
                         let of = |a: &Atom| component.preds.contains(&a.pred);
@@ -186,10 +239,12 @@ fn indices_give_the_rows_the_rounds_and_the_inferences_of_the_joins() {
         }
     }
     eprintln!(
-        "{taken} recursions by indices, {aggregated} with an aggregate, {first} without recursion, {rows} rows; with many constants {ways:?}"
+        "{taken} recursions by indices, {aggregated} with an aggregate, {first} without recursion, {computed} of them with computations, {beyond} programs beyond 32 bits, {rows} rows; with many constants {ways:?}"
     );
     let runs = runs as usize;
-    assert!(taken > 10 * runs && aggregated > runs && first > 5 * runs && rows > 1000 * runs);
+    assert!(
+        taken > 10 * runs && aggregated > runs && first > 5 * runs && computed > runs && rows > 1000 * runs
+    );
     assert!(ways.get("indices").is_some_and(|n| *n > runs), "{ways:?}");
 }
 
@@ -376,4 +431,86 @@ fn a_first_round_goes_by_indices_where_most_rows_come_many_times() {
     let found = evaluate(&cores, &rules).expect("by itself");
     assert_eq!((joins.inferences, joins.rows()[&Symbol::new("seen")].len()), (1_500_000, 10_000));
     assert!(found == joins && rounds(&found) == rounds(&joins) && found.components[0].by_index);
+}
+
+/// Who shares a label with whom, and the sum of what the label weighs for both: `both(x, z, c) :- has(x, l, a), has(z, l, b), int::add(a, b, c)`. The sum is an atom of
+/// a table with a row for each two weights. That most rows come many times shows only if all rows of some `x` are looked at.
+#[test]
+fn a_computed_value_is_looked_up_where_most_rows_come_many_times() {
+    let atom = |p: &str, args: &[usize]| {
+        Atom::new(&Symbol::new(p), args.iter().map(|v| Slot::Var(*v)).collect::<Vec<_>>())
+    };
+    let program = |op: &str, nodes: usize, labels: usize, links: usize, weights: usize| {
+        let rng = &mut Rng::new(11);
+        let mut rules = Rules::default();
+        let row = |rng: &mut Rng| {
+            [rng.below(nodes), nodes + rng.below(labels), rng.below(weights)].map(|i| Term::int(i as i64))
+        };
+        table(&mut rules, "has", 3, true, Some((0..links).map(|_| row(rng).to_vec()).collect()));
+        table(&mut rules, "both", 3, true, None);
+        let body = vec![atom("has", &[0, 1, 3]), atom("has", &[2, 1, 4]), atom(op, &[3, 4, 5])];
+        rules.rules.push(Rule { head: atom("both", &[0, 2, 5]), body });
+        rules
+    };
+    let cores = Cores::with(4, 1);
+    // Many times each; about once, since there are many labels; and many times, with more pairs of weights than a table may have.
+    for (op, nodes, labels, links, weights, by_index) in [
+        ("int::add", 200, 16, 8_000, 3, true),
+        ("int::add", 1_500, 1_500, 45_000, 3, false),
+        ("int::div", 60, 4, 4_000, 3_000, false),
+    ] {
+        let rules = program(op, nodes, labels, links, weights);
+        let joins = evaluate(&cores, &Rules { dense: Dense::Never, ..rules.clone() }).expect("the joins");
+        let found = evaluate(&cores, &rules).expect("by itself");
+        let rows = joins.rows()[&Symbol::new("both")].len();
+        eprintln!(
+            "{} inferences, {rows} rows, by indices: {}",
+            joins.inferences, found.components[0].by_index
+        );
+        assert!(joins.inferences > 1 << 20);
+        assert!(found == joins && rounds(&found) == rounds(&joins));
+        assert_eq!(found.components[0].by_index, by_index, "{} inferences, {rows} rows", joins.inferences);
+        if by_index {
+            // Too few rows for the joins are enough for the indices.
+            assert!(evaluate_within(&cores, &Rules { dense: Dense::Never, ..rules.clone() }, rows).is_err());
+            assert!(evaluate_within(&cores, &rules, rows).expect("by indices") == joins);
+        }
+    }
+}
+
+/// A sum that no device can hold is never left out, or rows would be missing: whoever computes says so, and the rows are then computed from terms. Only what a rule
+/// comes to counts, and only the joins know that, so a sum of two weights that never meet changes nothing but the way.
+#[test]
+fn a_number_beyond_a_device_is_told_and_not_left_out() {
+    let atom = |p: &str, args: &[usize]| {
+        Atom::new(&Symbol::new(p), args.iter().map(|v| Slot::Var(*v)).collect::<Vec<_>>())
+    };
+    let cores = Cores::with(4, 1);
+    let program = |meet: Option<bool>| {
+        let rng = &mut Rng::new(12);
+        let mut rules = Rules::default();
+        for (p, label) in [("left", 0), ("right", usize::from(meet == Some(false)))] {
+            let row = |rng: &mut Rng| [rng.below(200), 1000 + rng.below(16), rng.below(3)];
+            let some = (0..8_000).map(|_| row(rng));
+            let one = meet.map(|_| [7, 1000 + label, HUGE as usize]);
+            let rows = some.chain(one).map(|row| row.map(|i| Term::int(i as i64)).to_vec());
+            table(&mut rules, p, 3, true, Some(rows.collect()));
+        }
+        table(&mut rules, "both", 3, true, None);
+        let body = vec![atom("left", &[0, 1, 3]), atom("right", &[2, 1, 4]), atom("int::add", &[3, 4, 5])];
+        rules.rules.push(Rule { head: atom("both", &[0, 2, 5]), body });
+        rules
+    };
+    for dense in [Dense::Never, Dense::Lookups, Dense::Auto] {
+        let of = |meet| evaluate(&cores, &Rules { dense, ..program(meet) });
+        let small = of(None).expect("small sums");
+        assert_eq!(small.components[0].by_index, dense != Dense::Never, "{dense:?}");
+        let apart = of(Some(false)).expect("two weights that never meet");
+        assert!(!apart.components[0].by_index && apart.rows() != small.rows(), "{dense:?}");
+        let joins =
+            evaluate(&cores, &Rules { dense: Dense::Never, ..program(Some(false)) }).expect("the joins");
+        assert!(apart == joins, "{dense:?}");
+        let why = of(Some(true)).expect_err("a sum of four thousand million");
+        assert!(why.contains("32 bits"), "{dense:?}: {why}");
+    }
 }

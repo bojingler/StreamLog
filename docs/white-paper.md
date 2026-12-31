@@ -450,14 +450,14 @@ flowchart TB
 - **Bit matrices** serve closures and "same generation" questions over 64 to 65,536 constants. The step from joins to matrices is chosen by counts.
 - **Value by value** serves recursions that pass one argument on unchanged. RecStep computes closures in a similar way, each start by itself with a set of bits [30]. A sample decides, or the number of constants.
 - **Row by row** serves predicates with two arguments whose clauses are chains of atoms, as in some points-to analyses. New rows are put together with marks, as in Gustavson's method for sparse matrices [48].
-- **By indices** serves other recursions over up to four arguments, without aggregates or computed values in the clause. Each new row looks up the other atoms, and a row that is there already is dropped at once. Soufflé evaluates in a similar way, with B-trees [28, 29].
-- **Clauses without recursion** go by indices only if a join would exceed a million pairs and eight for each row read, and a sample finds that rows are derived four times or more on average.
+- **By indices** serves other recursions over up to four arguments, without aggregates in the clause. Each new row looks up the other atoms, and a row that is there already is dropped at once. Soufflé evaluates in a similar way, with B-trees [28, 29].
+- **Clauses without recursion** go by indices only if a join would exceed a million pairs and eight for each row read, and a sample finds that rows are derived four times or more on average. A computed value is looked up in a table of all results, if that is small (since 1.0.0-beta.21).
 
 Whether the joins "take too long" is decided by the clock, so the round in which the engine changes its way may differ from run to run. The rows, the rounds and the count of inferences may not, and the tests compare them. There is no optimizer for joins: atoms are joined in the order in which they are written.
 
 **Only what is asked for, and only what has changed.** For a relation over a set that a task holds, `@gpu all` with a constant computes only the rows for that constant where the recursion has one of a few forms, in the spirit of magic sets [26, 27]. If several sets in a row differ by few elements, the engine
-corrects the last result instead of computing a new one. It counts derivations without recursion, and deletes and rederives with it [37, 38]; closures have a form of their own. All this runs on the processor, for closures on several threads. `tabled all` does neither for such a
-relation: it computes it whole, on one thread, for each new set.
+corrects the last result instead of computing a new one. It counts derivations without recursion, and deletes and rederives with it [37, 38]; closures have a form of their own. All this runs on the processor, for closures on several threads. In the version described here `tabled all` does neither for such
+a relation and computes it whole, on one thread, for each new set. Since 1.0.0-beta.21 it takes the same way as `@gpu all` if the sets have 16 elements or more. Theorem 4(a) is what permits that.
 
 ### 5.4 Devices
 
