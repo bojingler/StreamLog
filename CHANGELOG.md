@@ -16,11 +16,11 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.20`
+## [1.0.0-beta.20] - 2026-12-31
 
-**The documentation is sorted by what a reader wants, explains with pictures, and is held to the program by tests.** Nothing changed in the language, and no answer changed.
+The fourteenth published beta. **The documentation is sorted by what a reader wants, explains with pictures, and is held to the program by tests.** Nothing changed in the language, and no answer changed.
 
-#### Added
+### Added
 
 - **Which form is fast.** [`docs/performance/choosing-a-form.md`](docs/performance/choosing-a-form.md), also in the plugin for Claude Code, says which form of a rule to write for which question, with an example for each way in which the bulk engine evaluates. A test compares every
   example with what the engine really does, and a new way of evaluation without an example turns it red.
@@ -31,7 +31,7 @@ the commit message and in this file as it stood at that commit.
 - **Tests for the documents** (`crates/streamlog/tests/documents.rs`): every link and heading, every program, the output that the pages show, commands, options, exit statuses, devices, built-ins, the rules and sections of the specification that a page names. `CONTRIBUTING.md` says which
   page belongs to which source.
 
-#### Changed
+### Changed
 
 - **`docs/syntax.md` was 2,900 lines, and only 1,200 of them about syntax.** Its text stands on ten pages now, under the same headings: `docs/language/syntax.md`, `docs/reference/` (commands, queries, files, library, host interface, tests, diagnostics, what is promised) and
   `docs/integrations/`. The old place is a signpost, since the messages of earlier versions name it. What was normative is normative on its new page. [`docs/README.md`](docs/README.md) lists all pages.
@@ -43,42 +43,27 @@ the commit message and in this file as it stood at that commit.
   - That `@gpu` changes no result is proved for the language, and tested for the devices.
   - A set as an argument wants `@gpu all`: `tabled all` gives the same answers, and computes the whole relation again for each new set.
 
-#### Fixed
+### Fixed
 
 - `run --bulk-report` ended with status 70 for a program whose numbers go beyond the 32 bits of a device's column, which runs well without the option. It says now that the processor computed the relations, and runs the program. `streamlog plan` says the same instead of failing.
 - Five options of `conform`, `bench` and `device check` were on no page.
+
+### Verified
+
+On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
+
+- 878 tests on macOS and 876 on Linux, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device of the two machines, and every device check.
+- The new tests found a fault of the documents themselves before the release: an example whose evaluation depended on the number of cores. It holds from one core to 24 now.
 
 ## [1.0.0-beta.19] - 2026-12-31
 
 The thirteenth published beta. **A rule that derives its rows many times over takes memory for the rows, with recursion or without.** Nothing changed in the language, and no answer changed.
 
-### Changed
+In short: a rule without recursion that finds each row many times, such as who shares a label with whom, goes by indices where a sample says that it pays, and so does the first round of a recursion: nine million pairs in 279 million ways take 0.63 s and 836 MiB instead of 1.53 s and 18,174 MiB on the M4 Max.
 
-- **Rules without recursion go by indices where that pays**, and so does the first round of a recursion. `pair(X, Z) :- has(X, L), has(Z, L)`, who shares a label with whom, finds each pair once for each label that the two have in common, and the joins hold all of these in memory at once. If
-  they have more than a million pairs and eight for each row that they read, a sample now tells how often a row is derived; from four times on, each rule goes through the rows of one atom, looks the others up, and drops what is there already. The rows and the inferences are the same as before, on every device
-  ([`docs/implementation/device-contract.md`](docs/implementation/device-contract.md), *Rules without recursion*).
-- **What is too large for the joins is no error any more** here either, if the rules have a form that indices can evaluate: up to four arguments, no aggregate and no computed value.
-
-### Measured
-
-On the M4 Max, which did nothing else, 2026-12-31, with `cores`; medians of five, from start to exit. The versions before evaluated such rules as `1.0.0-beta.16` did. Pairs are counted once for each label in common.
-
-| Program | Pairs | Rows | `1.0.0-beta.16` | now |
-| --- | ---: | ---: | ---: | ---: |
-| who shares a label, 3,000 nodes, 200 labels, 300,000 links | 279 million | 9.0 million | 1.53 s, 18,174 MiB | 0.63 s, 836 MiB |
-| with 1,000 labels | 82 million | 9.0 million | 0.50 s, 5,719 MiB | 0.33 s, 845 MiB |
-| 100,000 nodes, 100,000 labels, a million links | 11 million | 10.1 million | 0.27 s, 1,223 MiB | 0.29 s, 1,235 MiB |
-| all pairs two links apart, a million links | 10 million | 10.0 million | 0.26 s, 1,134 MiB | 0.28 s, 1,151 MiB |
-
-The last two find each pair about once. They stay with the joins, and the question to the sample is what they take longer.
-
-### Verified
-
-On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows, with two RTX 5090, is in the notes of the release.
-
-- 863 tests, those of the core, the runtime and the bulk engine once more with sets and thresholds cut small (`--cfg small_pieces`), the 385 conformance cases on every device, and every device check.
-- 17,482 components without recursion in 40,000 random programs, and 16,360 with it, have the rows, the rounds and the inferences of the joins, and the small ones the rows of the definition.
-- Of 13 faults that were put into the new code on purpose, the tests find all.
+It passed with 863 tests on macOS and 861 on Linux, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.19`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.19/CHANGELOG.md).
 
 ## [1.0.0-beta.18] - 2026-12-31
 

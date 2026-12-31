@@ -13,7 +13,7 @@ an implementation that is checked against it.
 **Try it** [in the browser](https://bojingler.github.io/StreamLog/), with nothing to install, or on the command line (Rust 1.85 or later):
 
 ```
-cargo install streamlog --version 1.0.0-beta.19
+cargo install streamlog --version 1.0.0-beta.20
 ```
 
 ## A taste
@@ -123,7 +123,7 @@ The measurements, their conditions and what they do not show are in [`docs/perfo
 
 ## Status
 
-Version `1.0.0-beta.20`, a beta, and young (the last release is `1.0.0-beta.19`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
+Version `1.0.0-beta.20`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
 not meant for production.
 
 **The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version accepts
@@ -208,7 +208,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 | see programs | [`examples/`](examples/README.md), each with the trace it is tested against |
 | run, test and query programs, choose a device | [`docs/guides/running.md`](docs/guides/running.md) |
 | write a relation so that it is fast | [`docs/performance/choosing-a-form.md`](docs/performance/choosing-a-form.md) |
-| run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.19"`) and [`docs/integrations/rust.md`](docs/integrations/rust.md) |
+| run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.20"`) and [`docs/integrations/rust.md`](docs/integrations/rust.md) |
 | write StreamLog with Claude Code | [`docs/integrations/claude-code.md`](docs/integrations/claude-code.md): skills and a workspace server |
 | look something up | [`docs/README.md`](docs/README.md), all pages by topic; [`docs/language/syntax.md`](docs/language/syntax.md) is the syntax |
 | build and test it, or find your way in the source | [`docs/implementation/building.md`](docs/implementation/building.md), [`docs/implementation/layout.md`](docs/implementation/layout.md) |
@@ -221,9 +221,10 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 Little in it is new by itself: [`docs/credits.md`](docs/credits.md) names the work of others that it rests on, and says what was taken from whom.
 
-The specification is its author's. The code, the proofs and the documents were written by Claude, Anthropic's model, on the author's decisions: that is what
-the line at the top means. We know of no review by an outside expert yet. So don't take our word for it: the specification, the tests, the proofs and the
-[errata](spec/ERRATA.md) are all here, and an outside eye is what this beta needs most.
+The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and
+the documents on the author's decisions: that is what the line at the top means. Some passages of the specification were taken from its proposals. We know
+of no review by an outside expert yet. So don't take our word for it: the specification, the tests, the proofs and the [errata](spec/ERRATA.md) are all
+here, and an outside eye is what this beta needs most.
 
 ## Reporting and asking
 

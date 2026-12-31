@@ -6,7 +6,7 @@ them. It is on [crates.io](https://crates.io/crates/streamlog-host):
 
 ```toml
 [dependencies]
-streamlog-host = "=1.0.0-beta.19"
+streamlog-host = "=1.0.0-beta.20"
 ```
 
 The `=` keeps an update from changing the interface under a host while this is a beta. The other crates named `streamlog-…` there are the inside

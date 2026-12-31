@@ -2,9 +2,9 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 31 December 2026 · version 1.0.0-beta.19, specification v0.13.12
+The StreamLog Authors · 31 December 2026 · version 1.0.0-beta.20, specification v0.13.12
 
-*The specification is its author's. The code, the proofs and the documents, this paper included, were written by Claude, Anthropic's model, on the author's decisions. Section 9 says what follows from that.*
+*The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
 ## Abstract
 
@@ -605,7 +605,7 @@ Motik et al. [38]. DBSP [39] is a general theory, which we do not use.
 
 **Of the proofs.** They are about definitions that were transcribed by hand from the specification. If a rule was misread in the same way in Lean and in Rust, neither would tell.
 
-**Of the process.** The specification is its author's. The code, the proofs and the documents were written by Claude, Anthropic's model, on the author's decisions. So reference machine, runtime, tests, planted faults and proofs share one origin, and errors in them may be correlated. The remedies are partial: verdicts derived by hand in the specification, a proof checker that does not trust its author, and evaluators written apart
+**Of the process.** The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents on the author's decisions, and some passages of the specification were taken from its proposals. So reference machine, runtime, tests, planted faults and proofs share one origin, which had a part in the specification, too, and errors in them may be correlated. The remedies are partial: verdicts derived by hand in the specification, a proof checker that does not trust its author, and evaluators written apart
 from each other. We know of no review by an outside expert.
 
 **Of age and use.** The first commit is of 8 December 2026. There is one implementation. We know of no use outside the project. The usability of the language has been tried only with assistants of the same model, which is no user study.
@@ -681,7 +681,7 @@ language by tests rather than proofs. Three things would change this assessment 
 
 ## Appendix: how to check the claims
 
-Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.19` or a build.
+Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.20` or a build.
 
 | Claim | Where, or how |
 | --- | --- |
