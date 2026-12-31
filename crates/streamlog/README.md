@@ -5,7 +5,7 @@ and Datalog, asked by concurrent tasks that talk over channels, in the tradition
 for study, teaching and experiment; [what for, and what not](https://github.com/bojingler/StreamLog#what-it-is-good-for-and-what-not).
 
 ```
-cargo install streamlog --version 1.0.0-beta.18
+cargo install streamlog --version 1.0.0-beta.19
 ```
 
 It needs Rust 1.85 and no other crate. Ready-made programs for macOS, Linux and Windows are with the
