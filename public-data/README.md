@@ -15,6 +15,8 @@ Small sets whose licence allows it are committed with the examples instead
 | [`vulnerable-rust.kl1`](vulnerable-rust.kl1) | RustSec's advisories (1,082 vulnerabilities with 1,489 version ranges) against the `Cargo.lock` of ripgrep 13.0.0 (66 packages) | <https://github.com/rustsec/advisory-db>, branch `osv` at commit `389694712fe9ac785f4af44a0f87da5dd830b82e`; <https://raw.githubusercontent.com/BurntSushi/ripgrep/13.0.0/Cargo.lock> | the advisories CC0 1.0, except 32 marked CC-BY-4.0, which require attribution to their sources; ripgrep MIT or Unlicense |
 | [`points-to-doop.kl1`](points-to-doop.kl1) | the facts Doop generates from the classes of antlr 2.7.2 (DaCapo 2006): 18 relations, 111,000 rows | generated, see *Points-to facts from Doop* below | antlr 2.x is in the public domain; Doop is under the Universal Permissive License 1.0; the facts are not committed all the same |
 
+A comparison with the Datalog engine Soufflé, with facts of its own, is in [`souffle/`](souffle/README.md).
+
 The licence of every set was read from its source before the set was used. A set under a
 share-alike licence is not committed, since its terms would then extend to the files made
 from it; fetching it leaves those terms with the copy on your machine.

@@ -20,6 +20,7 @@
 | see measurements, with their conditions | [`performance/measurements.md`](performance/measurements.md) |
 | run StreamLog inside a program in Rust | [`integrations/rust.md`](integrations/rust.md) |
 | write StreamLog with Claude Code | [`integrations/claude-code.md`](integrations/claude-code.md), [`integrations/workspace-server.md`](integrations/workspace-server.md) |
+| try rules written for Soufflé | [`integrations/souffle.md`](integrations/souffle.md) |
 | run it in the browser | [`integrations/browser.md`](integrations/browser.md) |
 | have programs coloured in an editor | [`integrations/editor.md`](integrations/editor.md) |
 | build it, test it, find your way in the source | [`implementation/building.md`](implementation/building.md), [`implementation/layout.md`](implementation/layout.md) |
@@ -33,7 +34,7 @@ same thing, the specification decides.
 
 ## What works, part by part
 
-Version `1.0.0-beta.21`, a beta. **The language is closed**: the specification was closed at
+Version `1.0.0-beta.22`, a beta; the last release is `1.0.0-beta.21`. **The language is closed**: the specification was closed at
 v0.13.12 on 2026-12-24, and a program that this version accepts is accepted by every later one and keeps its meaning (the one exception: a program that was accepted by mistake, against the specification). What is promised, and what is not, is written down
 ([`docs/reference/compatibility.md`](reference/compatibility.md)), and a test holds every
 version to it with the 588 programs of the [compatibility corpus](../corpus/README.md). All of v0.13.12

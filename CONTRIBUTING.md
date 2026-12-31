@@ -7,6 +7,7 @@ analysis: *I expected this, and that happened* is a good report.
 | --- | --- |
 | a crash, a wrong answer, a program refused or accepted by mistake, a mistake in a text | [a new issue](https://github.com/bojingler/StreamLog/issues/new/choose) |
 | something missing, awkward or surprising in `streamlog-host` | [a new issue](https://github.com/bojingler/StreamLog/issues/new/choose), soon: with `1.0.0` its interface is frozen |
+| something you made with StreamLog, however small | [Show and tell](https://github.com/bojingler/StreamLog/discussions/categories/show-and-tell): `1.0.0` waits for the first of these ([`ROADMAP.md`](ROADMAP.md), *Decided*, item 50) |
 | a question | [Q&A](https://github.com/bojingler/StreamLog/discussions/categories/q-a) |
 | an idea, for the language too | [Ideas](https://github.com/bojingler/StreamLog/discussions/categories/ideas) |
 | a problem that somebody could use against somebody else | in private: [`SECURITY.md`](SECURITY.md) |
@@ -72,6 +73,7 @@ specification doesn't have. What a sentence means, only a reader sees. So look a
 | `crates/streamlog/src` | `docs/reference/cli.md`, `docs/reference/queries.md`, `docs/reference/testing.md`, `docs/reference/files.md`, `.claude/skills/streamlog-run-and-test/SKILL.md` |
 | `crates/streamlog/src/mcp` | `docs/integrations/workspace-server.md`, `docs/integrations/claude-code.md`, `.claude/skills/streamlog-run-and-test/SKILL.md` |
 | `crates/streamlog-web/src` | `docs/integrations/browser.md`, `web/index.html` |
+| `tools` | `docs/integrations/souffle.md`, `public-data/souffle/README.md` |
 | `proofs/StreamLog` | `proofs/README.md`, `docs/verification/README.md` |
 | `conformance` | `conformance/README.md`, `docs/verification/README.md` |
 | `.github/workflows` | `docs/implementation/building.md` |

@@ -500,7 +500,7 @@ program did not have, if a group failed. Releases 0.3.0, 0.4.0 and 0.4.7 crashed
 say that every run was explored. And from 0.3.0 to 1.0.0-beta.11 the workspace server `streamlog mcp` read tables from outside the directory to which it is confined. The first of these errors is exactly what Theorem 4(b) and Lemma 7 exclude for the language, while 4(a), that the two forms agree, held all the time.
 It shows how far a theorem about the language is from one about the code.
 
-**A promise over time.** The language is closed. A program that is accepted stays accepted and keeps its meaning, with one exception: a program that was accepted by mistake, against the specification. Version 1.0.0 is to follow after six months without an erratum or a change of meaning, so not before 24 June 2027.
+**A promise over time.** The language is closed. A program that is accepted stays accepted and keeps its meaning, with one exception: a program that was accepted by mistake, against the specification. Version 1.0.0 is to follow six months after the language was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. That day has not come yet.
 
 ## 7. Evaluation
 

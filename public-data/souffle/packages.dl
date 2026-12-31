@@ -1,0 +1,28 @@
+// Ubuntu's package index: who needs whom, and what is lost if one package is gone
+.decl Package(p: symbol)
+.input Package
+.decl Dep(p: symbol, g: symbol)
+.input Dep
+.decl First(g: symbol, q: symbol)
+.input First
+.decl Next(g: symbol, q: symbol, r: symbol)
+.input Next
+.decl Last(g: symbol, q: symbol)
+.input Last
+.decl Any(g: symbol, q: symbol)
+.input Any
+// may need, over any number of steps, whichever alternative is taken
+.decl Direct(p: symbol, q: symbol)
+Direct(p, q) :- Dep(p, g), Any(g, q).
+.decl Needs(p: symbol, q: symbol)
+.printsize Needs
+Needs(p, q) :- Direct(p, q).
+Needs(p, q) :- Needs(p, r), Direct(r, q).
+// without x, p cannot be installed: every alternative of one of its groups is lost
+.decl Lost(x: symbol, p: symbol)
+.printsize Lost
+.decl Upto(x: symbol, g: symbol, q: symbol)
+Lost(x, x) :- Package(x).
+Lost(x, p) :- Upto(x, g, q), Last(g, q), Dep(p, g).
+Upto(x, g, q) :- Lost(x, q), First(g, q).
+Upto(x, g, r) :- Upto(x, g, q), Next(g, q, r), Lost(x, r).

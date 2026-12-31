@@ -1,0 +1,25 @@
+// Galen after the rules of flowlog-rs/vldb26-artifact, examples/galen.dl (Apache-2.0)
+.decl P(x: number, z: number)
+.input P(delimiter=",", filename="P.csv")
+.decl Q(x: number, y: number, z: number)
+.input Q(delimiter=",", filename="Q.csv")
+.decl R(r: number, p: number, e: number)
+.input R(delimiter=",", filename="R.csv")
+.decl C(y: number, z: number, w: number)
+.input C(delimiter=",", filename="C.csv")
+.decl U(r: number, z: number, w: number)
+.input U(delimiter=",", filename="U.csv")
+.decl S(r: number, p: number)
+.input S(delimiter=",", filename="S.csv")
+.decl OutP(x: number, z: number)
+.decl OutQ(x: number, y: number, z: number)
+.printsize OutP
+.printsize OutQ
+OutP(x,y) :- P(x,y).
+OutQ(x,y,z) :- Q(x,y,z).
+OutP(x,z) :- OutP(x,y), OutP(y,z).
+OutQ(x,r,z) :- OutP(x,y), OutQ(y,r,z).
+OutP(x,z) :- OutP(y,w), U(w,r,z), OutQ(x,r,y).
+OutP(x,z) :- C(y,w,z), OutP(x,w), OutP(x,y).
+OutQ(x,q,z) :- OutQ(x,r,z), S(r,q).
+OutQ(x,e,o) :- OutQ(x,y,z), R(y,u,e), OutQ(z,u,o).

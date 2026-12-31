@@ -123,13 +123,15 @@ The measurements, their conditions and what they do not show are in [`docs/perfo
 
 ## Status
 
-Version `1.0.0-beta.21`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
+Version `1.0.0-beta.22`, a beta, and young (the last release is `1.0.0-beta.21`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
 not meant for production.
 
-**The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version accepts
-is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification. [What is promised](docs/reference/compatibility.md) is
-written down, and a test holds every version to it with the 588 programs of the [compatibility corpus](corpus/README.md). `1.0.0`
-follows when a beta has gone through its period without an erratum and without a change of meaning ([`ROADMAP.md`](ROADMAP.md)).
+**The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version
+accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification. [What is
+promised](docs/reference/compatibility.md) is written down, and a test holds every version to it with the 588 programs of the [compatibility
+corpus](corpus/README.md). `1.0.0` follows six months after StreamLog was first used by somebody outside this project, if the last six months brought no
+erratum and no change of meaning ([`ROADMAP.md`](ROADMAP.md)). **If you use it for something of your own, however small, please [tell
+us](https://github.com/bojingler/StreamLog/discussions/categories/show-and-tell).**
 
 It runs on macOS on Apple silicon, and on Linux and Windows 11 on x86-64. [`docs/README.md`](docs/README.md) says part by part what works and how it was
 checked, and [`CHANGELOG.md`](CHANGELOG.md) what changed.
@@ -209,6 +211,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 | run, test and query programs, choose a device | [`docs/guides/running.md`](docs/guides/running.md) |
 | write a relation so that it is fast | [`docs/performance/choosing-a-form.md`](docs/performance/choosing-a-form.md) |
 | run StreamLog inside a program in Rust | the crate [`streamlog-host`](https://docs.rs/streamlog-host) (`streamlog-host = "=1.0.0-beta.21"`) and [`docs/integrations/rust.md`](docs/integrations/rust.md) |
+| try rules that you wrote for Soufflé | [`docs/integrations/souffle.md`](docs/integrations/souffle.md): a translator |
 | write StreamLog with Claude Code | [`docs/integrations/claude-code.md`](docs/integrations/claude-code.md): skills and a workspace server |
 | look something up | [`docs/README.md`](docs/README.md), all pages by topic; [`docs/language/syntax.md`](docs/language/syntax.md) is the syntax |
 | build and test it, or find your way in the source | [`docs/implementation/building.md`](docs/implementation/building.md), [`docs/implementation/layout.md`](docs/implementation/layout.md) |

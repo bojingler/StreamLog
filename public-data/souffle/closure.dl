@@ -1,0 +1,6 @@
+.decl Arc(x: number, y: number)
+.input Arc(delimiter=",", filename="Arc.csv")
+.decl Tc(x: number, y: number)
+.printsize Tc
+Tc(x, y) :- Arc(x, y).
+Tc(x, y) :- Tc(x, z), Arc(z, y).

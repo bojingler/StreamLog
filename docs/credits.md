@@ -82,5 +82,9 @@ When a set changes by a few elements, what was computed for the one before is co
 
 ## Checking it
 
+- **The translator for Soufflé's programs** (`tools/from-souffle.py`) was tried on the test programs of [Soufflé](https://github.com/souffle-lang/souffle) 2.5 (UPL 1.0) with the results that lie beside them. They are not part of this repository.
+- **The comparison with Soufflé** (`public-data/souffle`) uses two of these programs, `hmmer` and `lubm`, the latter ported by A. Potter from the
+  [Lehigh University Benchmark](http://swat.cse.lehigh.edu/projects/lubm/), and rules and facts from the [artifact](https://github.com/flowlog-rs/vldb26-artifact) (Apache-2.0) of H. Zhao, Z. Yu, S. Rao, S. Frisk, Z. Fan and P. Koutris,
+  [FlowLog: Efficient and Extensible Datalog via Incrementality](https://doi.org/10.14778/3778092.3778098) (PVLDB 19, 2025).
 - **The proofs** are written in [Lean 4](https://lean-lang.org/).
 - **The wake protocol** is checked with [loom](https://github.com/tokio-rs/loom), which explores the interleavings of threads.

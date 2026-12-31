@@ -356,8 +356,8 @@ through the control room and the laboratory.
   outcomes included (§3.7, §4): a later version may produce fewer of them, with a stricter
   scheduler say, but never another one. `docs/reference/compatibility.md` (*What is normative, and what is promised*) says what else stays. `N` counts the pushes to the main branch; those that are
   released say so.
-- **`1.0.0`**: the beta after a period of six months without an erratum and without a change of
-  meaning, so not before 24 June 2027 (*Decided*, item 44).
+- **`1.0.0`**: six months after StreamLog was first used by somebody outside the project, if the last six
+  months brought no erratum and no change of meaning (*Decided*, items 44 and 50). So it has no date yet.
 - **Alpha, `0.x.y`**, until then. An alpha release was `0.x.0`, and between two releases `y` counted
   the pushes. It promised that what the tools accept is sound as far as we know and that a build
   can be named, and not that the language stays as it is.
@@ -573,8 +573,8 @@ could not be changed afterwards was decided and written down before. Beta rests 
 | 10. A cost model, constructed terms on the GPU, distribution | Not about the meaning of a program |
 | 13, 14. More of the library, export lists, conversions, decimal literals | New names in reserved places, and texts that are refused today |
 
-**`1.0.0`** follows after six months without an erratum and without a change of meaning, so not before
-24 June 2027 (*Decided*, item 44).
+**`1.0.0`** follows six months after StreamLog was first used by somebody outside the project, if the last
+six months brought no erratum and no change of meaning (*Decided*, items 44 and 50). There is no hurry, and no date.
 
 ### The beta period
 
@@ -978,7 +978,7 @@ user and, where it reached the language, by specification v0.11:
 43. **The specification is closed at v0.13.12**, declared by the owner on 2026-12-24, and Beta stands on
     it.
 44. **The beta period**, decided by the owner on 2026-12-24. It lasts six months, and `1.0.0` follows if
-    there was no erratum and no change of meaning in them. The versions are `1.0.0-beta.N`, one number
+    there was no erratum and no change of meaning in them. (Item 50 adds a condition and takes away the date.) The versions are `1.0.0-beta.N`, one number
     for each push to the main branch. JSON is an encoding of its own beside the written form of
     values: a list stays an array there. When the rest of the plan after the first beta is done, the
     optimizations for each platform follow within the period; they were placed after 1.0 before.
@@ -1003,6 +1003,11 @@ user and, where it reached the language, by specification v0.11:
 49. **The memory limit is that of the machine**, asked for by the owner on 2026-12-27: four fifths of what the machine or the container has, instead of
     8 GiB everywhere, and `--max-memory` for another number. It is a part of all memory and not of what is free, so that a program meets the same limit on
     every run. `streamlog mcp`, which an assistant starts without being asked, keeps to 2 GiB.
+50. **`1.0.0` waits for others**, decided by the owner on 2026-12-31: it comes no earlier than six months after StreamLog was first used by somebody
+    outside the project. A quiet period proves little while nobody else looks, and being checked from outside is worth more than a date. *Used* means
+    that somebody who has no part in the project wrote a program of their own with it, or built it into one, and that this can be seen: in an issue,
+    in a discussion, in a repository. Downloads do not count, since machines make them, too, and StreamLog itself reports nothing to anybody.
+    The day of the first use will be written down here. So far we know of none.
 
 ## Standing work
 
