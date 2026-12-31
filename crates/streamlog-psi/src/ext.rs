@@ -8,6 +8,7 @@
 //! to the variables of a clause. They compute the same sets; the second is exponential in
 //! the number of clause variables and exists to check the first.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::reach;
 use streamlog_core::{
@@ -599,7 +600,7 @@ pub fn ext_literal(prog: &Program, p: &Symbol, limit: usize) -> Result<Vec<Vec<T
         for q in preds {
             let rows = next.entry(q.clone()).or_default();
             if prog.preds.get(q).map(|s| s.kind) == Some(PredKind::Table) {
-                rows.extend(prog.tables.get(q).into_iter().flat_map(|rows| rows.iter()).cloned());
+                rows.extend(prog.tables.get(q).into_iter().flat_map(|rows| rows.iter()).map(Cow::into_owned));
                 continue;
             }
             for clause in prog.clauses.get(q).into_iter().flatten() {

@@ -17,7 +17,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 use streamlog_core::threads::in_parts;
-use streamlog_core::{Elems, Symbol, Term, canon_cmp};
+use streamlog_core::{Elems, Symbol, Table, Term, canon_cmp};
 
 /// `ext(p)` of predicates, by name.
 pub type Extensions = BTreeMap<Symbol, Tuples>;
@@ -134,13 +134,13 @@ impl Tuples {
     pub fn from_rows(mut rows: Vec<Vec<Term>>) -> Tuples {
         rows.sort_by(|a, b| tuple_cmp(a, b));
         rows.dedup();
-        Tuples::from(Arc::new(rows))
+        Tuples::from(rows)
     }
 
     /// These rows, which ascend and are distinct.
     pub(crate) fn ascending(rows: Vec<Vec<Term>>) -> Tuples {
         debug_assert!(rows.windows(2).all(|pair| tuple_cmp(&pair[0], &pair[1]) == Ordering::Less));
-        Tuples::from(Arc::new(rows))
+        Tuples::from(rows)
     }
 
     /// The `n` rows of a table that begins with a column of zeros, with `columns` further ones of ranks in the dictionary; they
@@ -206,7 +206,7 @@ impl Tuples {
     /// The number of columns; rows of terms do not tell it if there are none.
     pub fn columns(&self) -> Option<usize> {
         match &self.0 {
-            Held::Terms(rows) => rows.first().map(Vec::len),
+            Held::Terms(rows) => (!rows.is_empty()).then(|| rows.width(0)),
             Held::Codes(codes) => Some(codes.kinds.len()),
             Held::Set(_, None) => Some(1),
             Held::Set(_, Some(by)) => Some(by.columns()),
@@ -216,7 +216,7 @@ impl Tuples {
     /// The number of columns of row `i`.
     pub fn width(&self, i: usize) -> usize {
         match &self.0 {
-            Held::Terms(rows) => rows[i].len(),
+            Held::Terms(rows) => rows.width(i),
             Held::Codes(codes) => codes.kinds.len(),
             Held::Set(_, by) => by.as_ref().map_or(1, |by| by.columns()),
         }
@@ -225,7 +225,7 @@ impl Tuples {
     /// The constant in column `w` of row `i`; both are there.
     pub fn constant(&self, i: usize, w: usize) -> Cow<'_, Term> {
         match &self.0 {
-            Held::Terms(rows) => Cow::Borrowed(&rows[i][w]),
+            Held::Terms(rows) => rows.cell(i, w),
             Held::Codes(codes) => {
                 let code = codes.column(w)[i];
                 codes.coding.read(codes.kinds[w], code).expect("the codes were looked at when they came")
@@ -294,7 +294,7 @@ impl Tuples {
     /// The rows as terms.
     pub fn rows(&self) -> Vec<Vec<Term>> {
         match &self.0 {
-            Held::Terms(rows) => rows.to_vec(),
+            Held::Terms(rows) => rows.to_rows(),
             Held::Codes(codes) => {
                 let row = |i| (0..codes.kinds.len()).map(|w| self.constant(i, w).into_owned()).collect();
                 (0..codes.rows).map(row).collect()
@@ -314,7 +314,7 @@ impl Tuples {
     pub(crate) fn terms(&self) -> Rows {
         match &self.0 {
             Held::Terms(rows) => rows.clone(),
-            Held::Codes(_) | Held::Set(..) => Arc::new(self.rows()),
+            Held::Codes(_) | Held::Set(..) => Table::from(self.rows()).into(),
         }
     }
 }
@@ -328,7 +328,7 @@ impl From<Rows> for Tuples {
 
 impl From<Vec<Vec<Term>>> for Tuples {
     fn from(rows: Vec<Vec<Term>>) -> Tuples {
-        Tuples::from(Arc::new(rows))
+        Tuples::from(Rows::from(Table::from(rows)))
     }
 }
 

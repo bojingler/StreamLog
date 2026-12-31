@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use streamlog_core::{Ctor, Elems, Symbol, Term, Ty, changed};
+use streamlog_core::{Ctor, Elems, Symbol, Table, Term, Ty, changed};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::datalog::{Aggregate, Atom, Rule, Rules, Slot, naive};
 use streamlog_delta::device::{COUNT, LEAST, SUM};
@@ -249,7 +249,7 @@ fn followed(programs: usize, seed: u64) -> [u64; 4] {
             }
             let mut changes = Vec::new();
             let mut tables: BTreeMap<Symbol, Vec<Vec<Term>>> =
-                rules.tables.iter().map(|(p, rows)| (p.clone(), rows.to_vec())).collect();
+                rules.tables.iter().map(|(p, rows)| (p.clone(), rows.to_rows())).collect();
             for (table, rows) in &mut tables {
                 let mut there: BTreeSet<Vec<Term>> = rows.iter().cloned().collect();
                 for _ in 0..[0, 0, 1, 1, 2, 5][rng.below(6)] {
@@ -266,7 +266,7 @@ fn followed(programs: usize, seed: u64) -> [u64; 4] {
                 *rows = there.into_iter().collect();
                 rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
             }
-            rules.tables = tables.into_iter().map(|(p, rows)| (p, rows.into())).collect();
+            rules.tables = tables.into_iter().map(|(p, rows)| (p, Table::from(rows).into())).collect();
             live.change(&changes, u64::MAX).expect("no limit");
             seen[1] += 1;
             seen[2] += live.steps();
@@ -318,7 +318,7 @@ fn large_answers_follow_too() {
         let to_one = Atom::new(&Symbol::new("p"), vec![Slot::Var(X), Slot::Const(name(1))]);
         Rules {
             arity: [("e", 2), ("p", 2), ("r", 1), ("h", 2)].map(|(p, n)| (Symbol::new(p), n)).into(),
-            tables: [(Symbol::new("e"), rows.into())].into(),
+            tables: [(Symbol::new("e"), Table::from(rows).into())].into(),
             rules: vec![
                 rule(&[X, Y], vec![atom("e", &[X, Y])]),
                 rule(&[X, Y], vec![atom("e", &[X, Z]), atom("p", &[Z, Y])]),

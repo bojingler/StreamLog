@@ -2,7 +2,7 @@
 //! those of the definition, for random rules of any form over predicates with one to four arguments.
 
 use std::collections::BTreeMap;
-use streamlog_core::{Symbol, Term, Ty};
+use streamlog_core::{Symbol, Table, Term, Ty};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::datalog::{
     Aggregate, Atom, Dense, Evaluation, Rule, Rules, Slot, evaluate, evaluate_within, naive,
@@ -19,7 +19,7 @@ fn table(rules: &mut Rules, p: &str, columns: usize, typed: bool, rows: Option<V
     if let Some(mut rows) = rows {
         rows.sort_by(|a, b| tuple_cmp(a, b));
         rows.dedup();
-        rules.tables.insert(p, rows.into());
+        rules.tables.insert(p, Table::from(rows).into());
     }
 }
 

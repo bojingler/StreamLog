@@ -134,7 +134,7 @@ fn rules(n: usize) -> Rules {
     let atom = |q: &Symbol, x, y| Atom::new(q, vec![Slot::Var(x), Slot::Var(y)]);
     let mut rules = Rules { dense: Dense::Never, ..Rules::default() };
     let edges: Vec<_> = (0..n).map(|i| vec![constant(i), constant(i + 1)]).collect();
-    rules.tables.insert(e.clone(), edges.into());
+    rules.tables.insert(e.clone(), streamlog_core::Table::from(edges).into());
     rules.arity.extend([(e.clone(), 2), (p.clone(), 2), (far.clone(), 2)]);
     rules.rules.push(Rule { head: atom(&p, 0, 1), body: vec![atom(&e, 0, 1)] });
     rules.rules.push(Rule { head: atom(&p, 0, 2), body: vec![atom(&p, 0, 1), atom(&e, 1, 2)] });

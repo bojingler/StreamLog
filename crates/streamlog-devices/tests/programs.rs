@@ -20,7 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
 use streamlog_core::{Label, Program};
-use streamlog_delta::{Answer, Computed, Engine, Pace, Request};
+use streamlog_delta::datalog::{Rules, evaluate};
+use streamlog_delta::{Answer, Computed, Cpu, Engine, Pace, Request};
 use streamlog_devices::xpu::{Member, Route, Xpu};
 use streamlog_devices::{engine, extensions, probe, xpu_engine, xpu_members};
 use streamlog_gen::{Eligible, Rng, eligible, eligible_v012};
@@ -60,10 +61,15 @@ fn load(src: &str, device: &str, what: &str) -> (Program, Arc<Code>) {
         let errors: Vec<String> = e.iter().map(ToString::to_string).collect();
         panic!("{what}: the program is rejected: {}\n{src}", errors.join("; "))
     });
-    let code = streamlog_pim::load_with(&prog, &|rules| extensions(device, rules))
-        .unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
-    let on_cpu = streamlog_pim::load(&prog).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
-    assert_eq!(code.extensions(), on_cpu.extensions(), "{what}: ext on the device differs\n{src}");
+    // Every relation of the load is compared here: the code keeps only those that a query can read.
+    let compared = |rules: &Rules| {
+        let found = extensions(device, rules)?;
+        let on_cpu = evaluate(&Cpu, rules)?;
+        assert_eq!(found.ext, on_cpu.ext, "{what}: ext on the device differs\n{src}");
+        assert_eq!(found.tables, on_cpu.tables, "{what}: a table on the device differs\n{src}");
+        Ok(found)
+    };
+    let code = streamlog_pim::load_with(&prog, &compared).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
     (prog, code)
 }
 

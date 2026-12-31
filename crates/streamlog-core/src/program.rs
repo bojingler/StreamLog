@@ -2,13 +2,13 @@
 
 use crate::ids::{Name, Symbol, Var};
 use crate::proc::{Goal, Mapper, Proc, Query, Strip};
+use crate::table::Table;
 use crate::term::{Ctor, Mode, ParamTy, Term, Ty};
-use crate::threads::in_parts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Rows of constants. A copy shares them.
-pub type Rows = Arc<Vec<Vec<Term>>>;
+pub type Rows = Arc<Table>;
 
 /// `data δ(π₁,…,πₙ) = g₁(τ̄₁) | … | a₁ | …` (§1.2, §1.9). Alternatives are kept in
 /// declaration order, which is the order `≺` uses at every instance.
@@ -491,10 +491,8 @@ impl Program {
         for c in self.proc_clauses.values().flatten() {
             c.body.map(&mut find);
         }
-        // The rows of a table may be millions: looked at in parts, and none of them copied.
-        let in_rows =
-            |rows: &Rows| in_parts(rows, |_, rows| rows.iter().flatten().any(ascribed)).contains(&true);
-        if !find.0 && !self.tables.values().any(in_rows) {
+        // The rows of a table may be millions: none of them is copied.
+        if !find.0 && !self.tables.values().any(|rows| rows.any_constant(ascribed)) {
             return None;
         }
         let mut out = Program::empty();
@@ -525,7 +523,14 @@ impl Program {
             })
             .collect();
         for (p, rows) in &self.tables {
-            out.set_table_rows(p.clone(), rows.iter().map(|r| r.iter().map(Term::strip).collect()).collect());
+            if rows.any_constant(ascribed) {
+                out.set_table_rows(
+                    p.clone(),
+                    rows.iter().map(|r| r.iter().map(Term::strip).collect()).collect(),
+                );
+            } else {
+                out.tables.insert(p.clone(), rows.clone());
+            }
         }
         Some(out)
     }
@@ -598,14 +603,14 @@ impl Program {
             PredKind::Table => self
                 .tables
                 .get(p)
-                .map(|rows| rows.iter().map(|r| row_clause(r)).collect())
+                .map(|rows| rows.iter().map(|r| row_clause(&r)).collect())
                 .unwrap_or_default(),
         })
     }
 
     /// Inserts the rows of a table as a set in canonical order.
     pub fn set_table_rows(&mut self, p: Symbol, rows: Vec<Vec<Term>>) {
-        self.tables.insert(p, Arc::new(crate::ranks::ascending(rows)));
+        self.tables.insert(p, Arc::new(Table::of_rows(rows)));
     }
 }
 
@@ -628,6 +633,7 @@ impl Query {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::borrow::Cow;
 
     /// No program can write an ascription in a row, but a host may make one: found even in the
     /// last row of a large table and if nothing else has one.
@@ -638,13 +644,14 @@ mod tests {
         let plain: Vec<Vec<Term>> = (0..100_000).map(|i| vec![Term::int(i)]).collect();
         // Rows in any order, some of them twice, are kept as a set.
         prog.set_table_rows(t.clone(), plain.iter().rev().chain(&plain[7..70_000]).cloned().collect());
-        assert!(*prog.tables[&t] == plain);
+        assert!(*prog.tables[&t] == plain.clone().into());
         assert!(prog.stripped().is_none());
         let mut rows = plain.clone();
         rows.push(vec![Term::asc(Term::int(100_000), Ty::Rat)]);
-        prog.tables.insert(t.clone(), rows.into());
+        prog.tables.insert(t.clone(), Table::from(rows).into());
         let stripped = prog.stripped().expect("the last row has an ascription");
-        assert!(stripped.tables[&t].iter().take(100_000).eq(&plain));
-        assert_eq!(stripped.tables[&t][100_000..], [vec![Term::int(100_000)]]);
+        assert!(stripped.tables[&t].iter().take(100_000).eq(plain.iter().map(Cow::from)));
+        assert_eq!(stripped.tables[&t].len(), 100_001);
+        assert_eq!(stripped.tables[&t].row(100_000)[..], [Term::int(100_000)]);
     }
 }

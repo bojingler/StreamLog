@@ -1,7 +1,7 @@
 //! A recursion that would go over to bit matrices stays as it is if there is no memory for them. The limit is that of the process, so this test has
 //! one of its own.
 
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Symbol, Table, Term};
 use streamlog_delta::Cores;
 use streamlog_delta::datalog::{Atom, Dense, Rule, Rules, Slot, evaluate};
 
@@ -13,7 +13,7 @@ fn without_memory_for_the_matrices_there_are_none() {
     let mut rules = Rules::default();
     let (e, p) = (Symbol::new("e"), Symbol::new("p"));
     rules.arity.extend([(e.clone(), 2), (p.clone(), 2)]);
-    rules.tables.insert(e.clone(), links.into());
+    rules.tables.insert(e.clone(), Table::from(links).into());
     let atom = |q: &Symbol, x, y| Atom::new(q, vec![Slot::Var(x), Slot::Var(y)]);
     rules.rules.push(Rule { head: atom(&p, 0, 1), body: vec![atom(&e, 0, 1)] });
     rules.rules.push(Rule { head: atom(&p, 0, 1), body: vec![atom(&p, 0, 2), atom(&p, 2, 1)] });

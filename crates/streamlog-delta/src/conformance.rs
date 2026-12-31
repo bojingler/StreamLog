@@ -13,7 +13,7 @@ use crate::engine::{Engine, RowEngine};
 use crate::request::{Arg, Request};
 use crate::tuples::{Extensions, Tuples};
 use std::collections::BTreeMap;
-use streamlog_core::{Ctor, Symbol, Term, Ty};
+use streamlog_core::{Ctor, Symbol, Table, Term, Ty};
 
 /// A small deterministic generator (xorshift64*), so that a failure can be repeated from
 /// its seed.
@@ -489,7 +489,7 @@ pub fn rules(rng: &mut Rng) -> Rules {
         let (arity, count) = (rng.below(4), [0, 1, 3, 8, 20][rng.below(5)]);
         let rows: Vec<_> =
             (0..count).map(|_| (0..arity).map(|_| constant(rng.below(domain))).collect()).collect();
-        out.tables.insert(Symbol::new(&format!("t{t}")), rows.into());
+        out.tables.insert(Symbol::new(&format!("t{t}")), Table::from(rows).into());
         out.arity.insert(Symbol::new(&format!("t{t}")), arity);
     }
     let derived: Vec<Symbol> = (0..1 + rng.below(3)).map(|d| Symbol::new(&format!("d{d}"))).collect();
@@ -580,11 +580,8 @@ pub fn rules(rng: &mut Rng) -> Rules {
             Term::Int(n.into())
         };
         for rows in out.tables.values_mut() {
-            for row in std::sync::Arc::make_mut(rows) {
-                for c in row.iter_mut() {
-                    *c = number(c);
-                }
-            }
+            let numbers = |row: std::borrow::Cow<'_, [Term]>| row.iter().map(number).collect();
+            *rows = Table::from(rows.iter().map(numbers).collect::<Vec<Vec<Term>>>()).into();
         }
         for rule in &mut out.rules {
             for atom in rule.body.iter_mut().chain([&mut rule.head]) {
@@ -758,7 +755,7 @@ fn dense_once<D: Device>(d: &D, seed: u64) -> Result<(), String> {
                 }
             }
         }
-        rules.tables.insert(Symbol::new(t), rows.into());
+        rules.tables.insert(Symbol::new(t), Table::from(rows).into());
         rules.arity.insert(Symbol::new(t), 2);
     }
     rules.arity.insert(Symbol::new("p"), 2);
@@ -917,7 +914,7 @@ pub fn check_dense_max<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     let cycle = 64;
     let mut rules = Rules { dense: Dense::Always, ..Rules::default() };
     let rows: Vec<_> = (0..n).map(|i| vec![constant(i), constant(i - i % cycle + (i + 1) % cycle)]).collect();
-    rules.tables.insert(Symbol::new("b"), rows.into());
+    rules.tables.insert(Symbol::new("b"), Table::from(rows).into());
     rules.arity.insert(Symbol::new("b"), 2);
     rules.arity.insert(Symbol::new("p"), 2);
     let atom = |p: &str, x: usize, y: usize| Atom::new(&Symbol::new(p), vec![Slot::Var(x), Slot::Var(y)]);

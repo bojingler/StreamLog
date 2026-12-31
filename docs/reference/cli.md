@@ -171,7 +171,8 @@ block, and the buffers of a GPU that shares the machine's memory (`metal`, and `
 by the system can be somewhat larger. The buffers of a GPU with memory of its own are not counted. A table of more than
 67,108,864 rows (2²⁶) is made for a bulk query only if the limit leaves room for it, on the CPU and
 on a GPU that shares the machine's memory. Otherwise the relations are computed without the device, slower
-and with the same result; a run with `--device` says so. With `--max-memory none`, running out of
+and with the same result; a run with `--device` says so. Of the relations that are computed when the program is loaded, those stay in memory that a `tabled all` or an `@gpu all` of the program can read
+(since `1.0.0-beta.23`; before, all of them). With `--max-memory none`, running out of
 memory ends the process with an abort: a Rust program cannot report a failed allocation. A term that holds
 the same part many times counts that part once, and whatever a run does with it (making,
 sending, comparing, unifying, collecting it in a set) goes into that part once: `node(t, t)`

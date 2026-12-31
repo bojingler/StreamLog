@@ -2,7 +2,7 @@
 //! joins, and the rows those of the definition, for random rules whose bodies are chains, and for some that are not quite.
 
 use std::collections::BTreeMap;
-use streamlog_core::{Symbol, Term, Ty};
+use streamlog_core::{Symbol, Table, Term, Ty};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::datalog::{
     Aggregate, Atom, Dense, Evaluation, Rule, Rules, Slot, evaluate, evaluate_within, naive,
@@ -29,7 +29,7 @@ fn program(rng: &mut Rng, n: usize, preds: usize, flawed: bool) -> Rules {
         if let Some(mut rows) = rows {
             rows.sort_by(|a, b| tuple_cmp(a, b));
             rows.dedup();
-            rules.tables.insert(p, rows.into());
+            rules.tables.insert(p, Table::from(rows).into());
         }
     };
     let some = |rng: &mut Rng, columns: usize, most: usize| -> Vec<Vec<Term>> {
@@ -234,7 +234,7 @@ fn a_round_that_is_too_large_for_the_joins_goes_row_by_row() {
         });
         let mut pairs: Vec<Vec<Term>> = pairs.collect();
         pairs.sort_by(|a, b| tuple_cmp(a, b));
-        rules.tables.insert(Symbol::new("e"), pairs.into());
+        rules.tables.insert(Symbol::new("e"), Table::from(pairs).into());
         for (head, body) in [
             (of("q", [0, 1]), vec![of("e", [0, 1])]),
             (of("q", [0, 1]), vec![of("p", [0, 1])]),

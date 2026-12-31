@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Symbol, Table, Term};
 use streamlog_delta::conformance::constant;
 use streamlog_delta::datalog::{Atom, Dense, Rule, Rules, Slot, evaluate, evaluate_from};
 use streamlog_delta::{Cpu, Device};
@@ -144,7 +144,7 @@ type Pairs = Vec<Vec<Term>>;
 /// Rules over binary relations: the tables of pairs, and those that the rules define.
 fn rules(tables: &[(&str, &Pairs)], rules: Vec<Rule>) -> Rules {
     let tables: BTreeMap<_, _> =
-        tables.iter().map(|(t, pairs)| (Symbol::new(t), (*pairs).clone().into())).collect();
+        tables.iter().map(|(t, pairs)| (Symbol::new(t), Table::from((*pairs).clone()).into())).collect();
     let preds = tables.keys().cloned().chain(rules.iter().map(|r| r.head.pred.clone()));
     let arity = preds.map(|p| (p, 2)).collect();
     Rules { tables, arity, rules, dense: Dense::Never, ..Rules::default() }

@@ -3,8 +3,8 @@
 | Path | Contents |
 | --- | --- |
 | `spec/` | The specification. Normative; not edited by implementation work |
-| `crates/streamlog-core` | Syntax trees, types, values, the canonical order `≺`, mgu, substitution |
-| `crates/streamlog-memory` | The memory limit: an allocator that counts the bytes in use; how much memory and how many processors there are; large pages under Linux |
+| `crates/streamlog-core` | Syntax trees, types, values, the canonical order `≺`, mgu, substitution; the rows of tables, by columns if they come from a file |
+| `crates/streamlog-memory` | The memory limit: an allocator that counts the bytes in use; how much memory and how many processors there are; large pages, and freed memory given back, under Linux |
 | `crates/streamlog-signal` | Two calls of the system: SIGTERM and Ctrl-C noted, so that a run ends by itself, and the end of a read or write that is blocked on a closed connection (Windows) |
 | `crates/streamlog-syntax` | The standard library (`lib/`: `listkit`, `mapkit`, `numkit`, `textkit` and `host`, built into the binary); parsers and printers of both syntaxes, operator and list notation included; the translation of patterns and clause sets, with the proof that a clause set covers every value; the loader of included files |
 | `crates/streamlog-check` | Well-formedness and the static semantics of §2; the elaboration of operator notation into the program that runs |

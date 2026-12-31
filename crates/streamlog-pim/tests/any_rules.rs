@@ -347,7 +347,7 @@ fn wrong(made: &Made, seen: &mut [usize; 3]) -> Option<String> {
                                 let some = if rows.is_empty() || rng.below(4) == 0 {
                                     Term::int(rng.below(4) as i64)
                                 } else {
-                                    rows[rng.below(rows.len())][j].clone()
+                                    rows.cell(rng.below(rows.len()), j).into_owned()
                                 };
                                 args.push(match rng.below(9) {
                                     0 | 1 => Arg::Const(some),
@@ -376,7 +376,7 @@ fn wrong(made: &Made, seen: &mut [usize; 3]) -> Option<String> {
                             }
                         }
                         of_instance.project.iter_mut().for_each(|k| *k -= sets.len());
-                        answer(&of_instance, &rows).rows()
+                        answer(&of_instance, &rows.to_written()).rows()
                     })
                     .collect();
                 for (e, engine) in engines.iter().enumerate() {

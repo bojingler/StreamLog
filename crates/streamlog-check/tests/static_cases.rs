@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use streamlog_check::check_program;
-use streamlog_core::{Program, Symbol, Term, Ty};
+use streamlog_core::{Column, Program, Symbol, Table, Term, Ty};
 use streamlog_syntax::{load_formal, load_kl1, program_to_kl1};
 
 fn conformance() -> PathBuf {
@@ -154,7 +154,8 @@ fn rows_taken_without_the_inference_are_those_it_accepts() {
         Term::Ctor(c.clone(), args.into())
     };
     let ascribed = |t: Term, ty: Ty| Term::Asc(Box::new((t, ty)));
-    let half = loaded("table t : -rat rows (1/2)\nmain = 0").tables[&Symbol::new("t")][0][0].clone();
+    let half =
+        loaded("table t : -rat rows (1/2)\nmain = 0").tables[&Symbol::new("t")].cell(0, 0).into_owned();
     let cells = [
         Term::int(1),
         half.clone(),
@@ -181,12 +182,25 @@ fn rows_taken_without_the_inference_are_those_it_accepts() {
         // No program declares a name twice, but a host may make one: the first counts.
         prog.datas.last_mut().unwrap().alts.push((Symbol::new("red"), Vec::new()));
         // The messages about the rows alone, without those about the declarations.
-        let messages = |rows: Vec<Vec<Term>>| -> Vec<String> {
+        let of_table = |table: Table| -> Vec<String> {
             let mut prog = prog.clone();
-            prog.tables.insert(Symbol::new("t"), rows.into());
+            prog.tables.insert(Symbol::new("t"), table.into());
             let errors = check_program(&prog).err().unwrap_or_default();
             errors.iter().map(ToString::to_string).filter(|e| e.contains("table t")).collect()
         };
+        let messages = |rows: Vec<Vec<Term>>| of_table(rows.into());
+        // By columns, as the table of a file is kept: every constant of a column counts, wherever it stands in its list.
+        // (A file holds no terms with their types.)
+        let of_file =
+            |cell: &&Term| matches!(cell, Term::Int(_) | Term::Rat(_) | Term::Str(_) | Term::Ctor(..));
+        for (i, a) in cells.iter().enumerate().filter(|(_, cell)| of_file(cell)) {
+            for b in cells[i..].iter().filter(of_file) {
+                let rows = Table::of_rows(vec![vec![a.clone()], vec![b.clone()]]);
+                let columns = Table::of_pieces(vec![vec![Column::of(vec![a.clone(), b.clone()])]]);
+                assert!(columns.as_columns().is_some());
+                assert_eq!(of_table(columns), of_table(rows), "{a} and {b} in a column of {ty}");
+            }
+        }
         let beside = messages(vec![no_row.clone()]).len();
         assert_eq!(beside, 1, "{ty}");
         let one = cells.iter().map(|cell| vec![cell.clone()]);

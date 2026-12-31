@@ -11,12 +11,11 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use streamlog_core::notation::{self, Arith, Cmp};
-use streamlog_core::threads::fill_parts;
 use streamlog_core::{
-    Action, Actual, AggKind, Aggregate, Cap, DataDecl, Ends, Goal, Include, Mode, Msg, Name, Number,
+    Action, Actual, AggKind, Aggregate, Cap, Column, DataDecl, Ends, Goal, Include, Mode, Msg, Name, Number,
     PRELUDE_CTORS, PRELUDE_TYPES, ParamTy, Pole, PredKind, PredSig, Proc, ProcClause, ProcSig, Program,
-    PureClause, Query, Supply, Symbol, TableFile, Term, Ty, Var, WrittenBody, WrittenClause, builtin, cons,
-    in_reserved_namespace, is_builtin_symbol, namespace, nil,
+    PureClause, Query, Supply, Symbol, Table, TableFile, Term, Ty, Var, WrittenBody, WrittenClause, builtin,
+    cons, in_reserved_namespace, is_builtin_symbol, namespace, nil,
 };
 
 fn arith(op: ArithOp) -> Arith {
@@ -905,24 +904,6 @@ pub fn lower_with_warnings(sp: &SProgram) -> Result<(Program, Vec<Diag>), Vec<Di
     lower_with_rows(sp, file_rows.collect())
 }
 
-/// Puts the constants of data types into the rows of a file, where the places of their names stand
-/// (`crate::facts::Piece`): `constants` has each with a column it occurs in.
-fn put_constants(rows: &mut [Vec<Term>], constants: &[(usize, Term)]) {
-    let columns: BTreeSet<usize> = constants.iter().map(|(column, _)| *column).collect();
-    if columns.is_empty() {
-        return;
-    }
-    fill_parts(rows, |_, rows| {
-        for row in rows {
-            for &j in &columns {
-                let Term::Int(at) = &row[j] else { unreachable!("the reader put a place there") };
-                let at = at.small().and_then(|at| usize::try_from(at).ok()).expect("a place in a list");
-                row[j] = constants[at].1.clone();
-            }
-        }
-    });
-}
-
 /// Takes the rows read from files out of the program, for [`lower_with_rows`]: there may be
 /// millions, and they become the rows of the lowered program.
 pub(crate) fn take_rows(sp: &mut SProgram) -> Vec<Option<FileRows>> {
@@ -1125,13 +1106,13 @@ pub(crate) fn lower_with_rows(
                         written: lowered.clone(),
                     },
                 );
+                let mut pieces = Vec::new();
                 // The rows of the file: the loader read each cell at its column's kind
                 // (`crate::facts`), so the constants of data types are all that is left to check.
                 // Each name is checked where it stands first, so the first wrong cell stops the
                 // table, with its place in the file.
                 attempt!((|| -> LResult<()> {
-                    for Piece { mut rows, names } in file_rows.into_iter().flat_map(|file| file.pieces) {
-                        let mut constants = Vec::with_capacity(names.len());
+                    for Piece { mut columns, names } in file_rows.into_iter().flat_map(|file| file.pieces) {
                         for Named { column, name: c, pos: at } in names {
                             let (SParam::Val(_, ty) | SParam::Prom(ty)) = &params[column];
                             let STy::Named(tname, _, _) = ty else { unreachable!("checked by the loader") };
@@ -1146,15 +1127,26 @@ pub(crate) fn lower_with_rows(
                                     ));
                                 }
                             }
-                            constants.push((column, lo.term(&STerm::Ident(c, at), Ctx::Pure)?));
+                            // The names of a column come in the order of their codes.
+                            let constant = lo.term(&STerm::Ident(c, at), Ctx::Pure)?;
+                            let Column::Coded { constants, .. } = &mut columns[column] else {
+                                unreachable!("the reader makes a list of names")
+                            };
+                            constants.push(constant);
                         }
-                        put_constants(&mut rows, &constants);
-                        lowered.append(&mut rows);
+                        pieces.push(columns);
                     }
                     Ok(())
                 })());
+                // The rows written beside the file are a piece like the others.
+                if !lowered.is_empty() {
+                    let column = |j: usize| Column::of(lowered.iter().map(|row| row[j].clone()).collect());
+                    pieces.push((0..arity).map(column).collect());
+                }
+                lo.prog.tables.insert(sym, Arc::new(Table::of_pieces(pieces)));
+            } else {
+                lo.prog.set_table_rows(sym, lowered);
             }
-            lo.prog.set_table_rows(sym, lowered);
         }
     }
     // Clauses and the initial process.

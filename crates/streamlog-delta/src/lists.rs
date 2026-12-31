@@ -2,14 +2,35 @@
 //!
 //! With a piece of memory for each list, the threads that fill them wait for each other in the allocator of the process: on Linux, with 128 threads,
 //! nine tenths of a run were that. So the lists of a block have one store, which one thread at a time enlarges. A list that is full goes to the
-//! end of the store with room for as many numbers again, and what it leaves is given back when the store would have to grow and is half empty.
+//! end of the store with more room than it needs ([`room`]), and what it leaves is given back when the store would have to grow and much of it
+//! is empty.
+//!
+//! In a large recursion these lists are most of what it holds, so they may not take much more than their numbers.
 
-/// Where a list stands in the store of its block, and for how many numbers it has room there.
+/// Where a list stands in the store of its block: there it has [`room`] for so many numbers. (There are as many as constants, so
+/// it has 12 bytes and not 16: the place is in two halves.)
 #[derive(Clone, Copy, Debug, Default)]
 struct Span {
-    at: usize,
+    at: [u32; 2],
     len: u32,
-    room: u32,
+}
+
+impl Span {
+    fn new(at: usize, len: usize) -> Span {
+        Span { at: [at as u32, (at as u64 >> 32) as u32], len: len as u32 }
+    }
+
+    #[inline]
+    fn range(self) -> std::ops::Range<usize> {
+        let at = (u64::from(self.at[0]) | u64::from(self.at[1]) << 32) as usize;
+        at..at + self.len as usize
+    }
+}
+
+/// For how many numbers a list of `len` has room: the next power of two, or the middle between two of them.
+#[inline]
+fn room(len: usize) -> usize {
+    len.next_multiple_of(1 << (len / 2).max(1).ilog2())
 }
 
 /// Some lists with one store.
@@ -33,8 +54,7 @@ impl Block {
 
     #[inline]
     pub fn get(&self, i: usize) -> &[u32] {
-        let Span { at, len, .. } = self.spans[i];
-        &self.store[at..at + len as usize]
+        &self.store[self.spans[i].range()]
     }
 
     pub fn each(&self) -> impl Iterator<Item = &[u32]> {
@@ -51,52 +71,57 @@ impl Block {
     #[inline]
     pub fn extend(&mut self, i: usize, numbers: impl ExactSizeIterator<Item = u32>) {
         let more = numbers.len();
-        if ((self.spans[i].room - self.spans[i].len) as usize) < more {
-            self.make_room(i, more);
+        let len = self.spans[i].len as usize;
+        if room(len) < len + more {
+            self.make_room(i, len + more);
         }
         let span = &mut self.spans[i];
-        let end = span.at + span.len as usize;
+        let end = span.range().end;
         self.store[end..end + more].iter_mut().zip(numbers).for_each(|(place, number)| *place = number);
         span.len += more as u32;
         self.count += more;
     }
 
-    /// Room for so many more numbers in a list, and for as many as it has.
-    fn make_room(&mut self, i: usize, more: usize) {
-        let len = self.spans[i].len as usize;
-        let room = (len + more).max(2 * len);
-        if self.store.len() + room > self.store.capacity() && self.store.len() > 2 * self.count {
-            self.pack();
+    /// Room in a list for so many numbers, more than it has room for.
+    fn make_room(&mut self, i: usize, numbers: usize) {
+        let room_for = room(numbers);
+        if self.store.len() + room_for > self.store.capacity() {
+            if self.store.len() > self.count + self.count / 2 {
+                self.pack(room_for);
+            } else {
+                self.store.reserve_exact(room_for.max(self.store.len() / 4));
+            }
         }
-        let Span { at, room: before, .. } = self.spans[i];
+        let own = self.spans[i].range();
         // The last list of the store stays where it is.
         let end = self.store.len();
-        let at = if at + before as usize == end {
-            at
+        let at = if own.start + room(own.len()) == end {
+            own.start
         } else {
-            self.store.extend_from_within(at..at + len);
+            self.store.extend_from_within(own.clone());
             end
         };
-        self.store.resize(at + room, 0);
-        self.spans[i] = Span { at, len: len as u32, room: room as u32 };
+        self.store.resize(at + room_for, 0);
+        self.spans[i] = Span::new(at, own.len());
     }
 
-    /// The lists one after the other in a new store.
-    fn pack(&mut self) {
-        let mut store = Vec::with_capacity(self.count + self.count / 2);
+    /// The lists one after the other in a new store, which has so much room behind them.
+    fn pack(&mut self, behind: usize) {
+        let all: usize = self.spans.iter().map(|span| room(span.len as usize)).sum();
+        let mut store = Vec::with_capacity(all + behind.max(all / 4));
         for span in &mut self.spans {
-            let at = store.len();
-            store.extend_from_slice(&self.store[span.at..span.at + span.len as usize]);
-            *span = Span { at, len: span.len, room: span.len };
+            let own = span.range();
+            *span = Span::new(store.len(), own.len());
+            let end = store.len() + room(own.len());
+            store.extend_from_slice(&self.store[own]);
+            store.resize(end, 0);
         }
         self.store = store;
     }
 
     /// Each list ascending.
     pub fn sort(&mut self) {
-        for Span { at, len, .. } in &self.spans {
-            self.store[*at..*at + *len as usize].sort_unstable();
-        }
+        self.spans.iter().for_each(|span| self.store[span.range()].sort_unstable());
     }
 }
 
@@ -175,7 +200,7 @@ mod tests {
                 }
                 assert_eq!(block.count(), each.iter().map(Vec::len).sum::<usize>(), "seed {seed}");
                 // What lists have left is given back.
-                assert!(block.store.len() <= 5 * block.count() + 40, "seed {seed}: {}", block.store.len());
+                assert!(block.store.len() <= 4 * block.count() + 40, "seed {seed}: {}", block.store.len());
             }
             assert!(block.each().eq(each.iter().map(|list| &list[..])), "seed {seed}");
             block.sort();
@@ -183,6 +208,27 @@ mod tests {
             assert!(block.each().eq(each.iter().map(|list| &list[..])), "seed {seed}, sorted");
         }
         assert!(packed > 50, "{packed}");
+    }
+
+    #[test]
+    fn a_list_has_room_for_its_numbers_and_for_half_as_many_at_most() {
+        let rooms: Vec<usize> = (0..18).map(room).collect();
+        assert_eq!(rooms, [0, 1, 2, 3, 4, 6, 6, 8, 8, 12, 12, 12, 12, 16, 16, 16, 16, 24]);
+        for len in 1..100_000 {
+            let room_for = room(len);
+            assert!(
+                room_for >= len && 2 * room_for <= 3 * len && room(room_for) == room_for,
+                "{len}: {room_for}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_place_beyond_32_bits_is_kept() {
+        for at in [0, 7, u32::MAX as usize, 1 << 32, (5 << 32) + 3] {
+            assert_eq!(Span::new(at, 9).range(), at..at + 9);
+        }
+        assert_eq!(size_of::<Span>(), 12);
     }
 
     #[test]

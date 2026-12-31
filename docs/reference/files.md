@@ -131,6 +131,9 @@ data/edges.tsv:2:3: `red` is not a constant of the data type node, the type of t
 data/edges.json:1:20: this cell is the number `4`, and its column wants a JSON string naming a constant
 ```
 
+**Memory.** Such a table is kept by columns (since `1.0.0-beta.23`): each number of 64 bits takes eight bytes, and each string, constant or rational four, beside a list that has every different one of the column once. While
+the file is read, its text is in memory, too.
+
 **Printing.** `streamlog fmt` prints such a table as it is declared, with its written rows
 and its `from`, `format` and `encoding`, not with the rows of the file, in both syntaxes:
 the printed program reads the file again when it is loaded.

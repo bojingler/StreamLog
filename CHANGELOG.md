@@ -16,6 +16,27 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.23`
+
+**Large tables and relations take less memory, many about half.** Nothing changed in the language, and no answer changed.
+
+#### Changed
+
+- **What a program holds.** The comparison with Soufflé had shown where StreamLog needed two to eight times as much memory. On an M4 Max the points-to analysis of PostgreSQL went from 13,428 to 6,480 MiB and the closure of a graph with 400 million rows from 10,992 to 4,771,
+  that of Linux only from 9,496 to 7,347, and no question took measurably longer ([figures](docs/performance/measurements.md)).
+  - *Tables read from files are kept by columns*: a number takes eight bytes, a string or a constant four beside a list of the different ones. As lists of terms a row with two numbers took some two hundred bytes. Such tables are read faster, and searched depth first about twice as fast.
+  - *Only what a query can read is kept.* All relations are still computed when the program is loaded, but a relation that no `tabled all` and no `@gpu all` can read goes afterwards. Before, it stayed, and each engine copied it.
+  - *Nothing is held longer than it is needed* when the engine leaves the joins for the evaluation row by row or by indices, and at the end of these; the lists in which these keep their rows reserve less.
+  - *A count over a whole relation* does not look for equal rows any more.
+
+#### Verified
+
+On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
+
+- 898 tests on macOS and 895 on Linux, the 385 conformance cases on every device of the two machines, and every device check.
+- 27 faults planted in the new code: 26 are caught by a test, and one changes nothing that a program could see.
+- Twelve questions, most of them over large tables, with this version and with `1.0.0-beta.22`: the same answers with `cores`, and to nine of them with `metal` and `cuda`.
+
 ## [1.0.0-beta.22] - 2026-12-31
 
 The sixteenth published beta. **Programs written for Soufflé run on StreamLog, and a comparison with Soufflé can be repeated by anybody.** Nothing changed in the language or in the engine, and no answer changed.

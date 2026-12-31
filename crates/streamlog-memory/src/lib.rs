@@ -42,7 +42,7 @@ mod pages;
 mod processors;
 
 pub use installed::installed;
-pub use pages::large_pages;
+pub use pages::{give_back, large_pages};
 pub use processors::processors;
 
 use std::alloc::{GlobalAlloc, Layout, System};

@@ -226,6 +226,17 @@ device fails the batch, as any device failure does. `run --counters` reports how
 instances were computed where, of how many only the rows with the constants asked for, how many read only a part of a
 recursion below, and how many were followed from the one before.
 
+**What memory is held** (since `1.0.0-beta.23`). A relation may have hundreds of millions of rows, so nothing is held twice or longer than somebody reads it.
+
+- *Tables.* The rows of a file are kept by columns (`streamlog_core::Table`): a number takes eight bytes, everything else a code of four beside a list that has each constant of the column once. The lists ascend in the canonical order, so
+  the engine numbers the constants of the lists and not those of the cells. Rows written in a program stay rows of terms.
+- *Relations of the load.* Every relation is computed when the program is loaded. When all are there, those stay that a `tabled all` or an `@gpu all` of the program can read: the predicates that they ask, and of one with relation
+  parameters all that it reaches. The others go, and no engine copies them.
+- *When the host takes a component over* from the joins, the rows on the device go, and so does what the device keeps of dropped buffers for the next round.
+- *The lists of a component* ([row by row](#primitives), `lists.rs`) have room for half as many numbers again as they hold, at most, and what lists have left is given back when it is a third of their store. At the end the lists that only the rounds read go before the first
+  table is made, and those of each predicate before the next table; from about thirty million rows on the allocator of the GNU C library is asked to give back what was freed, since it would keep it.
+- *An aggregate over a whole relation* reads the relation where it is; it has no row twice, so nothing is sorted or looked for.
+
 ## Requests
 
 A task at `d = @gpu all(t : p(ū))` yields a **request**. The engine classifies each argument

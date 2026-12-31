@@ -1,6 +1,6 @@
 //! Random rules around a recursion `p`, for the tests that compare an evaluation with the definition.
 
-use streamlog_core::{Symbol, Term, Ty};
+use streamlog_core::{Symbol, Table, Term, Ty};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::datalog::{Aggregate, Atom, Rule, Rules, Slot};
 use streamlog_delta::device::{COUNT, GREATEST};
@@ -97,7 +97,7 @@ pub fn program(rng: &mut Rng, constants: &[Term], typed: bool) -> Rules {
             rules.types.insert(p.clone(), vec![Ty::Int; columns]);
         }
         if let Some(rows) = rows {
-            rules.tables.insert(p, rows.into());
+            rules.tables.insert(p, Table::from(rows).into());
         }
     };
     let e = some(rng, 2, 2 * n);

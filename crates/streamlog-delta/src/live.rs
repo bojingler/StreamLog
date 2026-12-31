@@ -640,7 +640,7 @@ impl Live {
         }
         for (p, rows) in &rules.tables {
             let pred = live.preds[p];
-            rows.iter().for_each(|row| live.enter(pred, 1, row));
+            rows.iter().for_each(|row| live.enter(pred, 1, &row));
         }
         Some(live.settle().map(|()| live))
     }

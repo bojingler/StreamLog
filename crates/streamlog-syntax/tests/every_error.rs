@@ -398,6 +398,59 @@ fn a_misspelt_word_and_nothing_else() {
     assert!(told_of > 300, "{told_of} misspelt words told of, {unseen} accepted here");
 }
 
+/// A table read from a file, which is kept by columns, is the table with the same rows written in the program: cells of every
+/// type, rows in any order and more than once, and some of them written beside the file.
+#[test]
+fn a_table_from_a_file_is_the_one_written_in_the_program() {
+    let mut state = 5u64;
+    let mut below = |n: usize| {
+        state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        (state >> 33) as usize % n
+    };
+    // As in the program and as in a file; the third number does not fit in 64 bits.
+    let numbers = ["0", "7", "9223372036854775808", "-3", "12", "-9223372036854775809"];
+    let ratios = ["1/2", "3", "-7/3", "0", "2/3"];
+    let words = ["", "a", "ab", "b", "é", "a longer one than fits into a word"];
+    let (reds, forms) = (["red", "green", "blue"], ["dot", "red_", "line"]);
+    let head = ":- data colour = red | green | blue.\n:- data form = line | red_ | dot.\n";
+    let types = "-int, -rat, -string, -colour, -int, -form";
+    let mut by_columns = 0;
+    for case in 0..120 {
+        // Numbers that fit only, in every other case, so that their column has no list.
+        let few = if case % 2 == 0 { 2 } else { numbers.len() };
+        let mut row = || {
+            let word = words[below(words.len())];
+            let other = below(5).to_string();
+            let (n, r) = (numbers[below(few)], ratios[below(ratios.len())]);
+            let (c, f) = (reds[below(1 + case % 3)], forms[below(3)]);
+            (
+                format!("({n}, {r}, \"{word}\", {c}, {other}, {f})"),
+                format!("{n}\t{r}\t{word}\t{c}\t{other}\t{f}\n"),
+            )
+        };
+        let rows: Vec<(String, String)> = (0..1 + case % 40).map(|_| row()).collect();
+        let beside = [0, 0, 1, 3][case % 4].min(rows.len() - 1);
+        let written = |rows: &[(String, String)]| {
+            let rows: Vec<&str> = rows.iter().map(|(written, _)| written.as_str()).collect();
+            if rows.is_empty() { String::new() } else { format!(" = {{{}}}", rows.join(", ")) }
+        };
+        let inside = format!("{head}:- table t({types}){}.\nmain :- true.\n", written(&rows));
+        let (expected, _) =
+            load_in(&inside, Syntax::Kl1, None).unwrap_or_else(|e| panic!("{:?}\n{inside}", e[0]));
+        let root =
+            format!("{head}:- table t({types}){} from \"t.tsv\".\nmain :- true.\n", written(&rows[..beside]));
+        let text: String = rows[beside..].iter().map(|(_, line)| line.as_str()).collect();
+        let path = dir(&format!("same{case}"), &[("root.kl1", &root), ("t.tsv", &text)]);
+        let (found, _) =
+            load_in(&root, Syntax::Kl1, Some(&path)).unwrap_or_else(|e| panic!("{:?}\n{root}\n{text}", e[0]));
+        let [found, expected] = [found, expected].map(|prog| prog.tables[&Symbol::new("t")].clone());
+        assert_eq!(found, expected, "{root}\n{text}");
+        assert_eq!(found.to_rows(), expected.as_rows().expect("written"), "{root}\n{text}");
+        by_columns += usize::from(found.as_columns().is_some());
+    }
+    assert_eq!(by_columns, 120);
+}
+
 /// A file of tables large enough to be read in several pieces. Every row arrives, each name as
 /// the constant it is in every piece, and a name that is wrong in its column is told with its
 /// line even in the last piece, and even if the column beside it has the same name.

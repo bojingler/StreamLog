@@ -341,7 +341,8 @@ fn all(live: &mut Live, p: &Symbol, columns: usize) -> Table {
 
 fn at(rules: &Rules, state: &Tables) -> Rules {
     let mut rules = rules.clone();
-    rules.tables = state.iter().map(|(p, rows)| (p.clone(), rows.clone().into())).collect();
+    rules.tables =
+        state.iter().map(|(p, rows)| (p.clone(), streamlog_core::Table::from(rows.clone()).into())).collect();
     rules
 }
 

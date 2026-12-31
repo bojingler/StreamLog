@@ -3,6 +3,7 @@
 //! of implicit variables would have chosen.
 
 use crate::kl1::is_variable;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -458,8 +459,8 @@ fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
             if sig.kind == PredKind::Table {
                 let file = prog.table_files.get(sym);
                 let rows = match file {
-                    Some(f) => f.written.as_slice(),
-                    None => prog.tables.get(sym).map_or(&[][..], |rows| rows.as_slice()),
+                    Some(f) => Cow::from(&f.written),
+                    None => prog.tables.get(sym).map_or(Cow::default(), |rows| rows.to_written()),
                 };
                 let mut p = Printer::new(prog, lists);
                 let rows: Vec<String> = rows.iter().map(|r| format!("({})", p.terms(r))).collect();

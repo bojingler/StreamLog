@@ -37,7 +37,7 @@ So the task is to write a form that *lets* it: predicates with up to four argume
 | the same about a set that a task holds | the closure over the set, with the constant in the query | all pairs, and a filter afterwards |
 | who has something in common with whom | one clause, `share(X, Z) :- has(X, L), has(Z, L)` | a set of names for each label, and pairs built from it in a task |
 | relations that need each other | predicates with two arguments that call each other, each clause a chain from the first argument of the head to the second | one predicate with a tag as a third argument: it works too (`by indices`), but takes more memory for each row |
-| how many | an aggregate in a clause *above* the recursion: `N = count{Y \| from(Y)}` | an aggregate inside the recursion, which is mostly refused, and keeps the joins where it is not |
+| how many | an aggregate in a clause *above* the recursion, `N = count{Y \| from(Y)}`, and a query on that predicate alone: then the rows themselves do not stay in memory | an aggregate inside the recursion, which is mostly refused, and keeps the joins where it is not |
 | the answer again after a small change | keep the knowledge in one set, change that, and ask again | a table for each state, or a set built anew in each round |
 
 ## A closure that passes an argument on

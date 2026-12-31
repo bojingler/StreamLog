@@ -6,6 +6,7 @@ use crate::proc::{Action, Actual, Aggregate, AllKind, Cap, Goal, Proc, Query};
 use crate::program::{Include, PredKind, Program, WrittenBody, WrittenClause};
 use crate::sets;
 use crate::term::{Mode, Msg, ParamTy, Term, Ty};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
@@ -636,8 +637,8 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
                 // its file, whose rows are read again when the program is loaded.
                 let file = prog.table_files.get(sym);
                 let rows = match file {
-                    Some(f) => f.written.as_slice(),
-                    None => prog.tables.get(sym).map_or(&[][..], |rows| rows.as_slice()),
+                    Some(f) => Cow::from(&f.written),
+                    None => prog.tables.get(sym).map_or(Cow::default(), |rows| rows.to_written()),
                 };
                 if !rows.is_empty() {
                     let mut p = Printer::for_clauses(style, prog, lists, canonical);

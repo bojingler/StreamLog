@@ -43,7 +43,7 @@
 
 use crate::datalog::{Atom, Rule, Rules, Slot, components, computed_of, has_code, test_of};
 use std::collections::{BTreeMap, BTreeSet};
-use streamlog_core::{Symbol, Term, canon_cmp};
+use streamlog_core::{Symbol, Table, Term, canon_cmp};
 
 /// How a recursion was restricted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -650,7 +650,7 @@ fn table(rules: &Rules, p: &Symbol, g: usize, constants: &[Term]) -> crate::engi
     let mut constants: Vec<Term> = constants.iter().filter(|c| has_code(rules, p, g, c)).cloned().collect();
     constants.sort_by(canon_cmp);
     constants.dedup();
-    constants.into_iter().map(|c| vec![c]).collect::<Vec<_>>().into()
+    Table::from(constants.into_iter().map(|c| vec![c]).collect::<Vec<_>>()).into()
 }
 
 /// The rules for the rows of `root` with one of the constants `asked` at an argument, or for all of its rows, that compute every
@@ -810,7 +810,7 @@ pub fn restrict(
         if asks == Asks::All {
             // Nothing says them.
         } else if says.is_empty() {
-            out.tables.insert(of_asked, constants.unwrap_or_else(|| Vec::new().into()));
+            out.tables.insert(of_asked, constants.unwrap_or_default());
         } else {
             says.into_iter().for_each(|rule| net.add(rule));
             if let Some(constants) = constants {

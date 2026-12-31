@@ -139,6 +139,9 @@ How to restructure:
   - for relations that need each other, as in a points-to analysis, predicates with two arguments whose recursive clauses are chains;
   - otherwise at most four arguments, and no aggregate in the clause.
 
+  Every relation without relation parameters is computed when the program is loaded, asked or not, but only what a bulk query can read stays in memory afterwards (since `1.0.0-beta.23`). So if a task needs a number or a few rows of a large relation, say so in a predicate,
+  `size(N) :- N = count{X, Y | p(X, Y)}`, and ask that one, instead of asking `p` and counting the set.
+
   With fewer than 64 constants everything is done by joins, and it is fast enough. Where the joins find what is new quickly, the engine stays with them, and the plan shows only their steps. The page has the conditions, the versions and
   an example for each. On a Mac with Apple silicon, `--device ane` puts the products of bit matrices on the Neural Engine (Core ML), everything else on `cores`. Where a GPU pays depends on the machine and the relation; `xpu` finds out by
   itself, product by product (`streamlog bench --dense 1024,4096` measures your machine).

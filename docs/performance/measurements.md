@@ -258,6 +258,25 @@ five; from start to exit):
 
 **Questions to a set that a task holds**: a chain of links, one link more in each round, and what a node near its end reaches. `tabled all` with `1.0.0-beta.21` on the M4 Max with `cores` (2026-12-31, medians of five; from start to exit): a thousand rounds over 64 links take 0.13 s, 60 rounds over 256 links and 6 rounds over 1,024 links 0.02 s each. `@gpu all` takes as long.
 
+**Large tables and relations**: the questions of the [comparison with Soufflé](../../public-data/souffle/README.md), with `1.0.0-beta.22` and with `1.0.0-beta.23`, which keeps tables by columns, keeps only the relations that a query can read, and holds
+nothing longer than it is needed. On the M4 Max with `cores` (2026-12-31, medians of five, the two in turn; from start to exit, and the most memory resident at one time):
+
+| Question | Rows | `1.0.0-beta.22` | `1.0.0-beta.23` |
+| --- | ---: | ---: | ---: |
+| points-to analysis, httpd | 325 million | 1.92 s, 11,288 MiB | 1.73 s, 5,463 MiB |
+| points-to analysis, PostgreSQL | 317 million | 3.29 s, 13,428 MiB | 2.95 s, 6,480 MiB |
+| points-to analysis, Linux | 50 million | 3.39 s, 9,496 MiB | 3.07 s, 7,347 MiB |
+| a medical ontology (`galen`) | 24 million | 5.54 s, 2,780 MiB | 3.74 s, 2,131 MiB |
+| the packages of Ubuntu | 10.7 million | 0.68 s, 1,570 MiB | 0.68 s, 1,349 MiB |
+| closure of a random graph, 20,000 nodes | 400 million | 0.44 s, 10,992 MiB | 0.23 s, 4,771 MiB |
+| same generation in it | 400 million | 0.58 s, 11,828 MiB | 0.40 s, 5,605 MiB |
+
+The times of `galen` with `1.0.0-beta.22` lay between 3.7 and 5.8 s, so little of its difference may be due to the version. In the analysis of Linux the most memory is taken by a round of joins before the recursion goes row by row, which is as it was. The programs ask for
+the numbers of rows only; one that asks for the rows holds them. With `metal` the memory fell by 14 to 40 %. The two small questions, `hmmer` and `lubm`, took as long as before.
+
+Depth-first search over tables of a million rows from a file, which reads the columns too, became about twice as fast, most of it because less has to be made when the file is read: 0.145 to 0.071 s for one pass over all rows, 0.319 to 0.118 s for twelve, and 0.273 to 0.134 s where
+the rows have a string and a constant.
+
 **Beside another engine**: [`public-data/souffle`](../../public-data/souffle/README.md) has the same questions for StreamLog and Soufflé on one machine, with the scripts to repeat it.
 
 **Sets that are built**: a program puts pairs into a set one after the other, first in a predicate and then in a loop of a task. For 10,000 pairs that takes 0.015 s from start to exit and 12 MiB, for

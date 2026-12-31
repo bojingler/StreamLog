@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use streamlog_core::{Symbol, Term};
+use streamlog_core::{Symbol, Table, Term};
 use streamlog_delta::conformance::{self, Rng, check, constant};
 use streamlog_delta::datalog::{Atom, Rule, Rules, Site, Slot, evaluate, evaluate_spread, naive};
 use streamlog_delta::device::{
@@ -217,7 +217,7 @@ fn a_buffer_that_a_device_refuses_is_an_error_and_no_answer() {
     let atom = |q: &Symbol, x, y| Atom::new(q, vec![Slot::Var(x), Slot::Var(y)]);
     let mut rules = Rules::default();
     let edges: Vec<_> = (0..12).map(|i| vec![constant(i), constant(i + 1)]).collect();
-    rules.tables.insert(e.clone(), edges.into());
+    rules.tables.insert(e.clone(), Table::from(edges).into());
     rules.arity.extend([(e.clone(), 2), (p.clone(), 2)]);
     rules.rules.push(Rule { head: atom(&p, 0, 1), body: vec![atom(&e, 0, 1)] });
     rules.rules.push(Rule { head: atom(&p, 0, 2), body: vec![atom(&p, 0, 1), atom(&e, 1, 2)] });
@@ -1100,7 +1100,7 @@ fn relations_of_two_evaluations_are_not_taken_for_codes_of_one_dictionary() {
         let rows: Vec<_> = (first..first + 5).map(|i| vec![constant(i), constant(first + 4)]).collect();
         let atom = |p: &Symbol| Atom::new(p, vec![Slot::Var(0), Slot::Var(1)]);
         let rules = Rules {
-            tables: [(table.clone(), rows.into())].into(),
+            tables: [(table.clone(), Table::from(rows).into())].into(),
             arity: [(table.clone(), 2), (copy.clone(), 2)].into(),
             rules: vec![Rule { head: atom(&copy), body: vec![atom(&table)] }],
             ..Rules::default()
@@ -1137,15 +1137,16 @@ impl streamlog_delta::Instances for HandMade {
         self.computed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // `in[S]` holds the elements of the set `S`.
         if let ("in", streamlog_core::Term::Set(elements)) = (p.as_str(), &vs[0]) {
-            return Ok(Arc::new(elements.iter().map(|e| vec![e.clone()]).collect()));
+            return Ok(Table::from(elements.iter().map(|e| vec![e.clone()]).collect::<Vec<_>>()).into());
         }
         let pairs: &[(usize, usize)] = match (p.as_str(), &vs[0]) {
             ("hop", v) if *v == constant(0) => &[(1, 2), (2, 3)],
             ("hop", v) if *v == constant(1) => &[(5, 6)],
-            ("has", v) if *v == constant(0) => return Ok(Arc::new(vec![vec![]])),
+            ("has", v) if *v == constant(0) => return Ok(Table::from(vec![vec![]]).into()),
             _ => &[],
         };
-        Ok(Arc::new(pairs.iter().map(|(x, y)| vec![constant(*x), constant(*y)]).collect()))
+        let rows: Vec<_> = pairs.iter().map(|(x, y)| vec![constant(*x), constant(*y)]).collect();
+        Ok(Table::from(rows).into())
     }
 }
 

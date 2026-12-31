@@ -78,5 +78,5 @@ alone), `streamlog-devices`, for the calls into Metal, Core ML, OpenCL
 and CUDA and for the pool of threads of `cores`, which lends the data of a step to threads
 that outlive it, `streamlog-memory`, whose allocator counts the bytes in use for
 `--max-memory` and passes every call on to the system allocator (the allocator interface
-of Rust is an unsafe trait), and which asks the system for its memory and its processors and, under Linux, for large pages, and `streamlog-signal`, which hands the system a handler that
+of Rust is an unsafe trait), and which asks the system for its memory and its processors and, under Linux, for large pages and to take freed memory back, and `streamlog-signal`, which hands the system a handler that
 notes SIGTERM and Ctrl-C, and on Windows ends calls that are blocked on a closed connection. Every other crate forbids it.

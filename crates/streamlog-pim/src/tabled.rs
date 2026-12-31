@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use streamlog_check::gpu_eligible;
 use streamlog_core::Rows as TableRows;
 use streamlog_core::{
-    AggKind, Goal, PredKind, Program, PureClause, Query, Symbol, Term, Ty, Var, builtin, canon_cmp,
+    AggKind, Goal, PredKind, Program, PureClause, Query, Symbol, Table, Term, Ty, Var, builtin, canon_cmp,
 };
 use streamlog_delta::Extensions;
 use streamlog_delta::datalog::{Aggregate, Atom, Evaluation, Rule, Rules, Slot, computed_of};
@@ -98,7 +98,7 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
             }
         }
         Goal::Call(q, rest) => {
-            let mut each = |row: &Vec<Term>, env: &mut Env, derived: usize| {
+            let mut each = |row: &[Term], env: &mut Env, derived: usize| {
                 let mark = env.0.len();
                 if q.args.len() == row.len() && q.args.iter().zip(row).all(|(a, v)| env.unify(a, v)) {
                     solve(rest, env, facts, derived, found);
@@ -107,7 +107,7 @@ fn solve(goal: &Goal, env: &mut Env, facts: &Facts<'_>, derived: usize, found: &
             };
             if let Some(rows) = facts.tables.get(&q.pred) {
                 for row in rows.iter() {
-                    each(row, env, derived);
+                    each(&row, env, derived);
                 }
             } else {
                 let source = if facts.restricted == Some(derived) { facts.delta } else { facts.full };
@@ -229,7 +229,7 @@ fn eligible(prog: &Program) -> Result<Taken<'_>, String> {
         for p in &computed {
             let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
             rows.sort_by(|a, b| canon_cmp(&Term::Tup(a.clone().into()), &Term::Tup(b.clone().into())));
-            tables.insert((*p).clone(), rows.into());
+            tables.insert((*p).clone(), Table::from(rows).into());
         }
     }
     Ok(Taken { tables, computed: computed.into_iter().cloned().collect(), derived })
@@ -489,7 +489,7 @@ pub fn extensions_from(
     let Taken { tables: mut out, derived, .. } = eligible(prog)?;
     for p in derived {
         let rows = derived_rows.remove(p).ok_or(format!("no extension was computed for `{p}`"))?;
-        out.insert(p.clone(), rows.into());
+        out.insert(p.clone(), Table::from(rows).into());
     }
     Ok(out)
 }
@@ -558,14 +558,14 @@ pub fn extensions(prog: &Program) -> Result<BTreeMap<Symbol, TableRows>, String>
     for (p, rows) in full {
         let mut rows: Vec<Vec<Term>> = rows.into_iter().collect();
         ascending(&mut rows);
-        out.insert(p, rows.into());
+        out.insert(p, Table::from(rows).into());
     }
     if !negating.is_empty() {
         let relations = crate::relations::Relations::new(prog, negating.iter().copied());
         for p in negating {
             let mut rows: Vec<Vec<Term>> = relations.ext_at(p, &[])?.iter().cloned().collect();
             ascending(&mut rows);
-            out.insert(p.clone(), rows.into());
+            out.insert(p.clone(), Table::from(rows).into());
         }
     }
     Ok(out)

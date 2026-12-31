@@ -2,7 +2,7 @@
 //! those that the definition gives for these constants, for random recursions and on every plan.
 
 use std::collections::BTreeMap;
-use streamlog_core::{Symbol, Term, Ty};
+use streamlog_core::{Symbol, Table, Term, Ty};
 use streamlog_delta::conformance::Rng;
 use streamlog_delta::datalog::{Atom, Dense, Rule, Rules, evaluate, naive};
 use streamlog_delta::restrict::{How, Part, Whole, restrict};
@@ -105,7 +105,7 @@ fn what_has_another_form_is_computed_whole() {
     for (p, columns) in [("e", 2), ("p", 2), ("q", 2)] {
         rules.arity.insert(Symbol::new(p), columns);
     }
-    rules.tables.insert(Symbol::new("e"), vec![vec![Term::int(1), Term::int(2)]].into());
+    rules.tables.insert(Symbol::new("e"), Table::from(vec![vec![Term::int(1), Term::int(2)]]).into());
     let refused = |body: Vec<Vec<Atom>>, g: usize| {
         let mut rules = rules.clone();
         rules.rules.push(rule(&[X, Y], vec![atom("e", &[X, Y])]));
@@ -140,8 +140,8 @@ fn a_part_by_constants_needs_a_recursion_that_reads_them() {
     let table = |rows: &[&[i64]]| -> Vec<Vec<Term>> {
         rows.iter().map(|row| row.iter().map(|n| Term::int(*n)).collect()).collect()
     };
-    rules.tables.insert(Symbol::new("e"), table(&[&[1, 2], &[2, 3], &[3, 4]]).into());
-    rules.tables.insert(Symbol::new("u"), table(&[&[3], &[4]]).into());
+    rules.tables.insert(Symbol::new("e"), Table::from(table(&[&[1, 2], &[2, 3], &[3, 4]])).into());
+    rules.tables.insert(Symbol::new("u"), Table::from(table(&[&[3], &[4]])).into());
     rules.rules.push(rule(&[X, Y], vec![atom("e", &[X, Y])]));
     rules.rules.push(rule(&[X, Y], vec![atom("e", &[X, Z]), atom("p", &[Z, Y])]));
     let with = |body: Vec<Atom>| {
@@ -329,7 +329,7 @@ fn a_long_chain_of_rules_is_gone_through_quickly() {
     for (p, columns) in [("e".into(), 2), ("p".into(), 2)].into_iter().chain((0..n).map(|i| (name(i), 2))) {
         rules.arity.insert(Symbol::new(&p), columns);
     }
-    rules.tables.insert(Symbol::new("e"), vec![vec![Term::int(1), Term::int(2)]].into());
+    rules.tables.insert(Symbol::new("e"), Table::from(vec![vec![Term::int(1), Term::int(2)]]).into());
     rules.rules.push(rule(&[X, Y], vec![atom("e", &[X, Y])]));
     rules.rules.push(rule(&[X, Y], vec![atom("e", &[X, Z]), atom("p", &[Z, Y])]));
     for i in 0..n {

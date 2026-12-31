@@ -49,6 +49,7 @@ use crate::pace::Work;
 use crate::request::{Answer, Arg, Request};
 use crate::restrict::{Restricted, Whole, names, restrict};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +57,7 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, OnceLock};
 use streamlog_core::ranks::{Cells, Ranks, ranks};
 use streamlog_core::threads::in_parts;
-use streamlog_core::{Symbol, Term, canon_cmp};
+use streamlog_core::{Symbol, Table, Term, canon_cmp};
 
 /// The numbering of the constants: `code(c) < code(c')` exactly when `c ≺ c'`, for two
 /// constants of one type. One numbering serves all types, because a column holds values of
@@ -441,6 +442,8 @@ impl<B> Store<B> {
 
     /// The store of relations given as rows of terms.
     fn of_terms<D: Device<Buffer = B>>(device: &D, ext: &[(&Symbol, Rows)]) -> Result<Store<B>, String> {
+        let ext: Vec<(&Symbol, Cow<'_, [Vec<Term>]>)> =
+            ext.iter().map(|(name, rows)| (*name, rows.to_written())).collect();
         let dictionary = Dictionary::of(ext.iter().flat_map(|(_, rows)| rows.iter()))?;
         let mut store: Vec<u32> = Vec::new();
         let mut relations = BTreeMap::new();
@@ -1060,7 +1063,7 @@ impl<D: Device> ColumnEngine<D> {
                     return Err(No::Now);
                 }
                 rules.given.remove(&name);
-                rules.tables.insert(name, store.rows(&self.device).map_err(|_| No::Now)?.into());
+                rules.tables.insert(name, Table::from(store.rows(&self.device).map_err(|_| No::Now)?).into());
             }
             // Here every number has a place, also one that has no code on a device.
             rules.types.clear();

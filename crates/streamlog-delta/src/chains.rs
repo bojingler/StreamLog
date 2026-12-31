@@ -484,8 +484,17 @@ impl<'a> Chains<'a> {
 
     /// The rows of each predicate, ascending: a column of zeros, and the two of its constants.
     pub fn tables(mut self, constants: &[u32]) -> Vec<Vec<u32>> {
-        let rows = std::mem::take(&mut self.rows);
-        rows.into_iter().map(|[rows, _]| self.table(rows.lists, constants)).collect()
+        // A table is larger than what it is made of, so all that only the rounds read goes before the first one, and the
+        // lists of each predicate before the next one.
+        self.fixed = Vec::new();
+        self.scratch = Mutex::default();
+        let lists: Vec<Lists> =
+            std::mem::take(&mut self.rows).into_iter().map(|[by_first, _]| by_first.lists).collect();
+        // So many rows and more: what the lists left is hundreds of megabytes, and the tables take new memory.
+        if lists.iter().map(Lists::count).sum::<usize>() > 1 << 25 {
+            streamlog_memory::give_back();
+        }
+        lists.into_iter().map(|lists| self.table(lists, constants)).collect()
     }
 
     fn table(&self, mut lists: Lists, constants: &[u32]) -> Vec<u32> {

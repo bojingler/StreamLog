@@ -87,7 +87,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use streamlog_core::ranks::Cells;
 use streamlog_core::threads::{fill_parts, in_parts, parts_for};
-use streamlog_core::{Integer, Symbol, Term, Ty, canon_cmp};
+use streamlog_core::{Column, Integer, Symbol, Term, Ty, canon_cmp};
 
 /// The operation of an atom on an integer built-in with an output (§1.8): `ADD`, `SUB`,
 /// `MUL`, `DIV` or `MOD` of the device contract (`arith`), or `None`. Such an atom
@@ -286,7 +286,11 @@ impl Rules {
         for (p, rows) in &self.tables {
             let arity = *self.arity.get(p).ok_or(format!("the table `{p}` has no arity"))?;
             let constants = |row: &Vec<Term>| row.len() == arity && row.iter().all(Term::is_ground);
-            if in_parts(rows, |_, rows| rows.iter().all(constants)).contains(&false) {
+            let fit = match rows.as_rows() {
+                Some(rows) => !in_parts(rows, |_, rows| rows.iter().all(constants)).contains(&false),
+                None => rows.width(0) == arity && !rows.any_constant(|c| !c.is_ground()),
+            };
+            if !fit {
                 return Err(format!("a row of `{p}` is not {arity} constants"));
             }
         }
@@ -494,10 +498,13 @@ fn int_code(c: &Term) -> Res<Option<u32>> {
     let Term::Int(n) = c else {
         return Err(format!("`{c}` stands in a column of type `int`"));
     };
-    Ok(n.small()
-        .and_then(|v| v.checked_add(INT_OFFSET))
-        .filter(|v| (0..i64::from(NONE)).contains(v))
-        .map(|v| v as u32))
+    Ok(n.small().and_then(small_code))
+}
+
+/// The same for a number of 64 bits.
+#[inline]
+fn small_code(n: i64) -> Option<u32> {
+    n.checked_add(INT_OFFSET).filter(|v| (0..i64::from(NONE)).contains(v)).map(|v| v as u32)
 }
 
 /// The number of a code in a column of type `int`.
@@ -768,7 +775,7 @@ pub fn naive(rules: &Rules) -> Res<BTreeMap<Symbol, Vec<Vec<Term>>>> {
     rules.complete()?;
     let strata = strata(rules)?;
     let mut relations: Relations =
-        rules.tables.iter().map(|(p, rows)| (p.clone(), rows.iter().cloned().collect())).collect();
+        rules.tables.iter().map(|(p, rows)| (p.clone(), rows.to_rows().into_iter().collect())).collect();
     for p in rules.derived() {
         relations.insert(p.clone(), BTreeSet::new());
     }
@@ -1163,7 +1170,7 @@ impl<D: Device> Evaluator<'_, D> {
                 _ => self.select(source, step)?,
             };
             if let Some(aggregate) = &step.aggregate {
-                if !self.aggregated(&mut acc, selected, step, aggregate, &needed)?
+                if !self.aggregated(&mut acc, (source, selected), step, aggregate, &needed)?
                     || !self.posted(rule, i, &mut acc)?
                 {
                     return Ok(None);
@@ -1294,7 +1301,7 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(Some((self.table(data, total, cols), keep_left.into_iter().chain(keep_right).collect())))
     }
 
-    /// An aggregate, with `selected` the rows of its relation that fit its atom: the
+    /// An aggregate, with `selected` the rows of its relation `source` that fit its atom: the
     /// distinct (group, tuple) rows, reduced per group (`reduce`); for a count and a sum,
     /// the groups of the rows so far that no row has get 0 (`difference`); the value then
     /// joins the rows so far on the group, or is compared with the variable or the code of
@@ -1302,7 +1309,7 @@ impl<D: Device> Evaluator<'_, D> {
     fn aggregated(
         &self,
         acc: &mut Option<(Table<D>, Vec<usize>)>,
-        selected: Table<D>,
+        (source, selected): (&Table<D>, Table<D>),
         step: &Step,
         aggregate: &AggStep,
         needed: &dyn Fn(usize) -> bool,
@@ -1313,7 +1320,12 @@ impl<D: Device> Evaluator<'_, D> {
         let cols: Vec<usize> = group.iter().chain(&aggregate.tuple).map(|v| column(&vars, *v)).collect();
         let grouped = self.columns(&selected, &cols)?;
         drop(selected);
-        let distinct = self.distinct(self.sorted(grouped)?)?;
+        // The whole relation, with its columns where they are, has each row once already. To look for others takes two numbers
+        // for each row, almost as much memory as the relation itself.
+        let whole = Arc::ptr_eq(&grouped.data, &source.data)
+            && (grouped.rows, grouped.cols) == (source.rows, source.cols)
+            && self.trusted(&grouped)?;
+        let distinct = if whole { grouped } else { self.distinct(self.sorted(grouped)?)? };
         let keys = 1 + group.len();
         let (data, groups) =
             self.device.reduce(&distinct.data, distinct.rows, distinct.cols, keys, aggregate.op, keys)?;
@@ -2043,16 +2055,56 @@ pub fn evaluate_from<D: Device>(
 /// and the codes of the tables' cells by it, for each table its columns of ranks one after the
 /// other. (In a column of type `int` stands the number itself, which needs no dictionary.)
 fn numbered(rules: &Rules, known: &[Arc<Dictionary>]) -> Res<(Coding, Vec<u32>)> {
-    let mut cells = Vec::new();
-    for (p, rows) in &rules.tables {
-        let ranked = kinds(rules, p).into_iter().enumerate().filter(|(_, kind)| *kind == Kind::Rank);
-        cells.extend(ranked.map(|(j, _)| Cells::Column(rows, j)));
+    /// A column of ranks: that of some rows, or one with a list of its constants.
+    enum Ranked<'a> {
+        OfRows(&'a [Vec<Term>], usize),
+        Listed(Cow<'a, Column>),
     }
-    let of_tables: usize = cells.iter().map(Cells::len).sum();
+    let mut ranked = Vec::new();
+    for (p, rows) in &rules.tables {
+        for j in kinds(rules, p).iter().enumerate().filter(|(_, kind)| **kind == Kind::Rank).map(|(j, _)| j) {
+            ranked.extend(match (rows.as_rows(), rows.as_columns()) {
+                (Some(rows), _) => Some(Ranked::OfRows(rows, j)),
+                (_, Some(columns)) => Some(Ranked::Listed(match &columns[j] {
+                    listed @ Column::Coded { .. } => Cow::Borrowed(listed),
+                    numbers => Cow::Owned(numbers.clone().coded()),
+                })),
+                (None, None) => None,
+            });
+        }
+    }
     let written: Vec<&Term> = rules.rules.iter().flat_map(rule_constants).collect();
-    cells.push(Cells::Refs(&written));
-    let (dictionary, mut codes) = Dictionary::joined(known, &cells)?;
-    codes.truncate(of_tables);
+    let cells = ranked.iter().map(|column| match column {
+        Ranked::OfRows(rows, j) => Cells::Column(rows, *j),
+        Ranked::Listed(column) => Cells::Terms(column.constants()),
+    });
+    let cells: Vec<Cells> = cells.chain([Cells::Refs(&written)]).collect();
+    let (dictionary, places) = Dictionary::joined(known, &cells)?;
+    // What is in a list was numbered once, and every cell that has it gets this number.
+    let len = |column: &Ranked| match column {
+        Ranked::OfRows(rows, _) => rows.len(),
+        Ranked::Listed(column) => column.len(),
+    };
+    let mut codes = Vec::with_capacity(ranked.iter().map(len).sum());
+    let mut places = places.as_slice();
+    for (column, cells) in ranked.iter().zip(&cells) {
+        let (here, others) = places.split_at(cells.len());
+        match column {
+            Ranked::Listed(column) => {
+                if let Column::Coded { codes: own, .. } = &**column {
+                    let at = codes.len();
+                    codes.resize(at + own.len(), 0);
+                    fill_parts(&mut codes[at..], |start, out| {
+                        out.iter_mut()
+                            .zip(&own[start..])
+                            .for_each(|(code, place)| *code = here[*place as usize]);
+                    });
+                }
+            }
+            Ranked::OfRows(..) => codes.extend_from_slice(here),
+        }
+        places = others;
+    }
     Ok((Coding { dictionary }, codes))
 }
 
@@ -2090,24 +2142,37 @@ fn code_tables(rules: &Rules, codes: Vec<u32>, limit: usize) -> Res<BTreeMap<Sym
                     codes = others;
                 }
                 Kind::Int => {
+                    let numbers = match rows.as_columns() {
+                        Some(columns) => {
+                            if let Column::Ints(numbers) = &columns[j] {
+                                Some(numbers)
+                            } else {
+                                None
+                            }
+                        }
+                        None => None,
+                    };
+                    let code_of = |i: usize| match numbers {
+                        Some(numbers) => small_code(numbers[i]),
+                        None => int_code(&rows.cell(i, j)).ok().flatten(),
+                    };
                     let first = fill_parts(column, |start, out| {
-                        out.iter_mut()
-                            .zip(&rows[start..])
-                            .position(|(code, row)| match int_code(&row[j]) {
-                                Ok(Some(c)) => {
+                        let mut wrong =
+                            out.iter_mut().enumerate().map(|(i, code)| match code_of(start + i) {
+                                Some(c) => {
                                     *code = c;
                                     false
                                 }
-                                _ => true,
-                            })
-                            .map(|i| (start + i, j))
+                                None => true,
+                            });
+                        wrong.position(|wrong| wrong).map(|i| (start + i, j))
                     });
                     wrong = first.into_iter().flatten().chain(wrong).min();
                 }
             }
         }
         if let Some((i, j)) = wrong {
-            let c = &rows[i][j];
+            let c = &*rows.cell(i, j);
             int_code(c)?;
             return Err(format!(
                 "`{p}` has the number {c}, outside the 32 bits of a column of type `int` on the device"
@@ -3001,7 +3066,15 @@ fn component<D: Device>(
                 }
                 _ => false,
             };
-            match row_by_row(&run, preds, &chains, known, (&full, &delta), (forced, &heavy), &mut report)? {
+            match row_by_row(
+                &run,
+                preds,
+                &chains,
+                known,
+                (&mut full, &mut delta),
+                (forced, &heavy),
+                &mut report,
+            )? {
                 None => {}
                 Some(ByRows::Whole(ended)) => return Ok(Ended::Whole(ended)),
                 Some(ByRows::Left { full, delta, inferences }) => {
@@ -3254,20 +3327,20 @@ fn chain(rule: &Compiled, preds: &[Symbol], rules: &Rules, pairs: &mut Vec<Pairs
 
 /// The component of these predicates between two rounds, with all rows and those of the last round, row by row ([`crate::chains`]), on the host. Its rows, its
 /// rounds and its inferences are those of the joins. `None` if it has too few constants for that, unless it is `forced`, or if there is no memory for
-/// what is read. It is left before a round whose inferences are `heavy`.
+/// what is read. It is left before a round whose inferences are `heavy`. The rows on the device are gone, unless it is `None`.
 fn row_by_row<D: Device>(
     on: &Evaluator<'_, D>,
     preds: &[Symbol],
     form: &Chained,
     known: &BTreeMap<Symbol, Table<D>>,
-    (all, new): (&AllRows<D>, &BTreeMap<Symbol, Table<D>>),
+    (held, last): (&mut AllRows<D>, &mut BTreeMap<Symbol, Table<D>>),
     (forced, heavy): (bool, &dyn Fn(u64) -> bool),
     report: &mut Vec<RoundReport>,
 ) -> Res<Option<ByRows<D>>> {
     let mut started = std::time::Instant::now();
     let read = |table: &Table<D>| columns(on.device, table);
-    let all = preds.iter().map(|p| read(&all[p].tables[0])).collect::<Res<Vec<Vec<u32>>>>()?;
-    let new = preds.iter().map(|p| read(&new[p])).collect::<Res<Vec<Vec<u32>>>>()?;
+    let all = preds.iter().map(|p| read(&held[p].tables[0])).collect::<Res<Vec<Vec<u32>>>>()?;
+    let new = preds.iter().map(|p| read(&last[p])).collect::<Res<Vec<Vec<u32>>>>()?;
     let mut others = Vec::with_capacity(form.pairs.len());
     for pairs in &form.pairs {
         let Some(table) = pairs.read(on, known)? else { return Ok(None) };
@@ -3279,6 +3352,11 @@ fn row_by_row<D: Device>(
     if !forced && n < DENSE_LEAST {
         return Ok(None);
     }
+    // From here on the host has the component, and the joins do not come back: their rows go, and the memory that the device
+    // keeps for further rounds.
+    held.clear();
+    last.clear();
+    on.device.rest();
     let lists = |tables: &[Vec<u32>]| -> Vec<List> {
         tables.iter().map(|table| List::of(n, domain.pairs(both(table)))).collect()
     };
@@ -3558,6 +3636,8 @@ fn by_index<D: Device>(
     if !forced && n < DENSE_LEAST {
         return Ok(None);
     }
+    // What the device keeps for further joins is not needed while the host has the component.
+    on.device.rest();
     rules.iter_mut().for_each(|rule| args(rule, &mut |constant| *constant = domain.place(*constant) as u32));
     let rows = |(data, count): (Vec<u32>, usize), columns: usize| {
         let mut rows = vec![0; columns * count];
@@ -4545,6 +4625,28 @@ mod tests {
         Ok(host)
     }
 
+    /// The only number without a code is told, also if it stands where a later thread begins or ends.
+    #[test]
+    fn a_number_without_a_code_is_told_wherever_it_stands() {
+        let (n, t) = (100_000, Symbol::new("t"));
+        let size = n / parts_for(n);
+        for at in [0, size - 1, size, size + 1, n / 2, n - 1] {
+            let mut numbers: Vec<i64> = (0..n as i64).collect();
+            numbers[at] = 5_000_000_000;
+            let rows: Vec<Vec<Term>> = numbers.iter().map(|i| vec![Term::int(*i)]).collect();
+            let columns = streamlog_core::Table::of_pieces(vec![vec![Column::Ints(numbers)]]);
+            for table in [rows.into(), columns] {
+                let mut rules = Rules::default();
+                rules.arity.insert(t.clone(), 1);
+                rules.types.insert(t.clone(), vec![Ty::Int]);
+                rules.tables.insert(t.clone(), table.into());
+                let why =
+                    code_tables(&rules, Vec::new(), MAX_ROWS).map(drop).expect_err("a number without a code");
+                assert!(why.starts_with("`t` has the number 5000000000, outside"), "row {at}: {why}");
+            }
+        }
+    }
+
     /// Tables of numbers, strings and rationals, in any order, with rows that come twice and
     /// numbers that have no code: the dictionary holds what it must, and the codes, or the first
     /// thing wrong, are those of a search for each cell.
@@ -4578,7 +4680,13 @@ mod tests {
                 let rows: Vec<Vec<Term>> =
                     (0..rows).map(|_| types.iter().map(|ty| cell(ty, &mut below)).collect()).collect();
                 rules.arity.insert(p.clone(), types.len());
-                rules.tables.insert(p.clone(), rows.into());
+                let column = |j: usize| Column::of(rows.iter().map(|row| row[j].clone()).collect());
+                let table = if types.is_empty() || below(2) == 0 {
+                    streamlog_core::Table::from(rows)
+                } else {
+                    streamlog_core::Table::of_pieces(vec![(0..types.len()).map(column).collect()])
+                };
+                rules.tables.insert(p.clone(), table.into());
                 if below(4) > 0 {
                     rules.types.insert(p, types);
                 }

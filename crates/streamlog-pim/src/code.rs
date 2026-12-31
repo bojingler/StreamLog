@@ -344,7 +344,7 @@ impl Code {
         &self.procs[ix as usize]
     }
 
-    /// `ext(p)` for every GPU-eligible predicate, by name.
+    /// `ext(p)` for every GPU-eligible predicate whose rows a bulk query of the program can read, by name.
     pub fn extensions(&self) -> Extensions {
         self.preds.iter().filter_map(|p| Some((p.name.clone(), p.ext.clone()?))).collect()
     }
@@ -888,8 +888,11 @@ impl Compiler<'_> {
 }
 
 /// Compiles a program. `extensions` gives `ext(p)` for the GPU-eligible predicates
-/// (`tabled.rs`). The program must be well-typed; an ill-formed one may be refused here.
+/// (`tabled.rs`); those that no query of the program can read are let go: they may be most of what the load has computed, and
+/// every engine would copy them. The program must be well-typed; an ill-formed one may be refused here.
 pub fn compile(prog: &Program, mut extensions: Extensions) -> Result<Code, String> {
+    let read = crate::relations::read_by_queries(prog);
+    extensions.retain(|p, _| read.contains(p));
     let member = builtin(MEMBER).ok_or("`member` is not in the table of built-ins")?;
     let code = Code {
         terms: Vec::new(),

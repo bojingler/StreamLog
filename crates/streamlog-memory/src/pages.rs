@@ -26,6 +26,21 @@ pub fn large_pages(start: *const u8, bytes: usize) {
     let _ = (start, bytes);
 }
 
+/// Has the allocator of the system give back what it keeps of memory that was freed, where it keeps much and can be asked:
+/// in the GNU C library. That one keeps blocks below 32 MiB for the next that ask, also when a gigabyte of them was freed at once
+/// and what comes next are a few large blocks, which it takes from elsewhere. It takes about a tenth of a second for
+/// each gigabyte, so this is for the end of a large piece of work.
+pub fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: it frees nothing that is in use, and may be called by any thread at any time.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 /// The bytes of a large page.
 #[cfg(target_os = "linux")]
 const PAGE: usize = 2 << 20;

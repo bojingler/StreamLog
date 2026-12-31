@@ -634,9 +634,18 @@ impl Search {
                             // The rows that match, in canonical order: one branch each.
                             let mark = store.trail.len();
                             let mut i = first;
+                            let kept = rows.as_rows();
                             while i < rows.len() {
-                                let cells = (0..).map(|w| Cell::to(top.base.wrapping_add(w)));
-                                if cells.zip(&rows[i]).all(|(a, v)| store.unify_value(code, a, v)) {
+                                let mut cells = (0..).map(|w| Cell::to(top.base.wrapping_add(w)));
+                                let same = match kept {
+                                    Some(kept) => {
+                                        cells.zip(&kept[i]).all(|(a, v)| store.unify_value(code, a, v))
+                                    }
+                                    None => rows.cells(i).all(|v| {
+                                        cells.next().is_some_and(|a| store.unify_value(code, a, &v))
+                                    }),
+                                };
+                                if same {
                                     break;
                                 }
                                 store.undo_to(mark);

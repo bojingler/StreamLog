@@ -3,19 +3,20 @@
 //!
 //! [`crate::data`] says what a cell stands for, and where a wrong one is. Its terms of the source
 //! hold a position and a string of its own for each cell, and a file may have millions of rows. So
-//! the loader reads them here: a string that a file holds again and again is one string in memory,
-//! and the names of constants, whose declarations it does not know yet, are listed once each, with
-//! the place where they stand first. The lines of a large file are read in several pieces, each on
+//! the loader reads them here into columns ([`streamlog_core::Column`]): numbers stay numbers, a
+//! string that a file holds again and again is one string in memory, and the names of constants,
+//! whose declarations it does not know yet, are listed once each, with the place where they stand
+//! first. The lines of a large file are read in several pieces, each on
 //! a thread of its own; the rows, and the first thing wrong, are the same for any number of them.
 
 use crate::ast::STerm;
-use crate::data::{Column, Format, cell_term, json_rows, jsonl_rows, tsv_lines};
+use crate::data::{Column as Kind, Format, cell_term, json_rows, jsonl_rows, tsv_lines};
 use crate::lexer::{Diag, Pos};
 use crate::lower::rational;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use streamlog_core::hash::Seed;
 use streamlog_core::threads::{at_once, parts_for};
-use streamlog_core::{Integer, Term, Text};
+use streamlog_core::{Column, Integer, Term, Text};
 
 /// The rows read from a file: its pieces in their order.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -26,9 +27,9 @@ pub struct FileRows {
 /// The rows of some lines of a file.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Piece {
-    /// The cells in columns of data types are numbers until the lowering puts the constants there:
-    /// each the place of its name in `names`.
-    pub rows: Vec<Vec<Term>>,
+    /// The cells of each column. Those of a data type have no constants until the lowering puts them there: the code of a
+    /// cell is the place of its name among the names of its column.
+    pub columns: Vec<Column>,
     /// The names in the columns of data types, once for each column, as they come in the file.
     pub names: Vec<Named>,
 }
@@ -42,23 +43,18 @@ pub struct Named {
 }
 
 /// The rows of a text in this format, each cell read at the kind of its column.
-pub(crate) fn read(format: Format, text: &str, columns: &[Column], file: u32) -> Result<FileRows, Diag> {
+pub(crate) fn read(format: Format, text: &str, columns: &[Kind], file: u32) -> Result<FileRows, Diag> {
     // A row may stand on several lines only in JSON.
     let parts = if format == Format::Json { 1 } else { parts_for(text.len() / ROW) };
     read_in(format, &pieces(text, parts), columns, file)
 }
 
 /// The rows of a text that was cut into these pieces.
-fn read_in(format: Format, pieces: &[&str], columns: &[Column], file: u32) -> Result<FileRows, Diag> {
+fn read_in(format: Format, pieces: &[&str], columns: &[Kind], file: u32) -> Result<FileRows, Diag> {
     let taken = |rows: Vec<Vec<STerm>>, reader: &mut Reader| rows.into_iter().for_each(|row| reader.row(row));
     read_lines(pieces, columns, |text, reader| match format {
         Format::Tsv => tsv_lines(text, columns, file, |cells, pos| {
-            let mut row = Vec::with_capacity(cells.len());
-            for (j, cell) in cells.iter().enumerate() {
-                row.push(reader.cell(j, cell, || pos(j))?);
-            }
-            reader.piece.rows.push(row);
-            Ok(())
+            cells.iter().enumerate().try_for_each(|(j, cell)| reader.cell(j, cell, || pos(j)))
         }),
         Format::Jsonl => jsonl_rows(text, columns, file).map(|rows| taken(rows, reader)),
         Format::Json => json_rows(text, columns, file).map(|rows| taken(rows, reader)),
@@ -88,12 +84,12 @@ fn pieces(text: &str, parts: usize) -> Vec<&str> {
 /// is line 1.
 fn read_lines(
     pieces: &[&str],
-    columns: &[Column],
+    columns: &[Kind],
     read: impl Fn(&str, &mut Reader) -> Result<(), Diag> + Sync,
 ) -> Result<FileRows, Diag> {
     let done = at_once(pieces, |text| {
         let mut reader = Reader::new(columns);
-        let rows = read(text, &mut reader).map(|()| reader.piece);
+        let rows = read(text, &mut reader).map(|()| reader.piece());
         (rows, text.bytes().filter(|b| *b == b'\n').count())
     });
     let mut out = FileRows { pieces: Vec::with_capacity(done.len()) };
@@ -111,102 +107,168 @@ fn read_lines(
 
 /// What reads the cells of a piece.
 struct Reader<'c> {
-    columns: &'c [Column],
-    piece: Piece,
-    /// For each column the places of its names in the piece's list.
-    names: Vec<HashMap<String, usize, Seed>>,
-    /// The strings met.
-    strings: HashSet<Text, Seed>,
-    /// For each column how many of its strings had been met before, and how many not.
-    met: Vec<(usize, usize)>,
+    kinds: &'c [Kind],
+    columns: Vec<Read>,
+    names: Vec<Named>,
 }
 
-impl<'c> Reader<'c> {
-    fn new(columns: &'c [Column]) -> Reader<'c> {
-        let seed = Seed::default();
-        Reader {
-            columns,
-            piece: Piece::default(),
-            names: vec![HashMap::with_hasher(seed); columns.len()],
-            strings: HashSet::with_hasher(seed),
-            met: vec![(0, 0); columns.len()],
+/// What was read of a column.
+struct Read {
+    cells: Column,
+    /// The codes of the names, of the strings and of the numbers met. A column has one of the three.
+    names: HashMap<String, u32, Seed>,
+    strings: HashMap<Text, u32, Seed>,
+    numbers: HashMap<Term, u32, Seed>,
+    /// How many of its constants had been met before, and how many not.
+    met: (usize, usize),
+}
+
+impl Read {
+    /// Another cell with the constant of this code.
+    fn again(&mut self, code: u32) {
+        self.met.0 += 1;
+        if let Column::Coded { codes, .. } = &mut self.cells {
+            codes.push(code);
         }
     }
 
-    /// The term a cell of column `j` stands for.
-    fn cell(&mut self, j: usize, cell: &str, pos: impl Fn() -> Pos) -> Result<Term, Diag> {
+    /// Whether its constants are nearly all different, as in a column of names that are each written once: remembering
+    /// them costs time and memory.
+    fn differ(&self) -> bool {
+        /// So many new constants of a column are remembered, whatever comes again.
+        const TRIED: usize = 1 << 14;
+        let (again, new) = self.met;
+        new > TRIED && again < new / 4
+    }
+
+    /// Another cell with a constant that is put into the list: its code.
+    fn listed(&mut self, constant: Term) -> u32 {
+        let Column::Coded { codes, constants } = &mut self.cells else { unreachable!("it has a list") };
+        let code = u32::try_from(constants.len()).expect("fewer constants than numbers of 32 bits");
+        constants.push(constant);
+        codes.push(code);
+        code
+    }
+
+    fn string(&mut self, s: &str) {
+        if self.differ() {
+            self.listed(Term::Str(s.into()));
+            return;
+        }
+        if let Some(code) = self.strings.get(s).copied() {
+            return self.again(code);
+        }
+        let string: Text = s.into();
+        let code = self.listed(Term::Str(string.clone()));
+        self.strings.insert(string, code);
+        self.met.1 += 1;
+    }
+
+    fn number(&mut self, number: Term) {
+        if let (Column::Ints(numbers), Term::Int(n)) = (&mut self.cells, &number) {
+            if let Some(n) = n.small() {
+                return numbers.push(n);
+            }
+        }
+        // The first that is no integer of 64 bits: from now on the column has a list.
+        if matches!(self.cells, Column::Ints(_)) {
+            self.cells = std::mem::replace(&mut self.cells, Column::Ints(Vec::new())).coded();
+            if let Column::Coded { constants, .. } = &self.cells {
+                self.numbers = constants.iter().cloned().zip(0..).collect();
+            }
+        }
+        if self.differ() {
+            self.listed(number);
+            return;
+        }
+        if let Some(code) = self.numbers.get(&number).copied() {
+            return self.again(code);
+        }
+        let code = self.listed(number.clone());
+        self.numbers.insert(number, code);
+        self.met.1 += 1;
+    }
+}
+
+impl<'c> Reader<'c> {
+    fn new(kinds: &'c [Kind]) -> Reader<'c> {
+        let seed = Seed::default();
+        let column = |kind: &Kind| Read {
+            cells: match kind {
+                Kind::Int | Kind::Rat => Column::Ints(Vec::new()),
+                Kind::Str | Kind::Constant => Column::Coded { codes: Vec::new(), constants: Vec::new() },
+            },
+            names: HashMap::with_hasher(seed),
+            strings: HashMap::with_hasher(seed),
+            numbers: HashMap::with_hasher(seed),
+            met: (0, 0),
+        };
+        Reader { kinds, columns: kinds.iter().map(column).collect(), names: Vec::new() }
+    }
+
+    fn piece(self) -> Piece {
+        Piece { columns: self.columns.into_iter().map(|column| column.cells).collect(), names: self.names }
+    }
+
+    /// Reads a cell of column `j`.
+    fn cell(&mut self, j: usize, cell: &str, pos: impl Fn() -> Pos) -> Result<(), Diag> {
         // What most cells are, and what needs no place in the file.
-        match self.columns[j] {
-            Column::Int => {
+        let column = &mut self.columns[j];
+        match self.kinds[j] {
+            Kind::Int => {
                 if let Some(n) = Integer::parse(cell) {
-                    return Ok(Term::Int(n));
+                    column.number(Term::Int(n));
+                    return Ok(());
                 }
             }
-            Column::Str if !cell.contains('\\') => return Ok(self.string(j, cell)),
-            Column::Constant => {
-                if let Some(at) = self.names[j].get(cell) {
-                    return Ok(place(*at));
+            Kind::Str if !cell.contains('\\') => {
+                column.string(cell);
+                return Ok(());
+            }
+            Kind::Constant => {
+                if let Some(code) = column.names.get(cell).copied() {
+                    column.again(code);
+                    return Ok(());
                 }
             }
             _ => {}
         }
-        cell_term(cell, self.columns[j], pos()).map(|t| self.term(j, t))
+        self.term(j, cell_term(cell, self.kinds[j], pos())?);
+        Ok(())
     }
 
     fn row(&mut self, row: Vec<STerm>) {
-        let row = row.into_iter().enumerate().map(|(j, t)| self.term(j, t)).collect();
-        self.piece.rows.push(row);
+        row.into_iter().enumerate().for_each(|(j, t)| self.term(j, t));
     }
 
-    /// The term of a cell of column `j` as [`crate::data`] reads it.
-    fn term(&mut self, j: usize, t: STerm) -> Term {
+    /// Another cell of column `j`, as [`crate::data`] reads it.
+    fn term(&mut self, j: usize, t: STerm) {
+        let column = &mut self.columns[j];
         match t {
-            STerm::Int(n, _) => Term::Int(n),
-            STerm::Rat(n, d, _) => rational(&n, &d),
-            STerm::Str(s, _) => self.string(j, &s),
+            STerm::Int(n, _) => column.number(Term::Int(n)),
+            STerm::Rat(n, d, _) => column.number(rational(&n, &d)),
+            STerm::Str(s, _) => column.string(&s),
             STerm::Ident(name, pos) => {
-                if let Some(at) = self.names[j].get(&name) {
-                    return place(*at);
+                if let Some(code) = column.names.get(&name).copied() {
+                    return column.again(code);
                 }
-                let at = self.piece.names.len();
-                self.names[j].insert(name.clone(), at);
-                self.piece.names.push(Named { column: j, name, pos });
-                place(at)
+                let code = column.names.len() as u32;
+                if let Column::Coded { codes, .. } = &mut column.cells {
+                    codes.push(code);
+                }
+                column.names.insert(name.clone(), code);
+                self.names.push(Named { column: j, name, pos });
             }
             _ => unreachable!("a cell is a literal or the name of a constant"),
         }
     }
-
-    /// A string of column `j`: the one met before, if there was one.
-    fn string(&mut self, j: usize, s: &str) -> Term {
-        /// So many new strings of a column are remembered, whatever comes again.
-        const TRIED: usize = 1 << 14;
-        let (again, new) = &mut self.met[j];
-        // A column of names that are each written once: remembering them costs time and memory.
-        if *new > TRIED && *again < *new / 4 {
-            return Term::Str(s.into());
-        }
-        if let Some(met) = self.strings.get(s) {
-            *again += 1;
-            return Term::Str(met.clone());
-        }
-        *new += 1;
-        let string: Text = s.into();
-        self.strings.insert(string.clone());
-        Term::Str(string)
-    }
-}
-
-/// What a cell holds that will be the constant whose name is there in the list.
-fn place(at: usize) -> Term {
-    Term::int(at as i64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const COLUMNS: [Column; 4] = [Column::Int, Column::Str, Column::Rat, Column::Constant];
+    const COLUMNS: [Kind; 4] = [Kind::Int, Kind::Str, Kind::Rat, Kind::Constant];
 
     /// The rows as [`crate::data`] reads them, with a name in place of each constant.
     fn plainly(format: Format, text: &str) -> Result<Vec<Vec<Result<Term, String>>>, Diag> {
@@ -223,18 +285,17 @@ mod tests {
 
     fn named(rows: FileRows) -> Vec<Vec<Result<Term, String>>> {
         let mut out = Vec::new();
-        for Piece { rows, names } in rows.pieces {
-            out.extend(rows.into_iter().map(|row| {
-                let cells = row.into_iter().enumerate().map(|(j, t)| match (COLUMNS[j], &t) {
-                    (Column::Constant, Term::Int(at)) => {
-                        let named = &names[at.small().expect("a place") as usize];
-                        assert_eq!(named.column, j);
-                        Err(named.name.clone())
-                    }
-                    _ => Ok(t),
-                });
-                cells.collect()
-            }));
+        for Piece { columns, names } in rows.pieces {
+            assert!(names.iter().all(|named| COLUMNS[named.column] == Kind::Constant));
+            let cell = |i: usize, j: usize| match &columns[j] {
+                Column::Coded { codes, constants } if COLUMNS[j] == Kind::Constant => {
+                    assert!(constants.is_empty());
+                    let mut own = names.iter().filter(|named| named.column == j);
+                    Err(own.nth(codes[i] as usize).expect("a place").name.clone())
+                }
+                column => Ok(column.cell(i).into_owned()),
+            };
+            out.extend((0..columns[0].len()).map(|i| (0..COLUMNS.len()).map(|j| cell(i, j)).collect()));
         }
         out
     }
@@ -332,17 +393,18 @@ mod tests {
     #[test]
     fn strings_are_the_same_whether_remembered_or_not() {
         let text: String = (0..40_000).map(|i| format!("name {i}\tgroup {}\n", i % 7)).collect();
-        let columns = [Column::Str; 2];
+        let columns = [Kind::Str; 2];
         let mut reader = Reader::new(&columns);
         for (i, line) in text.lines().enumerate() {
             for (j, cell) in line.split('\t').enumerate() {
-                let term = reader.string(j, cell);
-                assert_eq!(term, Term::Str(cell.into()), "row {i}");
+                reader.columns[j].string(cell);
+                assert_eq!(*reader.columns[j].cells.cell(i), Term::Str(cell.into()), "row {i}");
             }
         }
-        assert!(reader.met[0].1 < 20_000 && reader.met[1] == (39_993, 7), "{:?}", reader.met);
+        let met = [0, 1].map(|j: usize| reader.columns[j].met);
+        assert!(met[0].1 < 20_000 && met[1] == (39_993, 7), "{met:?}");
         let rows = read_in(Format::Tsv, &pieces(&text, 5), &columns, 0).expect("strings");
         assert_eq!(rows.pieces.len(), 5);
-        assert_eq!(rows.pieces.iter().map(|piece| piece.rows.len()).sum::<usize>(), 40_000);
+        assert_eq!(rows.pieces.iter().map(|piece| piece.columns[0].len()).sum::<usize>(), 40_000);
     }
 }

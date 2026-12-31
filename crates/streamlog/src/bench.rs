@@ -53,7 +53,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use streamlog_check::check_program;
-use streamlog_core::{Label, Outcome, Symbol};
+use streamlog_core::{Label, Outcome, Symbol, Table};
 use streamlog_delta::conformance::{Rng, constant};
 use streamlog_delta::datalog::{self, Atom, Rule, Rules, Slot};
 use streamlog_delta::{Answer, Arg, Engine, Request, Tuples};
@@ -479,7 +479,7 @@ fn closure(nodes: usize, edges: usize, closures: usize) -> Rules {
         let (edge, path) = (name("edge"), name("path"));
         let rows: Vec<_> =
             (0..edges).map(|_| vec![constant(rng.below(nodes)), constant(rng.below(nodes))]).collect();
-        rules.tables.insert(edge.clone(), rows.into());
+        rules.tables.insert(edge.clone(), Table::from(rows).into());
         rules.arity.insert(edge.clone(), 2);
         rules.arity.insert(path.clone(), 2);
         let atom = |pred: &Symbol, a: usize, b: usize| Atom {
@@ -588,7 +588,7 @@ fn dense_rules(n: usize, ring: Option<usize>, density: usize) -> Rules {
     }
     let (edge, path) = (Symbol::new("edge"), Symbol::new("path"));
     let mut rules = Rules::default();
-    rules.tables.insert(edge.clone(), rows.into());
+    rules.tables.insert(edge.clone(), Table::from(rows).into());
     rules.arity.insert(edge.clone(), 2);
     rules.arity.insert(path.clone(), 2);
     let atom = |pred: &Symbol, a: usize, b: usize| Atom::new(pred, vec![Slot::Var(a), Slot::Var(b)]);

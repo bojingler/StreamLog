@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use streamlog_core::threads::in_parts;
 use streamlog_core::{
-    Action, Cap, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Term, Ty, Var,
-    is_builtin_symbol, notation,
+    Action, Cap, Column, DataDecl, Goal, Infer, Mapper, Mode, ParamTy, Proc, Program, Query, Symbol, Table,
+    Term, Ty, Var, is_builtin_symbol, notation,
 };
 
 /// A rejection of a program: where it was found and why.
@@ -658,11 +658,11 @@ fn constants(prog: &Program) -> HashMap<&Symbol, &Symbol> {
     first.into_iter().filter_map(|(alt, ty)| Some((alt, ty?))).collect()
 }
 
-/// Whether a row consists of constants of these types, for the cases that need no inference: a
+/// Whether the rows consist of constants of these types, for the cases that need no inference: a
 /// literal at its base type, and a constant at its data type. A table may have millions of
 /// rows, and setting up the inference for each cell took most of the time of checking. `false`
 /// says nothing: the rules of §2.2 decide, and make the message.
-fn plain_row(row: &[Term], types: &[&Ty], constants: &HashMap<&Symbol, &Symbol>) -> bool {
+fn plain_rows(rows: &Table, types: &[&Ty], constants: &HashMap<&Symbol, &Symbol>) -> bool {
     let plain = |cell: &Term, ty: &Ty| match (cell, ty) {
         (Term::Int(_), Ty::Int | Ty::Rat) | (Term::Rat(_), Ty::Rat) | (Term::Str(_), Ty::Str) => true,
         (Term::Ctor(c, args), Ty::Data(d, of)) => {
@@ -671,7 +671,18 @@ fn plain_row(row: &[Term], types: &[&Ty], constants: &HashMap<&Symbol, &Symbol>)
         (Term::Asc(b), Ty::Rat) => matches!(&**b, (Term::Int(_), Ty::Rat)),
         _ => false,
     };
-    row.len() == types.len() && row.iter().zip(types).all(|(cell, ty)| plain(cell, ty))
+    let row =
+        |row: &Vec<Term>| row.len() == types.len() && row.iter().zip(types).all(|(cell, ty)| plain(cell, ty));
+    // By columns every constant is looked at once, and of the integers one.
+    let column = |(column, ty): (&Column, &&Ty)| match column {
+        Column::Ints(_) => plain(&Term::int(0), ty),
+        Column::Coded { constants, .. } => constants.iter().all(|c| plain(c, ty)),
+    };
+    match (rows.as_rows(), rows.as_columns()) {
+        (Some(rows), _) => !in_parts(rows, |_, rows| rows.iter().all(row)).contains(&false),
+        (_, Some(columns)) => columns.len() == types.len() && columns.iter().zip(types).all(column),
+        (None, None) => false,
+    }
 }
 
 /// Checks a program; with `notation`, a program as written with operator notation, and
@@ -756,10 +767,7 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
     for (p, rows) in &prog.tables {
         let Some(sig) = prog.preds.get(p) else { continue };
         let types: Vec<&Ty> = sig.params.iter().map(|(_, ty)| ty).collect();
-        if in_parts(rows, |_, rows| rows.iter().all(|row| plain_row(row, &types, &constants)))
-            .iter()
-            .all(|plain| *plain)
-        {
+        if plain_rows(rows, &types, &constants) {
             continue;
         }
         for row in rows.iter() {

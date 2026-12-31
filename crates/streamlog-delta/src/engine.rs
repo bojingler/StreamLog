@@ -499,10 +499,10 @@ impl Engine for RowEngine {
             .map(|request| {
                 let rows = self.ext.get(&request.pred);
                 match instance_of(request, rows.is_some(), self.instances.as_ref())? {
-                    None => Ok(answer(request, rows.expect("an extension at load"))),
+                    None => Ok(answer(request, &rows.expect("an extension at load").to_written())),
                     Some((vs, at)) => {
                         let instances = self.instances.as_ref().expect("instances");
-                        Ok(answer(&at, &instances.rows(&request.pred, &vs)?))
+                        Ok(answer(&at, &instances.rows(&request.pred, &vs)?.to_written()))
                     }
                 }
             })

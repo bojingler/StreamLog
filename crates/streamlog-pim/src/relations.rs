@@ -31,8 +31,8 @@ use std::ops::Bound;
 use std::rc::Rc;
 use std::sync::Arc;
 use streamlog_core::{
-    Action, AllKind, Goal, MEMBER, Mode, PredKind, Proc, Program, PureClause, Query, Symbol, Term, Ty, Var,
-    builtin,
+    Action, AllKind, Goal, MEMBER, Mode, PredKind, Proc, Program, PureClause, Query, Symbol, Table, Term, Ty,
+    Var, builtin,
 };
 use streamlog_delta::datalog::Rules;
 use streamlog_delta::elements::{Elements, Pattern};
@@ -81,7 +81,7 @@ impl streamlog_delta::Instances for Relations {
     fn rows(&self, p: &Symbol, vs: &[Term]) -> Result<streamlog_delta::Rows, String> {
         let mut rows: Vec<Vec<Term>> = self.ext_at(p, vs)?.iter().cloned().collect();
         rows.sort_by(|a, b| streamlog_delta::tuple_cmp(a, b));
-        Ok(Arc::new(rows))
+        Ok(Table::from(rows).into())
     }
 
     fn rules(
@@ -113,8 +113,8 @@ impl Relations {
                     (0..sig.params.len()).partition(|&i| sig.params[i].0 == Mode::In);
                 let body = match sig.kind {
                     PredKind::Table => {
-                        let rows = prog.tables.get(&q).into_iter().flat_map(|rows| rows.iter());
-                        Body::Rows(Arc::new(rows.cloned().collect()))
+                        let rows = prog.tables.get(&q).map(|rows| rows.to_rows()).unwrap_or_default();
+                        Body::Rows(Arc::new(rows.into_iter().collect()))
                     }
                     PredKind::Pred => Body::Clauses(prog.clauses.get(&q).cloned().unwrap_or_default()),
                 };
@@ -234,7 +234,9 @@ impl Relations {
             rules.types.insert(name.clone(), types);
             let clauses = match &rel.body {
                 Body::Rows(rows) => {
-                    rules.tables.insert(name.clone(), rows.iter().cloned().collect::<Vec<_>>().into());
+                    rules
+                        .tables
+                        .insert(name.clone(), Table::from(rows.iter().cloned().collect::<Vec<_>>()).into());
                     continue;
                 }
                 Body::Clauses(clauses) => clauses,
@@ -285,7 +287,7 @@ impl Relations {
         for (table, elements) in &sets {
             rules.arity.insert(table.clone(), elements.types.len());
             rules.types.insert(table.clone(), elements.types.clone());
-            rules.tables.insert(table.clone(), elements.rows().into());
+            rules.tables.insert(table.clone(), Table::from(elements.rows()).into());
         }
         rules.check()?;
         let named = |inst: &Instance| (names[inst].clone(), inst.clone());
@@ -499,6 +501,16 @@ fn queried(prog: &Program) -> BTreeSet<Symbol> {
         }
     }
     found
+}
+
+/// The predicates whose rows the bulk queries of the program can read: those that they ask, and of one that reaches relation
+/// positions all that it reaches, since its instances are computed from them during the run.
+pub(crate) fn read_by_queries(prog: &Program) -> BTreeSet<Symbol> {
+    let reached = |p: Symbol| match streamlog_check::reaches_relation_positions(prog, &p) {
+        true => streamlog_check::reach(prog, &p),
+        false => BTreeSet::from([p]),
+    };
+    queried(prog).into_iter().flat_map(reached).collect()
 }
 
 /// The predicates `q` of which an instance `q[W̄]`, once computed, may be needed again although
