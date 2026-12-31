@@ -26,7 +26,7 @@ every run shows. The skill streamlog-bulk-queries goes further into devices and 
 | Stratified negation, `!p(X)` | `not p(X)` | Every argument is bound before it, and no predicate depends on itself through it |
 | Aggregates | `N = count{Y \| edge(X, Y)}`, and `sum`, `min`, `max` | Over a set of tuples: put into the braces what keeps two equal amounts apart. Not in a recursion |
 | Facts that change | a set that a task holds and passes to the rules, `+set(pair(node, node))`, read with `member` | There is no database that all tasks change: a question is about the set it was given |
-| Why is this answer there? | `streamlog explain file.kl1 'path(b, a)'` | The shortest derivation, down to the rows of the tables |
+| Why is this answer there? | `streamlog explain file.kl1 'path(b, a)'` | The shallowest derivation, down to the rows of the tables |
 
 ## Reachability
 

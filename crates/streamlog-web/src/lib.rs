@@ -1,6 +1,6 @@
 //! StreamLog in the browser: the front end, the checker and the reference machine, built
 //! for WebAssembly so that a program can be checked and run without installing anything
-//! (`web/`; `docs/running.md`, *In the browser*).
+//! (`web/`; `docs/integrations/browser.md`, *In the browser*).
 //!
 //! Three calls, each the counterpart of a command of the command line, with its text and
 //! its exit status: [`check`] (`streamlog check`), [`run`] (`streamlog ref run`) and
@@ -25,7 +25,7 @@ use streamlog_syntax::{Diag, Syntax, excerpt, load_in, parse_written_value, spli
 mod wasm;
 
 /// What a call shows: its text, and the exit status the same command of the command line
-/// would end with (docs/syntax.md, *Exit statuses*).
+/// would end with (docs/reference/cli.md, *Exit statuses*).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Report {
     pub status: u8,
@@ -46,7 +46,7 @@ fn name(syntax: Syntax) -> &'static str {
 }
 
 /// A message about the program, with the line of the source and a mark under the column
-/// when it names one (docs/syntax.md, *Diagnostics*).
+/// when it names one (docs/reference/diagnostics.md, *Diagnostics*).
 fn located(
     out: &mut String,
     src: &str,

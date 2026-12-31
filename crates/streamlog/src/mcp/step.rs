@@ -1,5 +1,5 @@
 //! The reference machine one transition at a time: `ref_start`, `ref_step`, `ref_state`
-//! (docs/syntax.md, *The workspace server*).
+//! (docs/integrations/workspace-server.md, *The workspace server*).
 //!
 //! A stepper keeps a state of the reference machine (§3.1) and takes the transitions it is
 //! told to: those of a task, those of a rule, an environment input (R-IN, which needs the

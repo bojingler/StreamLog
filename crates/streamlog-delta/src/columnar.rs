@@ -1,4 +1,4 @@
-//! The engine that evaluates batches on a device (`docs/device-abi.md`).
+//! The engine that evaluates batches on a device (`docs/implementation/device-contract.md`).
 //!
 //! At construction the constants of every `ext(p)` are numbered in the canonical order,
 //! so that the order of the numbers is the order `≺`, and the relations are uploaded once

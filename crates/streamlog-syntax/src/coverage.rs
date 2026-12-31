@@ -1,5 +1,5 @@
 //! Whether the clauses of a clause set cover every value of their inputs, and whether each
-//! clause can apply (docs/syntax.md, *Clause sets*). This is the usefulness check of
+//! clause can apply (docs/language/syntax.md, *Clause sets*). This is the usefulness check of
 //! Maranget, *Warnings for pattern matching* (2007), over the patterns of the `+` value
 //! parameters. Values are compared, not spellings: at `rat`, `2/2` is `1`. Integers,
 //! rationals, strings and sets have no last value, so only a variable covers them.

@@ -424,14 +424,14 @@ way: `kv-server.kl1` shows how to take a line apart.
 
 ## Where to go next
 
-- [The reference](../syntax.md): both syntaxes, the built-in predicates, the library, every
+- [The reference](../language/syntax.md): both syntaxes, the built-in predicates, the library, every
   option and exit status. Its section
-  [What is normative, and what is promised](../syntax.md#what-is-normative-and-what-is-promised)
+  [What is normative, and what is promised](../reference/compatibility.md)
   says what stays as it is in every later version, and what may still change.
-- [What the language has](../features.md), and [`examples/`](../../examples/README.md).
+- [What the language has](../language/README.md), and [`examples/`](../../examples/README.md).
 - The [other guides](README.md), if you know Prolog, KL1, Datalog or an actor language, and
   your friends do not.
 - [Highlighting](../../editors/vscode/README.md) for Visual Studio Code, and
-  [skills and a workspace server](../claude-code.md) for Claude Code.
+  [skills and a workspace server](../integrations/claude-code.md) for Claude Code.
 - [The specification](../../spec/foundation_specification.md), which decides every question
   that these pages leave open.

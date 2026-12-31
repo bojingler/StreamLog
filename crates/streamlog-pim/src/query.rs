@@ -1,5 +1,5 @@
 //! The answers of a query asked of a program, one at a time (`streamlog query`;
-//! docs/syntax.md, *Queries*).
+//! docs/reference/queries.md, *Queries*).
 //!
 //! The program comes from `streamlog_syntax::load_query`: its initial process is
 //! `(∃x₁:τ₁) … (∃xₙ:τₙ) once q(x₁, …, xₙ) . 0`. The query `q(x₁, …, xₙ)` is searched by the

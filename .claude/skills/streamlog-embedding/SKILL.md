@@ -8,7 +8,7 @@ description: Embed and drive StreamLog programs from a host application. In Rust
 A StreamLog program talks to the outside only through its environment channels (`Ext`).
 The host plays the environment: it receives every `c!v` the program sends, and it may
 offer an input `c?v` whenever a task is receiving on `c`. Only values of external types
-cross: data, sets, `int`, `string`; never channels or futures.
+cross: data, sets, `int`, `rat`, `string`; never channels or futures.
 
 There are two ways in. Pick by host language.
 
@@ -64,7 +64,7 @@ match value.view() {
 `value.to_string()` writes a value as a program does, `program.read("line", "pair(42,done)")?` reads one at the type of a channel, and
 `program.to_json("out", &value)?` and `program.read_json("line", text)?` do the same in JSON.
 
-**Options** (each has the default of `streamlog run`):
+**Options** (each but `serve` has the default of `streamlog run`, which grants a program the clock, random numbers and its arguments without being asked):
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ Things to know:
 - **Dropping a `Run` ends it.** What it had sent and nobody read is lost; `stop()` keeps it readable.
 - **Values may be as large as memory allows**; copying one costs nothing worth mentioning.
 - **The first start compiles** and computes the relations of the bulk queries; `program.prepare(&options)?` does that ahead.
-- **A limit on memory** is one for the process: `docs/syntax.md`, *Embedding*.
+- **A limit on memory** is one for the process: `docs/integrations/rust.md`, *Embedding*.
 
 ## Asking a pure query from Rust
 
@@ -124,8 +124,9 @@ everywhere.
 Start `streamlog run <file>` as a child process (add `--trace` to also see inputs, errors
 and the outcome on standard output):
 
-- read standard output line by line: each line is `c!v` (with `--trace`, also `c?v`,
-  `err(e)`, and finally `✓` or `δ`);
+- read standard output line by line: each line is `c!v` (with `--trace`, also `c?v`, `err(e)`, `caught(e)`, and at the end `✓` or `δ`; a run that
+  ends because its input ended, by a signal or at a limit, has no such last line, so wait for the end of the output and look at the status);
+- or let it speak JSON, `--io json`: `{"channel": "c", "value": …}` in both directions, which most languages read without a parser of your own;
 - write inputs to standard input as lines `c?v` (or `c v`). The runtime reads the next line
   only when the run is waiting, and delivers it only if a task is receiving on that
   channel at that moment; otherwise, and for malformed or ill-typed lines, it reports the
@@ -141,5 +142,5 @@ and the outcome on standard output):
 - or let the run write a channel's sets to a file, `--write report=out.tsv` (also `.json`,
   `.jsonl`), and read the file when the run ends.
 
-Values are printed canonically and without spaces (`{b,c,d}`, `pair(42,done)`), so a
+Values are printed canonically and without spaces outside strings (`{b,c,d}`, `pair("Web Shop",42)`), so a
 line can be split at the first `!` or `?`.

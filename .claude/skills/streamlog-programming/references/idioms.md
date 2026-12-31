@@ -127,7 +127,7 @@ unification. That is how to "pass an input" to an all-output predicate.
 ## 5. Transitive closure: `tabled all` and `@gpu all`
 
 Both evaluate the least fixpoint, which always terminates. They need a *GPU-eligible*
-predicate: all-output and function-free (see the streamlog-bulk-queries skill).
+predicate: outputs, or relations as inputs, and no structures built or taken apart (see the streamlog-bulk-queries skill).
 The template may build terms (`link(X, Y2)`); the clauses may not. (`Y2` is only for
 clarity: an all form binds only its destination, so `Y` could be used again.)
 
@@ -292,8 +292,7 @@ clause that can never apply, such as a second `serve(close, _, _)`. In the forma
 the guard's new variables are bound before it, `show(rect(w, h)) :- (∃d:int) bigger(w, h,
 d) | out⟨d⟩ . 0`, and an identifier in a head that names no declared constant is a
 variable: a misspelt `clse` would match every request. The clauses after it are then
-refused as unreachable, with a note on the spelling, and `streamlog check` warns that
-`clse` occurs only once in its clause.
+refused as unreachable, with a note on the spelling; if there is none after it, `streamlog check` warns that `clse` occurs only once in its clause.
 
 ## 11. The standard library
 
@@ -383,7 +382,7 @@ main :- new F : fut(int), spawn tree(5, F!), wait(F, S), out ! S.
 Every waiting parent stays alive until its children have answered. The parallel runtime works such
 a tree off branch by branch, so only a few of its tasks live at the same time: at depth 20, a million
 leaves, it prints `out!1048576` after 0.3 s and with 130 MB on an Apple M4 Max. Tasks that really wait all at once are
-another matter: each costs about 0.8 KB (900,000 of them took 690 MB there), and above 1,000,000 live
+another matter: each costs about 1 KB (900,000 of them took 690 MB there), and above 1,000,000 live
 tasks a run ends with status 5, unless `--max-tasks` allows more. Never run sizes like these on the
 reference machine.
 
@@ -751,8 +750,8 @@ main :-
 ```
 
 `streamlog ref explore` runs it under every schedule and reports `deadlocks: none`. With the
-two receives of the last clause of `clerk` exchanged, `streamlog test` may still say `ok`, and
-`ref explore` shows the deadlock with the steps that lead to it.
+two receives of the last clause of `clerk` exchanged, `ref explore` shows the deadlock with the steps that lead to it. `streamlog test` finds it too, because it goes through
+the other runs of a program as small as this one; with `--explore 0`, or for a program with too many runs, it may say `ok`.
 
 ## 18. A recursive type in the formal syntax: a binary search tree
 

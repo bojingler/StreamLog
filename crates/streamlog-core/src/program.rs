@@ -136,7 +136,7 @@ pub struct ProcClause {
 }
 
 /// A clause as its source wrote it, with patterns in its head and, for a procedure, a guard
-/// (docs/syntax.md, *Patterns* and *Clause sets*). The front end translates such clauses into
+/// (docs/language/syntax.md, *Patterns* and *Clause sets*). The front end translates such clauses into
 /// those of §1.6, which are what the checker and the machines read; the printers print
 /// these, and the checker names them in its messages.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -158,7 +158,7 @@ pub enum WrittenBody {
     Proc(Proc),
 }
 
-/// Where a program read from several files comes from (docs/syntax.md, *Included files*).
+/// Where a program read from several files comes from (docs/language/syntax.md, *Included files*).
 /// The program is one; this only tells the printers of the program as written what the root
 /// file holds, since `fmt` prints that file and not the files it includes, and the messages
 /// where the places they name stand ([`Spot`]). Two programs that differ only in where
@@ -172,7 +172,7 @@ pub struct Sources {
     pub included: BTreeMap<Symbol, String>,
     /// Where each place that a message of the checker can name begins in the source: `data
     /// d`, `ext c`, `signature of p`, `table p`, `procedure q`, `clause 2 of p`, `clause of
-    /// q`, `main` (docs/syntax.md, *Diagnostics*).
+    /// q`, `main` (docs/reference/diagnostics.md, *Diagnostics*).
     pub spots: BTreeMap<String, Spot>,
     /// Where each node of the body of a clause, or of the initial process, stands in the
     /// source: one entry per node in the order in which the checker visits them, a node
@@ -241,7 +241,7 @@ pub enum Include {
     Module(Symbol),
 }
 
-/// A table whose rows are read from a file when the program is loaded (docs/syntax.md,
+/// A table whose rows are read from a file when the program is loaded (docs/reference/files.md,
 /// *Tables read from files*): the declaration as written, for the printers. The rows
 /// themselves, the file's and the written ones, are in [`Program::tables`].
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -306,7 +306,7 @@ pub struct Program {
     /// elaborated: the printers keep the notation. `None` if the source used none.
     pub written: Option<Box<Program>>,
     /// The clauses as written of the predicates and procedures whose clauses have patterns
-    /// or guards (docs/syntax.md, *Patterns* and *Clause sets*): for a predicate one entry
+    /// or guards (docs/language/syntax.md, *Patterns* and *Clause sets*): for a predicate one entry
     /// per clause of `clauses`, `None` where that clause is written as it stands; for a
     /// procedure one entry per clause of its clause set, which `proc_clauses` holds as one
     /// clause.

@@ -14,7 +14,7 @@
 //!
 //! A device that the machine does not have fails to open with a reason. That is not an
 //! error of a program: a run falls back to `cpu`, and a result never depends on the
-//! device (`docs/device-abi.md`).
+//! device (`docs/implementation/device-contract.md`).
 
 #[cfg(target_os = "macos")]
 pub mod ane;

@@ -5,7 +5,7 @@
 %
 % Every name is qualified with `listkit::`. Indices count from 0. The predicates marked
 % "enumerates" have one answer per solution, in the order given; the others have at most
-% one answer for given inputs. docs/syntax.md, *The standard library*, is the reference.
+% one answer for given inputs. docs/reference/standard-library.md, *The standard library*, is the reference.
 
 % The number of elements of L.
 :- pred listkit::length(+list('a), -int).

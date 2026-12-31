@@ -3,9 +3,9 @@
 `streamlog bench`, the classics of `examples/` and six public graphs, release builds, on machines given to
 StreamLog alone for the run. Each number is the median of five runs, of three for the graphs and the largest
 sizes. Only the latest numbers of each machine are here; what each change gained is in
-[`CHANGELOG.md`](../CHANGELOG.md). Bulk queries were timed with `1.0.0-beta.5` (`4059cda`), and what searches top-down with
+[`CHANGELOG.md`](../../CHANGELOG.md). Bulk queries were timed with `1.0.0-beta.5` (`4059cda`), and what searches top-down with
 `1.0.0-beta.7` (`b57e2b5`), which changed nothing in the bulk engine: all on 2026-12-25. The M4 Max was timed again on 2026-12-30 with
-`1.0.0-beta.14` (`92bc66e`): closures, batches, the classics but the board of twelve, and whole programs; a number from two passes is the mean of their medians. Questions about a relation that changes, and
+`1.0.0-beta.14` (`92bc66e`): closures, batches, the classics but the board of twelve, and whole programs; a number from two passes is the mean of their medians. The public graphs, the rate of inferences and the board of twelve queens were not timed again: they are of 2026-12-25. Questions about a relation that changes, and
 sets that are built, and whole programs with bulk queries, were timed there with `1.0.0-beta.16` (`84904d0`) on the same day.
 
 | Machine | Processor | GPU | System |

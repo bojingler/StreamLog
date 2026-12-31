@@ -11,17 +11,27 @@
 //!
 //!   `streamlog test`, which the skill streamlog-run-and-test teaches, checks both, so the
 //!   command is tested along with the programs.
+//! - What the skill streamlog-bulk-queries says about the choice of a form
+//!   (`references/choosing-a-form.md`) is held against the engine: a program there prints the
+//!   line `% prints:`, and is evaluated as its line `% plan: <predicate>: <way>` or
+//!   `% counters: <way>` says. Every way of evaluation has an example.
+//! - The manifests of the plugin and of the editor's extension have the version of the
+//!   workspace, and every install line names a version that is out.
 //! - Every skill has a `name` that is its directory's name and a `description`.
 //! - The guide for newcomers (`docs/guides/first-steps*.md`) is followed as its reader would:
 //!   a block whose mark names a file (`kl1 desk.kl1`, `text ports.tsv`) is saved under that
 //!   name, a program among them has to pass `streamlog test`, and in a block marked `console`
 //!   each line `$ …` is run and has to print the lines that follow it. A line `…` stands for
-//!   lines left out. Its server is called over TCP as the guide shows.
+//!   lines left out. Its server is called over TCP as the guide shows. The pages on the language
+//!   (`docs/language/`) are followed in the same way.
 //!
 //! The host program of the skill streamlog-embedding is built and linted with the
 //! workspace as the example `embedding` of `streamlog-host`.
 
 mod sockets;
+// The names that the command gives the ways of evaluation. One that no example below uses is a warning here.
+#[path = "../src/ways.rs"]
+mod ways;
 
 use std::fs;
 use std::io::Write;
@@ -158,8 +168,12 @@ fn every_program_in_the_guides_passes_the_checker_and_shows_its_events() {
 
 /// The parts of the guide for newcomers, in the order in which they are read: a later one uses
 /// the files of those before it.
-const FIRST_STEPS: [&str; 4] =
-    ["first-steps.md", "first-steps-tasks.md", "first-steps-knowledge.md", "first-steps-systems.md"];
+const FIRST_STEPS: [&str; 4] = [
+    "guides/first-steps.md",
+    "guides/first-steps-tasks.md",
+    "guides/first-steps-knowledge.md",
+    "guides/first-steps-systems.md",
+];
 
 /// A fenced block of any kind: where it is, the words after its fence, and its lines.
 struct Fence {
@@ -168,9 +182,9 @@ struct Fence {
     lines: Vec<String>,
 }
 
-/// Every fenced block of a guide, in order.
+/// Every fenced block of a page of `docs/`, in order.
 fn fences(guide: &str) -> Vec<Fence> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/guides").join(guide);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs").join(guide);
     let text = fs::read_to_string(path).unwrap();
     let mut found = Vec::new();
     let mut open: Option<Fence> = None;
@@ -294,17 +308,17 @@ fn a_caught_failure_may_come_at_another_place() {
     }
 }
 
-#[test]
-fn the_first_steps_print_what_the_guide_shows() {
-    let dir = scratch("first-steps");
+/// Follows pages as their reader would, all in one directory, and returns how many programs passed
+/// their tests and how many commands printed what the page shows.
+fn followed(pages: &[&str], dir: &Path) -> (usize, usize) {
     let (mut programs, mut commands) = (0, 0);
-    for fence in FIRST_STEPS.iter().flat_map(|part| fences(part)) {
+    for fence in pages.iter().flat_map(|page| fences(page)) {
         let origin = &fence.origin;
-        if let Some(name) = saved(&fence, &dir) {
+        if let Some(name) = saved(&fence, dir) {
             if fence.mark[0] != "text" {
                 programs += 1;
                 let out =
-                    Command::new(BIN).args(["test", name, "--runs", "2"]).current_dir(&dir).output().unwrap();
+                    Command::new(BIN).args(["test", name, "--runs", "2"]).current_dir(dir).output().unwrap();
                 assert!(out.status.success(), "{origin}:\n{}", String::from_utf8_lossy(&out.stdout));
             }
         } else if fence.mark == ["console"] {
@@ -313,7 +327,7 @@ fn the_first_steps_print_what_the_guide_shows() {
                 let command =
                     line.strip_prefix("$ ").unwrap_or_else(|| panic!("{origin}: no command: {line}"));
                 let end = rest.iter().position(|l| l.starts_with("$ ")).unwrap_or(rest.len());
-                let printed = typed(command, &dir);
+                let printed = typed(command, dir);
                 assert!(
                     agrees(&rest[..end], &printed),
                     "{origin}: $ {command}\nthe guide shows:\n{}\nit prints:\n{}",
@@ -325,8 +339,30 @@ fn the_first_steps_print_what_the_guide_shows() {
             }
         }
     }
+    (programs, commands)
+}
+
+#[test]
+fn the_first_steps_print_what_the_guide_shows() {
+    let (programs, commands) = followed(&FIRST_STEPS, &scratch("first-steps"));
     // The guide has more than these; fewer means that its blocks were not found.
     assert!(programs >= 20 && commands >= 40, "only {programs} programs and {commands} commands");
+}
+
+#[test]
+fn the_pages_on_the_language_print_what_they_show() {
+    let (mut programs, mut commands) = (0, 0);
+    for entry in fs::read_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/language")).unwrap()
+    {
+        let name = entry.unwrap().file_name().to_string_lossy().to_string();
+        // The files on the page about the syntax are parts of programs (`documents.rs`).
+        if name != "syntax.md" {
+            let page = format!("language/{name}");
+            let (p, c) = followed(&[page.as_str()], &scratch(&format!("language-{name}")));
+            (programs, commands) = (programs + p, commands + c);
+        }
+    }
+    assert!(programs >= 3 && commands >= 1, "only {programs} programs and {commands} commands");
 }
 
 #[test]
@@ -460,4 +496,129 @@ fn every_skill_has_its_name_and_a_description() {
         names,
         ["streamlog-bulk-queries", "streamlog-embedding", "streamlog-programming", "streamlog-run-and-test"]
     );
+}
+
+/// The value of a line `% <key>: <value>` of a program.
+fn told<'a>(src: &'a str, key: &str) -> Option<&'a str> {
+    src.lines().find_map(|l| l.strip_prefix("% ")?.strip_prefix(key)?.strip_prefix(':').map(str::trim))
+}
+
+/// The ways of the component of `pred` in a report of `run --bulk-report`: the lines between the one
+/// that names the component and its first clause that begin with the name of a way.
+fn ways_of(report: &str, pred: &str) -> Vec<&'static str> {
+    let of_it = |l: &&str| {
+        l.starts_with("component ")
+            && l.split_once(": ").is_some_and(|(_, names)| names.split(", ").any(|n| n == pred))
+    };
+    let mut lines = report.lines().skip_while(|l| !of_it(l));
+    assert!(lines.next().is_some(), "no component of `{pred}`:\n{report}");
+    let own = lines.take_while(|l| !l.starts_with("component "));
+    let named = |l: &str| {
+        [ways::DENSE, ways::EACH_VALUE, ways::BY_ROWS, ways::BY_INDEX].into_iter().find(|way| {
+            l.strip_prefix("  ")
+                .and_then(|l| l.strip_prefix(way))
+                .is_some_and(|rest| rest.starts_with([':', ',']))
+        })
+    };
+    own.filter_map(named).collect()
+}
+
+/// How many relation instances were computed in a way, by the report of `run --counters`.
+fn instances(report: &str, way: &str) -> u64 {
+    let line = report.lines().find(|l| l.contains("relation instances:")).expect("a line on instances");
+    let before = line.split_once(way).unwrap_or_else(|| panic!("no `{way}` in {line}")).0;
+    before.trim_end().rsplit([' ', '(']).next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn the_forms_to_choose_from_are_evaluated_as_the_skill_says() {
+    let page = skills().join("streamlog-bulk-queries/references/choosing-a-form.md");
+    let dir = scratch("forms");
+    let mut shown = Vec::new();
+    for block in blocks(&page) {
+        let origin = &block.origin;
+        let file = dir.join(format!("{}.{}", origin.replace(['/', '\\', ':'], "_"), block.syntax));
+        fs::write(&file, &block.src).unwrap();
+        let out = Command::new(BIN)
+            .arg("run")
+            .arg(&file)
+            .args(["--bulk-report", "--counters"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (printed, report) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{origin}: status {:?}\n{report}", out.status.code());
+        assert_eq!(Some(printed.trim()), told(&block.src, "prints"), "{origin}");
+        match (told(&block.src, "plan"), told(&block.src, "counters")) {
+            (Some(plan), None) => {
+                let (pred, way) =
+                    plan.split_once(": ").unwrap_or_else(|| panic!("{origin}: `% plan: {plan}`"));
+                let ways = ways_of(&report, pred);
+                let expected = if way == "joins" { Vec::new() } else { vec![way] };
+                assert_eq!(ways, expected, "{origin}: the ways of `{pred}`\n{report}");
+                shown.push(way.to_string());
+            }
+            (None, Some(way)) => {
+                assert!(instances(&report, way) > 0, "{origin}: nothing computed `{way}`\n{report}");
+                shown.push(way.to_string());
+            }
+            _ => panic!("{origin}: a program there needs one line `% plan:` or `% counters:`"),
+        }
+    }
+    for way in [
+        "joins",
+        ways::DENSE,
+        ways::EACH_VALUE,
+        ways::BY_ROWS,
+        ways::BY_INDEX,
+        ways::IN_PART,
+        ways::THROUGH,
+        ways::FOLLOWED,
+    ] {
+        assert!(shown.iter().any(|s| s == way), "{}: no example for `{way}`", page.display());
+    }
+}
+
+/// The version that follows `before` wherever it stands in a text.
+fn versions_after<'a>(text: &'a str, before: &str) -> Vec<&'a str> {
+    let end = |c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    text.split(before).skip(1).map(|rest| rest.split(end).next().unwrap()).collect()
+}
+
+#[test]
+fn the_plugin_and_the_install_lines_name_a_version_that_is_there() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let version = env!("CARGO_PKG_VERSION");
+    let read = |path: &Path| fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for manifest in [
+        ".claude/.claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        "editors/vscode/package.json",
+    ] {
+        let text = read(&root.join(manifest));
+        assert_eq!(versions_after(&text, "\"version\": \""), [version], "{manifest}");
+    }
+    // Between two releases the workspace is ahead of what can be installed: the last one with a date.
+    let changelog = read(&root.join("CHANGELOG.md"));
+    let released = versions_after(&changelog, "\n## [").into_iter().find(|v| *v != "Unreleased").unwrap();
+    let mut files = vec![root.join("README.md"), root.join("SECURITY.md")];
+    for folder in ["docs", ".claude/skills"] {
+        markdown_files(&root.join(folder), &mut files);
+    }
+    for package in ["streamlog", "streamlog-host"] {
+        files.push(root.join(format!("crates/{package}/README.md")));
+    }
+    let mut lines = 0;
+    for file in files {
+        let text = read(&file);
+        for before in
+            ["cargo install streamlog --version ", "streamlog-host = \"=", "cargo add streamlog-host@="]
+        {
+            for named in versions_after(&text, before) {
+                lines += 1;
+                assert!(named == released || named == version, "{}: `{before}{named}`", file.display());
+            }
+        }
+    }
+    assert!(lines >= 9, "only {lines} install lines found");
 }

@@ -1,6 +1,6 @@
 //! `ext(p)` on a device: the least model of the function-free clauses of the GPU-eligible
 //! predicates (specification §3.6), computed bottom-up through the primitives of
-//! `docs/device-abi.md`.
+//! `docs/implementation/device-contract.md`.
 //!
 //! [`Rules`] is the program as this module sees it: tables, and rules whose atoms hold
 //! variables and constants. An atom on one of the tests `ord::lt`, `ord::le`, `ord::eq`,

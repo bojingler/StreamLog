@@ -1,4 +1,4 @@
-//! Programs from several files (docs/syntax.md, *Included files*). A program is the items of
+//! Programs from several files (docs/language/syntax.md, *Included files*). A program is the items of
 //! its root file and of every file that file includes, transitively, each file read once:
 //! a file included twice, or a cycle of includes, is read once. Each file is in the syntax
 //! its name says, and the modules of the standard library are files that the binary holds.
@@ -53,7 +53,7 @@ pub struct Public {
     pub channels: &'static [&'static str],
 }
 
-/// The public names of the modules. `docs/syntax.md`, *The standard library*, says what they mean;
+/// The public names of the modules. `docs/reference/standard-library.md`, *The standard library*, says what they mean;
 /// a test compares the two.
 pub const PUBLIC: &[Public] = &[
     Public {
@@ -395,7 +395,7 @@ pub(crate) fn resolve(
                 return Err(Diag::at(
                     pos,
                     format!(
-                        "the standard library has no module `{module}`; its modules are {} (docs/syntax.md, *The standard library*)",
+                        "the standard library has no module `{module}`; its modules are {} (docs/reference/standard-library.md, *The standard library*)",
                         known.join(", ")
                     ),
                 ));
@@ -478,7 +478,7 @@ fn declaration(item: &SItem) -> Option<SItem> {
     Some(item)
 }
 
-/// Reads the rows of every table declared `from "file"` (docs/syntax.md, *Tables read from
+/// Reads the rows of every table declared `from "file"` (docs/reference/files.md, *Tables read from
 /// files*), relative to the directory of the declaring file, when the program is loaded.
 /// Each data file gets an index after the program's files, so that a message about one of
 /// its cells names it; the names of the data files, in that order.
@@ -704,7 +704,7 @@ fn rules(files: &[File]) -> Vec<Diag> {
                     diags.push(Diag::at(
                         at,
                         format!(
-                            "`{shown}` is declared in two files: in {} at {other}, and here; a name is declared once, in one file (docs/syntax.md, *Included files*)",
+                            "`{shown}` is declared in two files: in {} at {other}, and here; a name is declared once, in one file (docs/language/syntax.md, *Included files*)",
                             spelled(files, there)
                         ),
                     ));
@@ -726,7 +726,7 @@ fn rules(files: &[File]) -> Vec<Diag> {
                         diags.push(Diag::at(
                             *pos,
                             format!(
-                                "a clause of `{head}` stands apart from its declaration, which is in {}: the clauses of a predicate or procedure stand in the file that declares it, since their order is their meaning and the order of files has none (docs/syntax.md, *Included files*)",
+                                "a clause of `{head}` stands apart from its declaration, which is in {}: the clauses of a predicate or procedure stand in the file that declares it, since their order is their meaning and the order of files has none (docs/language/syntax.md, *Included files*)",
                                 spelled(files, *j)
                             ),
                         ));
@@ -734,7 +734,7 @@ fn rules(files: &[File]) -> Vec<Diag> {
                 }
                 SItem::Main { pos, .. } if i > 0 => diags.push(Diag::at(
                     *pos,
-                    "the initial process stands in the root file, and this file is included (docs/syntax.md, *Included files*)",
+                    "the initial process stands in the root file, and this file is included (docs/language/syntax.md, *Included files*)",
                 )),
                 _ => {}
             }
@@ -806,7 +806,7 @@ pub(crate) fn module_rules(
                     && (home.contains_key(&name) || home.contains_key(&format!("constructor {name}")))
             }) {
                 format!(
-                    "`{name}` is not a public name of the module `{}`: only the module itself uses it (§1.1, L2); the public names are in docs/syntax.md, *The standard library*",
+                    "`{name}` is not a public name of the module `{}`: only the module itself uses it (§1.1, L2); the public names are in docs/reference/standard-library.md, *The standard library*",
                     p.module
                 )
             } else {
@@ -836,7 +836,7 @@ mod tests {
     }
 
     fn reference() -> String {
-        lf(include_str!("../../../docs/syntax.md"))
+        lf(include_str!("../../../docs/reference/standard-library.md"))
     }
 
     /// The identifiers of a text, with whether `(` follows.
@@ -930,7 +930,7 @@ mod tests {
         }
     }
 
-    /// `docs/syntax.md` gives a measure that falls for every public predicate, since it promises that
+    /// `docs/language/syntax.md` gives a measure that falls for every public predicate, since it promises that
     /// each search ends.
     #[test]
     fn every_public_predicate_has_a_measure() {
@@ -947,7 +947,7 @@ mod tests {
         }
     }
 
-    /// The part of `docs/syntax.md` about a module lists its public predicates and procedures, and no
+    /// The part of `docs/language/syntax.md` about a module lists its public predicates and procedures, and no
     /// other name that the module declares.
     #[test]
     fn the_reference_lists_the_public_names() {
@@ -978,7 +978,7 @@ mod tests {
                 .collect();
             listed.sort();
             callable.sort();
-            assert_eq!(listed, callable, "{module}: the table of docs/syntax.md and `PUBLIC`");
+            assert_eq!(listed, callable, "{module}: the table of docs/language/syntax.md and `PUBLIC`");
         }
     }
 }

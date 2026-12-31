@@ -1,4 +1,4 @@
-//! `--write channel=target` of `run` and `ref run` (docs/syntax.md, *Sets written to
+//! `--write channel=target` of `run` and `ref run` (docs/reference/files.md, *Sets written to
 //! files*): the values a program sends on a channel go to a file, or to standard output as
 //! rows, instead of the line `c!v`. The text is `streamlog_syntax::write`'s; this module
 //! takes the options, checks them against the program before it runs, and writes.

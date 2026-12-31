@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Triples of an RDF file as tab-separated text, for a table `triple(-string, -string,
--string)` of a StreamLog program (docs/syntax.md, *Tables read from files*).
+-string)` of a StreamLog program (docs/reference/files.md, *Tables read from files*).
 
     python3 -I triples.py <file.nt | file.rdf> > triples.tsv
 

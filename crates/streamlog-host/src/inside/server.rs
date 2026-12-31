@@ -1,4 +1,4 @@
-//! The host's side of the library module `host` (`lib/host.kl1`; `docs/syntax.md`,
+//! The host's side of the library module `host` (`lib/host.kl1`; `docs/reference/host-protocol.md`,
 //! *Services of the host*): `run` and `ref run` answer each request a program sends on
 //! `host_out` with a reply on `host_in`. The clock, timers, random numbers, the
 //! program's arguments, environment variables when `--allow-env` grants them, the files that

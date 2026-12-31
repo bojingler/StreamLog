@@ -6,7 +6,7 @@
 % Positions count characters (Unicode scalar values) from 0, as in `string::slice`. A blank
 % is one of the characters 9 to 13 (tab, line feed, vertical tab, form feed, carriage
 % return) and 32 (space), and no other. `find` enumerates; every other predicate has at
-% most one answer. docs/syntax.md, *The standard library*, is the reference.
+% most one answer. docs/reference/standard-library.md, *The standard library*, is the reference.
 %
 % `string::code` and `string::slice` counted from the front of the text at each call when this was
 % written (until 1.0.0-beta.16), so everything here halves the text down to pieces of 32 characters

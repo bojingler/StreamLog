@@ -1,4 +1,4 @@
-//! `streamlog explain` (docs/syntax.md, *Explanations*): one derivation per answer, of least
+//! `streamlog explain` (docs/reference/queries.md, *Explanations*): one derivation per answer, of least
 //! stage, then the first clause, then the least premises; tables written and read from
 //! files located by their lines; repeated subtrees; tests of built-ins; JSON; statuses;
 //! negated calls and aggregates of specification v0.12.

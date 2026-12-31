@@ -31,7 +31,7 @@
 % It lives as long as some task holds that end. When none does any more, because the last
 % one has let go of it, has ended, failed or been removed, the keeper sees its stream end
 % and the host closes the socket. So there is nothing to close and nothing to forget.
-% docs/syntax.md, *Services of the host*, is the reference.
+% docs/reference/host-protocol.md, *Services of the host*, is the reference.
 
 :- data host::request = host::time_now | host::timer(int) | host::draw(int) | host::arguments
                       | host::variable(string) | host::read(string) | host::write(string, string)

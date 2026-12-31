@@ -1,4 +1,4 @@
-//! The KL1-flavoured front-end (docs/syntax.md, "KL1-flavoured syntax").
+//! The KL1-flavoured front-end (docs/language/syntax.md, "KL1-flavoured syntax").
 //!
 //! It is sugar and nothing else: a program is parsed into the same surface tree as the
 //! formal syntax and lowered by the same code, so every diagnostic and every rule of the
@@ -1090,7 +1090,7 @@ pub(crate) fn read_kl1(src: &str, file: u32) -> Result<SProgram, Diag> {
 }
 
 /// An include directive, if one begins here: `:- include("geo.kl1").` names a file,
-/// `:- include(listkit).` a module of the library (docs/syntax.md, *Included files*).
+/// `:- include(listkit).` a module of the library (docs/language/syntax.md, *Included files*).
 pub(crate) fn include(p: &mut Parser) -> PResult<Option<(SInclude, Pos)>> {
     let directive = p.peek() == &Tok::ColonDash
         && matches!(p.peek_at(1), Tok::Ident(w) if w == "include")

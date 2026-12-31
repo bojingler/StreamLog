@@ -1,7 +1,7 @@
 # StreamLog for Visual Studio Code
 
 Syntax highlighting for StreamLog programs: the formal syntax (`.sl`) and the
-KL1-flavoured syntax (`.kl1`), as `docs/syntax.md` defines them. It colours declarations
+KL1-flavoured syntax (`.kl1`), as `docs/language/syntax.md` defines them. It colours declarations
 and the names they declare, the heads of clauses, keywords (negation, `not` or `¬`, and the
 words of an aggregate before its braces, `count{…}` among them), the built-ins of the reserved
 namespaces (`int::add`, `set::card`, …), types and type parameters, numbers and rationals,

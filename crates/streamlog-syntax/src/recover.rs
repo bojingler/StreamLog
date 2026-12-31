@@ -1,4 +1,4 @@
-//! Every error of a program's text and names, not only the first (docs/syntax.md, *Diagnostics*).
+//! Every error of a program's text and names, not only the first (docs/reference/diagnostics.md, *Diagnostics*).
 //!
 //! The loader (`crate::files`) stops at the first error. A program that it accepts never comes here.
 //! When it has refused one, this module reads the program again and goes on after each error:

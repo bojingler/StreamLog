@@ -1,5 +1,5 @@
 //! Relation instances that the bulk engine computes on a device (specification v0.12, §3.6;
-//! `docs/device-abi.md`, *Instances*): what one computes, another one over the same sets reads
+//! `docs/implementation/device-contract.md`, *Instances*): what one computes, another one over the same sets reads
 //! on the device, as columns of codes, and it goes with the sets. Every answer here is compared
 //! with the one of the engine over rows, whose extensions `relations.rs` computes by terms, on
 //! its own and for this request alone.

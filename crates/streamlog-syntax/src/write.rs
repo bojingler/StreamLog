@@ -1,4 +1,4 @@
-//! Values written to files of data (docs/syntax.md, *Sets written to files*): a set of rows
+//! Values written to files of data (docs/reference/files.md, *Sets written to files*): a set of rows
 //! as tab-separated text, JSON or JSON Lines, in the form a table file is read from, and
 //! any other value as JSON. The command line's `--write` and a host that embeds StreamLog
 //! use the same text.
@@ -383,7 +383,7 @@ fn json_value(prog: &Program, value: &Term, ty: &Ty, layout: Layout, out: &mut S
     Ok(())
 }
 
-/// A JSON value read at the type `ty`, as the written value it stands for (`docs/syntax.md`,
+/// A JSON value read at the type `ty`, as the written value it stands for (`docs/reference/host-protocol.md`,
 /// *JSON at the boundary*): the inverse of [`value_json`]. The text is then read and checked
 /// as a line of the text protocol is. Types that no value of the boundary has (channels,
 /// futures, parameters) are refused.

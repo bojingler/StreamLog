@@ -1,4 +1,4 @@
-//! Tables read from files (docs/syntax.md, *Tables read from files*): the formats chosen by
+//! Tables read from files (docs/reference/files.md, *Tables read from files*): the formats chosen by
 //! the extension or a declared `format`, the encodings by the byte order mark, a declared
 //! `encoding` or UTF-8, the rows at the types of their columns, and the messages for a file
 //! that cannot be read, all through the command line.

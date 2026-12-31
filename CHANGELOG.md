@@ -16,6 +16,38 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.20`
+
+**The documentation is sorted by what a reader wants, explains with pictures, and is held to the program by tests.** Nothing changed in the language, and no answer changed.
+
+#### Added
+
+- **Which form is fast.** [`docs/performance/choosing-a-form.md`](docs/performance/choosing-a-form.md), also in the plugin for Claude Code, says which form of a rule to write for which question, with an example for each way in which the bulk engine evaluates. A test compares every
+  example with what the engine really does, and a new way of evaluation without an example turns it red.
+- **Five pages on the language**: [tasks, channels and failure](docs/language/concurrency.md), [rules and search](docs/language/search.md), [relations](docs/language/relations.md), [modes and promises](docs/language/modes.md), [types](docs/language/types.md).
+- **Diagrams**: the lives of a task, a channel and a future; the way of a promise from hand to hand; what a failure reaches; a search tree; a relation computed round by round; what runs on the processor and what on a device; how specification, Lean and Rust hang together.
+- [`docs/verification/README.md`](docs/verification/README.md): what holds each part to the next, and what that does not show.
+- **A [white paper](docs/white-paper.md)** for researchers: the design, the theorems and what they assume, the implementation, how it is held to the language, what was measured, related work, and the limits.
+- **Tests for the documents** (`crates/streamlog/tests/documents.rs`): every link and heading, every program, the output that the pages show, commands, options, exit statuses, devices, built-ins, the rules and sections of the specification that a page names. `CONTRIBUTING.md` says which
+  page belongs to which source.
+
+#### Changed
+
+- **`docs/syntax.md` was 2,900 lines, and only 1,200 of them about syntax.** Its text stands on ten pages now, under the same headings: `docs/language/syntax.md`, `docs/reference/` (commands, queries, files, library, host interface, tests, diagnostics, what is promised) and
+  `docs/integrations/`. The old place is a signpost, since the messages of earlier versions name it. What was normative is normative on its new page. [`docs/README.md`](docs/README.md) lists all pages.
+- **Claims are as strong as the facts.** Two readers went through all overview pages and all skills with the program at hand. Some of what was too broad, or no longer true:
+  - `explain` is for relations, the predicates that `tabled all` takes. A predicate that is searched from the top down has answers and no explanation.
+  - A deadlock is reported when no task at all can move, not when two are stuck and others go on.
+  - `streamlog test` finds a rare deadlock among the first 5,000 states; only if its line says that every run was explored is there none.
+  - The clock, timers, random numbers and arguments need no option on the command line.
+  - That `@gpu` changes no result is proved for the language, and tested for the devices.
+  - A set as an argument wants `@gpu all`: `tabled all` gives the same answers, and computes the whole relation again for each new set.
+
+#### Fixed
+
+- `run --bulk-report` ended with status 70 for a program whose numbers go beyond the 32 bits of a device's column, which runs well without the option. It says now that the processor computed the relations, and runs the program. `streamlog plan` says the same instead of failing.
+- Five options of `conform`, `bench` and `device check` were on no page.
+
 ## [1.0.0-beta.19] - 2026-12-31
 
 The thirteenth published beta. **A rule that derives its rows many times over takes memory for the rows, with recursion or without.** Nothing changed in the language, and no answer changed.
@@ -24,7 +56,7 @@ The thirteenth published beta. **A rule that derives its rows many times over ta
 
 - **Rules without recursion go by indices where that pays**, and so does the first round of a recursion. `pair(X, Z) :- has(X, L), has(Z, L)`, who shares a label with whom, finds each pair once for each label that the two have in common, and the joins hold all of these in memory at once. If
   they have more than a million pairs and eight for each row that they read, a sample now tells how often a row is derived; from four times on, each rule goes through the rows of one atom, looks the others up, and drops what is there already. The rows and the inferences are the same as before, on every device
-  ([`docs/device-abi.md`](docs/device-abi.md), *Rules without recursion*).
+  ([`docs/implementation/device-contract.md`](docs/implementation/device-contract.md), *Rules without recursion*).
 - **What is too large for the joins is no error any more** here either, if the rules have a form that indices can evaluate: up to four arguments, no aggregate and no computed value.
 
 ### Measured

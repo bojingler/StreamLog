@@ -35,7 +35,7 @@ before you publish anything about it.
   runs StreamLog. Examples are what a client sends to a server written in StreamLog, an input that a host passes on, and a program
   that a service accepts from its users.
 
-A program that is refused, or a run that ends with one of the documented exit statuses (`docs/syntax.md`), is not a crash. Running
+A program that is refused, or a run that ends with one of the documented exit statuses (`docs/language/syntax.md`), is not a crash. Running
 out of memory where nothing limits it is not one either: with `--max-memory none`, and in a host, the process aborts.
 
 **If you are not sure**, report it in private. We can move it into the open together.
@@ -62,7 +62,8 @@ the options grant to a program that includes the library module `host`:
   each connection, and `--max-connections` (256) connections at a time. A connection that says
   nothing takes one of these places until the program's own time limit ends it.
 
-Every grant is off unless the option is given.
+Every grant is off unless the option is given. The time, timers, random numbers and the arguments after `--` need no option on the command line;
+a host in Rust grants these too, or not.
 
 **When it is loaded**, a program names the files it is made of: its `include` lines and its tables (`from "…"`) may name any
 file that whoever runs `streamlog` may read, also outside the program's directory, and a message about such a file may quote
@@ -71,7 +72,8 @@ a program of a stranger. A host in Rust takes such a program with `Program::from
 `streamlog mcp` refuses every file outside its directory (tables only since `1.0.0-beta.12`).
 
 A program can still use processor time without bound: a recursive procedure may run for
-ever. On the command line its memory is bounded by `--max-memory` (four fifths of the machine's or the container's memory unless you say otherwise), and its
+ever. On the command line its memory is bounded by `--max-memory` (four fifths of the machine's or the container's memory unless you say otherwise; the buffers on a GPU with memory of its own
+are not counted), and its
 tasks by `--max-tasks`. When you run programs you do not trust, set both to what you can
 spare, and limit the time of the process yourself (for example with `timeout` or a
 container). A host in Rust limits the tasks (`Options::max_tasks`) and can stop a run at any time (`Run::stop`), but

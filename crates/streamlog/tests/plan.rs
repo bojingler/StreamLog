@@ -1,4 +1,4 @@
-//! `streamlog plan` and `run --bulk-report` (docs/syntax.md, *Plans*): the components in
+//! `streamlog plan` and `run --bulk-report` (docs/reference/queries.md, *Plans*): the components in
 //! the order of evaluation, the steps of each rule, the rows of each round, the same on
 //! every device but for the times; and the statuses; negated calls of specification v0.12.
 
@@ -250,4 +250,23 @@ cores: 3 components, 8 rounds, 9 rows derived, 11 inferences");
     let (status, _, err) = run(&d, &["plan", "far.sl", "hop({pair(a,b)}, a, Y)"]);
     assert_eq!(status, Some(64), "{err}");
     assert!(err.contains("is not a relation parameter of the clause"), "{err}");
+}
+
+/// What a device cannot compute, a run computes on the CPU. A report asked for with it must not change that.
+#[test]
+fn numbers_beyond_a_device_fail_neither_the_report_nor_the_plan() {
+    let d = dir("beyond");
+    let program = ":- ext out : ch(set(int)).\n:- table t(-int) = {(1), (2), (2000000000)}.\n:- pred q(-int).\n\
+                   q(N) :- t(X), N = X * 2.\nmain :- T = @gpu all(X : q(X)), out ! T.\n";
+    std::fs::write(d.join("beyond.kl1"), program).unwrap();
+    let why = "arith: a result does not fit in 32 bits";
+    for device in [&[][..], &["--device", "cpu"]] {
+        let (status, out, err) = run(&d, &[&["run", "beyond.kl1", "--bulk-report"], device].concat());
+        assert_eq!((status, out.as_str()), (Some(0), "out!{2,4,4000000000}\n"), "{err}");
+        assert!(err.contains(why) && err.contains("computed on the CPU"), "{err}");
+        assert_eq!(err.matches("did not compute the extensions").count(), 1, "{err}");
+        let (status, out, err) = run(&d, &[&["plan", "beyond.kl1", "q(X)"], device].concat());
+        assert_eq!(status, Some(0), "{err}");
+        assert!(out.contains(why) && out.contains("a run computes it on the CPU"), "{out}");
+    }
 }

@@ -6,7 +6,7 @@
 % A map is a set of pairs, set(pair(K, V)), with one pair per key; {} is the empty map. The
 % predicates that build maps keep one pair per key. A set with two pairs for one key is
 % still read: `get` gives each of its values. A lookup walks the set, so it costs the size
-% of the map. docs/syntax.md, *The standard library*, is the reference.
+% of the map. docs/reference/standard-library.md, *The standard library*, is the reference.
 
 % Enumerates the values paired with K, in the canonical order: one for a map, none when
 % K is absent. `once mapkit::get(K, M, V)` takes the least.

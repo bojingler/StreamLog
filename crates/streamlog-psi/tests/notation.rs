@@ -1,4 +1,4 @@
-//! The notation of the concrete syntax against its meaning (docs/syntax.md, *Operators and
+//! The notation of the concrete syntax against its meaning (docs/language/syntax.md, *Operators and
 //! lists*, *Patterns and clause sets*): generated programs written twice, with notation and
 //! in the language of the specification, the second spelled out by the generator without
 //! the front end's elaboration (`streamlog_gen::concurrent_twin`). Under every interleaving

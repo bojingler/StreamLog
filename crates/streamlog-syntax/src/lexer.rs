@@ -7,7 +7,7 @@ use streamlog_core::{Integer, Pole};
 pub struct Pos {
     pub line: u32,
     pub col: u32,
-    /// The file of a program read from several (docs/syntax.md, *Included files*): an index
+    /// The file of a program read from several (docs/language/syntax.md, *Included files*): an index
     /// into the names the loader returns, 0 for the root file. Displaying a position shows
     /// the line and column only; the caller names the file.
     pub file: u32,
@@ -157,7 +157,7 @@ pub struct Diag {
     pub pos: Option<Pos>,
     pub msg: String,
     /// The file it is about, if that is not the root file of the program: a file that the
-    /// root includes (docs/syntax.md, *Included files*).
+    /// root includes (docs/language/syntax.md, *Included files*).
     pub file: Option<String>,
 }
 

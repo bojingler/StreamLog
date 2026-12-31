@@ -1,4 +1,4 @@
-//! The differential tests of a device (`docs/device-abi.md`, *Conformance*, items 1 and
+//! The differential tests of a device (`docs/implementation/device-contract.md`, *Conformance*, items 1 and
 //! 3 in part): every primitive against the `cpu` device on generated inputs, bit for bit,
 //! whole batches against the definition of an answer, and `ext(p)` of generated rules
 //! against the definition of the least model.
@@ -823,7 +823,7 @@ fn product_large<D: Device>(d: &D, seed: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// One plan of about `pairs` pairs (docs/device-abi.md, *Plans*), as a request over a very large
+/// One plan of about `pairs` pairs (docs/implementation/device-contract.md, *Plans*), as a request over a very large
 /// relation makes one: `matches`, `scan`, `compact` and `project`, whose grids and buffers have
 /// the length of the plan. The relation has 4,096 rows, which very many requests look at, so the
 /// device needs memory for the flags and their positions only, 8 bytes for each pair. Each

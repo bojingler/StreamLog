@@ -6,7 +6,7 @@
 //!   terms that is the oracle for the others.
 //! - [`batcher`]: staging, the flush policy (size, timeout, idleness), delivery, and the
 //!   batch record of the test mode.
-//! - [`device`]: the device contract of `docs/device-abi.md`, relational primitives over
+//! - [`device`]: the device contract of `docs/implementation/device-contract.md`, relational primitives over
 //!   buffers of numbers, and the `cpu` device, the oracle for the others.
 //! - [`cores`]: the `cores` device, the same primitives on every core of the machine.
 //! - [`columnar`]: the engine that evaluates a batch through the primitives of a device.

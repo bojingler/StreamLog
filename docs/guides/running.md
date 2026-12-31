@@ -19,7 +19,7 @@ cargo run -p streamlog -- mcp --root examples           # the workspace server, 
 Both print each event on a channel of the environment, read inputs from standard input
 when the program waits for one, and end with the exit status of §5: 0 completed, 1
 completed with an error, 2 deadlocked, 3 deadlocked after an error, 4 stopped while waiting
-for input, 5 stopped at a resource limit (live tasks for `run`, steps for `ref run`).
+for input, 5 stopped at a resource limit (live tasks for `run`, steps for `ref run`, memory for both).
 A deadlock is reported with every remaining task, what it waits for and who owns it:
 
 ```
@@ -35,53 +35,13 @@ notation cases O1–O43, and prints one line per case. Its exit status is 0 if e
 passed.
 
 `test` holds program files to the `% events:` lines written in them, on both machines and
-under several schedules, and `ref explore` runs a small program under every schedule on
-the reference machine and prints the traces of all its runs, for each deadlock what led to it, and a fair run that never ends if there is one (§3.7), with its states taken up
-to renaming (`docs/syntax.md`, *Tests* and *Every interleaving*). `query` asks a program pure queries, from the command line or at a prompt,
-and prints their answers (*Queries*). [`examples/`](../examples/README.md) holds the classic programs, each with its
+under several schedules, and `ref explore` runs a program with few states (up to a million; it says if it was not all) under every schedule on
+the reference machine and prints the traces of its runs, for each deadlock what led to it, and a fair run that never ends if there is one (§3.7), with its states taken up
+to renaming (`docs/reference/testing.md`, *Tests* and *Every interleaving*). `query` asks a program pure queries, from the command line or at a prompt,
+and prints their answers (*Queries*). [`examples/`](../../examples/README.md) holds the classic programs, each with its
 trace.
 
-## In a program in Rust
-
-The crate `streamlog-host` runs a program inside another one: it hands over what the program sends, takes the inputs, and gives the
-answers to queries. Clock, files and network are open to the program only as far as the host grants them.
-[`docs/syntax.md`](syntax.md#embedding) has the overview, and [the pages of the crate](https://docs.rs/streamlog-host) every type with an
-example. It is on [crates.io](https://crates.io/crates/streamlog-host):
-
-```toml
-[dependencies]
-streamlog-host = "=1.0.0-beta.19"
-```
-
-The `=` keeps an update from changing the interface under a host while this is a beta. The other crates named `streamlog-…` there are the inside
-of this one and of the command line, and promise nothing.
-
-## In the browser
-
-[`web/`](../web/) is a page that checks a program, runs it on the reference machine and
-explores its interleavings with nothing installed: the front end, the checker and the
-reference machine built for WebAssembly (`crates/streamlog-web`). It shows the text and the
-exit status that `check`, `ref run` and `ref explore` would, reads input lines as `run`
-does, and comes with a few examples. It runs in a worker, so a long run does not freeze
-the page, and *Stop* ends it. The parallel runtime and the devices are not in it, since
-they need threads and a GPU; a program may include the standard library but no other
-file. A browser's stack is smaller than the command line's, so a program nested more
-than about a thousand levels deep is refused there (status 70) and not on the command
-line.
-
-```
-rustup target add wasm32-unknown-unknown
-sh web/build.sh                              # web/streamlog.wasm, about 2 MB
-python3 -m http.server --directory web 8000  # then open http://localhost:8000
-```
-
-The page needs a server, even a local one: a browser starts no worker from a file.
-`node web/test.js` (or `jsc test.js` in `web/` on macOS) tests the module, and
-`sh web/selftest.sh` tests the page in a headless Chrome. CI builds and tests it on Linux,
-and the release workflow packs it. **It is online** at <https://bojingler.github.io/StreamLog/>,
-so the first hour needs no installation at all: `.github/workflows/pages.yml` publishes the
-web package of a release, checked against its `.sha256`, on GitHub Pages. It is the page of the
-latest release.
+A program can also run [inside a program in Rust](../integrations/rust.md) and [in the browser](../integrations/browser.md).
 
 ## Devices
 
@@ -109,7 +69,7 @@ same.
 | `opencl` | The kernels through the system's OpenCL, where there is one |
 | `cuda` | The kernels on an NVIDIA GPU, through its driver and its run-time compiler (NVRTC); `cuda:1`, `cuda:2`, … on further GPUs |
 | `ane` | On a Mac with Apple silicon: the products of the dense plan on the Neural Engine, through Core ML; everything else as on `cores` |
-| `xpu` | Every conforming device at once: each batch, whole, on the member that would finish it first, and a large `ext(p)` on a GPU for the rounds where that pays; what work costs on each member is measured once there is enough of it for a GPU. Not the default: the best single device can still be somewhat faster |
+| `xpu` | The cores and the GPUs together (`streamlog devices` lists its members): each batch, whole, on the member that would finish it first, and a large `ext(p)` on a GPU for the rounds where that pays; what work costs on each member is measured once there is enough of it for a GPU. Not the default: the best single device can still be somewhat faster |
 | `host` | The GPU kernels in Rust on the calling thread: a test vehicle |
 | `rows` | No device: the definition of an answer, as a reference |
 

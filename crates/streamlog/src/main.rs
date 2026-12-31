@@ -75,7 +75,7 @@
 //! `conform` runs the normative cases of the specification (see [`conform`]); its status
 //! is 0 if every case passed and 1 otherwise. `devices` lists the devices and says which
 //! of them this machine has. `device check` runs the device conformance tests of
-//! `docs/device-abi.md` on one device: every primitive against `cpu`, bit for bit, whole
+//! `docs/implementation/device-contract.md` on one device: every primitive against `cpu`, bit for bit, whole
 //! batches against the definition of an answer, and `ext(p)` of generated rules against
 //! the definition of the least model; its status is 0 if the device passed, 1 if it
 //! differs, and 69 if this machine does not have it. `bench` measures inference rates
@@ -94,6 +94,7 @@ mod query;
 mod replay;
 mod runs;
 mod test_host;
+mod ways;
 mod write;
 
 use runs::{PimOptions, RunOptions, Stdio};
@@ -152,7 +153,7 @@ Both read inputs from standard input, one per line, as `c?v` or `c v`, whenever 
 and prints the traces of all runs, what led to each deadlock (every move with --moves), and a fair run that never ends, if any.
 `query` asks the program a pure query, written in the program's syntax as after `once`, and prints its answers;
 without one it reads queries at a prompt, where `;` asks for the next answer.
-`explain` shows why each answer of a query over GPU-eligible predicates holds: one derivation, the shortest,
+`explain` shows why each answer of a query over GPU-eligible predicates holds: one derivation, the shallowest,
 the same on every run. `plan` shows how the bulk engine evaluates ext(p) for a query (components, the steps of
 each rule, the rows of each round) on a device (default: cores); `run --bulk-report` writes the same report of the
 evaluation at load to standard error.
@@ -167,7 +168,7 @@ instead of the last; --crlf ends lines with CR LF. A file that cannot be written
 --io json: events and inputs as JSON lines, {\"channel\": \"c\", \"value\": v}; values as --write writes JSON, a
 rational that is no decimal as {\"rat\": \"n/d\"}; with --trace also {\"err\": e}, {\"caught\": e}, {\"outcome\": \"✓\"}.
 --inputs eager: an input line is offered as soon as a task receives on its channel, and not only when the run waits
-(the default, --inputs quiescent, keeps runs reproducible from their inputs).
+(the default, --inputs quiescent, keeps the moment at which a line arrives out of the run).
 `run --counters` reports at the end, on standard error, what the run did: transitions and turns, calls and spawns
 per procedure, messages per channel, outputs per environment channel, and how turns ended (waiting, parked, staged).
 `run --batches` lists, at the end, every batch of @gpu all requests: its device, its requests by predicate, and why it

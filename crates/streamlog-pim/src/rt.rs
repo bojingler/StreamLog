@@ -1789,7 +1789,7 @@ impl Shared {
     /// The record of the run for `streamlog replay` (W4), once the workers have stopped:
     /// the allocations of channels by each task, the steps on each channel in order, the
     /// steps of the members of groups that a failure can cut off ([`Shared::did`]), and
-    /// the visible labels with their tasks. `docs/syntax.md`, *Record and replay*.
+    /// the visible labels with their tasks. `docs/reference/cli.md`, *Record and replay*.
     pub fn record(&self) -> String {
         let mut out = String::new();
         // Futures are listed only in runs that keep books (C39), as `f<id>`.

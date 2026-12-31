@@ -109,7 +109,8 @@ fn candidates() -> Vec<Candidate> {
             }
         }
     }
-    let pages = [("skills", ".claude/skills"), ("guides", "docs/guides"), ("syntax", "docs/syntax.md")];
+    let pages =
+        [("skills", ".claude/skills"), ("guides", "docs/guides"), ("syntax", "docs/language/syntax.md")];
     for (group, dir) in pages {
         let mut count: BTreeMap<String, usize> = BTreeMap::new();
         for source in fenced(&root.join(dir)) {

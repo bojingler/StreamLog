@@ -41,7 +41,7 @@ fn cmp(op: CmpOp) -> Cmp {
     }
 }
 
-/// Why an expression cannot stand in a place (docs/syntax.md, *Operators and lists*).
+/// Why an expression cannot stand in a place (docs/language/syntax.md, *Operators and lists*).
 fn no_place(pos: Pos, place: &str, advice: &str) -> Diag {
     Diag::at(pos, format!("an expression has no place for its calls in {place}; {advice}"))
 }
@@ -1364,14 +1364,15 @@ mod tests {
     use std::collections::BTreeSet;
     use streamlog_core::RESERVED_NAMESPACES;
 
-    /// `docs/syntax.md` in one line; a checkout on Windows may end its lines with CR LF.
+    /// `docs/language/syntax.md` in one line; a checkout on Windows may end its lines with CR LF.
     fn document() -> String {
-        include_str!("../../../docs/syntax.md").split_whitespace().collect::<Vec<_>>().join(" ")
+        include_str!("../../../docs/language/syntax.md").split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// The words between backquotes in the text between `from` and `to`.
     fn listed(document: &str, from: &str, to: &str) -> BTreeSet<String> {
-        let rest = document.split_once(from).unwrap_or_else(|| panic!("no {from:?} in docs/syntax.md")).1;
+        let rest =
+            document.split_once(from).unwrap_or_else(|| panic!("no {from:?} in docs/language/syntax.md")).1;
         let text = rest.split_once(to).unwrap_or_else(|| panic!("no {to:?} after {from:?}")).0;
         text.split('`').skip(1).step_by(2).map(str::to_string).collect()
     }
@@ -1384,17 +1385,17 @@ mod tests {
     fn the_document_lists_the_reserved_words() {
         let document = document();
         let words = listed(&document, "**Reserved words.**", "The specification reserves eight");
-        assert_eq!(words, set(RESERVED), "docs/syntax.md, *Restrictions of the concrete syntax*");
+        assert_eq!(words, set(RESERVED), "docs/language/syntax.md, *Restrictions of the concrete syntax*");
         let types = listed(&document, "reserved as names of data types**", "Everything else may have them");
-        assert_eq!(types, set(TYPE_NAMES), "docs/syntax.md, *Restrictions of the concrete syntax*");
+        assert_eq!(types, set(TYPE_NAMES), "docs/language/syntax.md, *Restrictions of the concrete syntax*");
         let namespaces = listed(&document, "names in the **reserved namespaces**", "(§1.1, §1.8)");
-        assert_eq!(namespaces, set(RESERVED_NAMESPACES), "docs/syntax.md, *Lexical rules*");
+        assert_eq!(namespaces, set(RESERVED_NAMESPACES), "docs/language/syntax.md, *Lexical rules*");
     }
 
     #[test]
     fn the_document_states_the_limits() {
         let limits = document();
-        let limits = limits.split_once("### Limits").expect("docs/syntax.md, *Limits*").1;
+        let limits = limits.split_once("### Limits").expect("docs/language/syntax.md, *Limits*").1;
         let grouped = |n: u64| {
             let digits = n.to_string();
             let mut text = String::new();
@@ -1414,7 +1415,7 @@ mod tests {
         ] {
             let row = limits.split_once(&format!("| {what}")).unwrap_or_else(|| panic!("no row {what:?}")).1;
             let cell = row.split('|').nth(1).unwrap_or_default().trim();
-            assert_eq!(cell, limit, "docs/syntax.md, *Limits*: {what}");
+            assert_eq!(cell, limit, "docs/language/syntax.md, *Limits*: {what}");
         }
     }
 }

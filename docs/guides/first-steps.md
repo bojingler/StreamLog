@@ -248,7 +248,7 @@ three ways, and each has finished its search before the process goes on:
 - `if … then … else …` asks whether there is an answer. What the first answer found is known
   after `then`.
 
-`set::min` is one of the predicates that are [built in](../syntax.md#built-ins), and is
+`set::min` is one of the predicates that are [built in](../reference/standard-library.md#built-ins), and is
 asked like any other. The part before `::` only groups names. If you forget the `once`, the
 checker tells you: *`trip` is a pure predicate; effectful code reaches it only through
 `once`, `if` or an `all` form*.

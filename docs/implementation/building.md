@@ -1,13 +1,13 @@
 # Building, testing and platforms
 
-Requires Rust 1.85 or later. Nothing else: the GPU APIs are reached without an SDK, and a
-machine without a device says so.
+Requires Rust 1.85 or later, and nothing else to build. To run on `cuda`, a machine needs the driver and NVRTC, NVIDIA's compiler at run time, which comes with
+its CUDA toolkit. A machine without a device says so.
 
 **Platforms.** StreamLog is verified on macOS on Apple silicon (an M4 Max), on Linux on
 x86-64 (Ubuntu 26.04) and on Windows 11 on x86-64: on each, the whole verification passes,
 the Lean proofs included, with every GPU device the machine has: Metal and OpenCL on the
 Mac, OpenCL and CUDA on Linux and on Windows (since 0.2.1; CUDA there needs the toolkit for
-its run-time compiler). Other systems, Linux on arm64 among them, are untested.
+its run-time compiler). For Linux on arm64 there is a package, which was only run on one example. Other systems are untested.
 
 **Continuous integration.** Every push to `next` and every pull request runs on
 GitHub's runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format
@@ -52,7 +52,7 @@ whose Macs are virtual machines.
 **Release binaries.** `.github/workflows/release.yml` builds the `streamlog` command line
 for Linux on x86-64 and on ARM, macOS on Apple silicon and Windows on x86-64, runs it on an
 example, and packs it with `LICENSE`, `README.md` and `THIRD-PARTY-NOTICES.txt` and a
-SHA-256 checksum, and packs the browser page with its WebAssembly module ([*In the browser*](running.md#in-the-browser)). It runs when a tag `v*` is pushed, and by hand from the Actions page; the
+SHA-256 checksum, and packs the browser page with its WebAssembly module ([*In the browser*](../integrations/browser.md)). It runs when a tag `v*` is pushed, and by hand from the Actions page; the
 packages are the artifacts of the run. It publishes nothing: a GitHub release, with the
 packages attached, is made by whoever publishes it. The
 [releases on GitHub](https://github.com/bojingler/StreamLog/releases) from `v0.2.0` on have
@@ -74,9 +74,9 @@ RUSTFLAGS="--cfg small_pieces" CARGO_TARGET_DIR=target/small cargo test --worksp
 
 Four crates contain `unsafe` code: `streamlog-web`, whose WebAssembly exports read and
 write the buffers the page hands them (only `src/wasm.rs`, which is built for WebAssembly
-alone), `streamlog-devices`, for the calls into Metal, OpenCL
+alone), `streamlog-devices`, for the calls into Metal, Core ML, OpenCL
 and CUDA and for the pool of threads of `cores`, which lends the data of a step to threads
 that outlive it, `streamlog-memory`, whose allocator counts the bytes in use for
 `--max-memory` and passes every call on to the system allocator (the allocator interface
-of Rust is an unsafe trait), and `streamlog-signal`, which hands the system a handler that
+of Rust is an unsafe trait), and which asks the system for its memory and its processors and, under Linux, for large pages, and `streamlog-signal`, which hands the system a handler that
 notes SIGTERM and Ctrl-C, and on Windows ends calls that are blocked on a closed connection. Every other crate forbids it.

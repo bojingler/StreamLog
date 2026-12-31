@@ -1,4 +1,4 @@
-//! `streamlog plan <file> <query>` and `run --bulk-report` (docs/syntax.md, *Plans*): how
+//! `streamlog plan <file> <query>` and `run --bulk-report` (docs/reference/queries.md, *Plans*): how
 //! the bulk engine evaluates `ext(p)` (`streamlog_delta::datalog`), and what it did. The
 //! derived predicates are evaluated by components, each after those it reads; a rule is
 //! evaluated atom after atom, each atom selecting its rows and joined to the rows so far on
@@ -7,6 +7,7 @@
 //! of its component, that atom reading the rows the last round added. There is no
 //! optimizer: the atoms are taken in the order they are written.
 
+use crate::ways::{BY_INDEX, BY_ROWS, DENSE, EACH_VALUE};
 use crate::{EX_UNAVAILABLE, EX_USAGE, load_source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -250,7 +251,7 @@ pub fn report(
             };
             let _ = writeln!(
                 out,
-                "  dense, n = {size}: {after}, each round is a product of bit matrices of {size} constants ({product}), the rows that are not new removed on the host",
+                "  {DENSE}, n = {size}: {after}, each round is a product of bit matrices of {size} constants ({product}), the rows that are not new removed on the host",
             );
         }
         // The rounds after the first in one go, value by value.
@@ -258,26 +259,26 @@ pub fn report(
             let (which, values) = (["first", "second"][apart.argument], apart.values);
             let _ = writeln!(
                 out,
-                "  for each value: after the first round, all others for one value of the {which} argument after the other, on the host; {values} values have rows; every recursive rule keeps this argument, so nothing is sorted or merged (the time of round 2 is that of all rounds after the first)",
+                "  {EACH_VALUE}: after the first round, all others for one value of the {which} argument after the other, on the host; {values} values have rows; every recursive rule keeps this argument, so nothing is sorted or merged (the time of round 2 is that of all rounds after the first)",
             );
         }
         // The rounds as the joins would have them, without a join.
         if component.by_rows {
             let _ = writeln!(
                 out,
-                "  row by row: from the round on where the joins took too long for what they found, or had no memory for it, the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
+                "  {BY_ROWS}: from the round on where the joins took too long for what they found, or had no memory for it, the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
             );
         }
         // The same without a derived row that is not new.
         if component.by_index && !recursive {
             let _ = writeln!(
                 out,
-                "  by indices: the joins would have too many pairs, and derive most rows many times; so each rule goes through the rows of one atom and looks the others up, on the host, and a row that is derived again is dropped at once",
+                "  {BY_INDEX}: the joins would have too many pairs, and derive most rows many times; so each rule goes through the rows of one atom and looks the others up, on the host, and a row that is derived again is dropped at once",
             );
         } else if component.by_index {
             let _ = writeln!(
                 out,
-                "  by indices: from the round on where the joins took too long for what they found, or had no memory for it, each rule goes through the new rows of one atom and looks the others up, on the host; a derived row that is there already is dropped at once, so nothing is sorted or merged",
+                "  {BY_INDEX}: from the round on where the joins took too long for what they found, or had no memory for it, each rule goes through the new rows of one atom and looks the others up, on the host; a derived row that is there already is dropped at once, so nothing is sorted or merged",
             );
         }
         for i in own {
@@ -401,9 +402,14 @@ pub fn plan(path: &str, options: &Options) -> ExitCode {
         );
         return ExitCode::from(EX_USAGE);
     }
-    let evaluated = restricted(&prog, &q).and_then(|(rules, origins)| {
-        let evaluation = streamlog_devices::extensions(device, &rules)?;
-        Ok(report(&prog, path, &rules, &origins, &evaluation, device))
+    let evaluated = restricted(&prog, &q).map(|(rules, origins)| {
+        match streamlog_devices::extensions(device, &rules) {
+            Ok(evaluation) => report(&prog, path, &rules, &origins, &evaluation, device),
+            // What a run does then is the answer: numbers beyond 32 bits, for example, are for no device.
+            Err(why) => format!(
+                "the device `{device}` does not compute this: {why}; a run computes it on the CPU, which has no rounds to show\n"
+            ),
+        }
     });
     match evaluated {
         Ok(text) => {

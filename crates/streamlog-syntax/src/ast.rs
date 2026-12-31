@@ -33,7 +33,7 @@ pub enum STerm {
     SetLit(Vec<STerm>, Pos),
     /// A type ascription `(t : τ)` (§1.3).
     Asc(Box<STerm>, STy, Pos),
-    /// An arithmetic expression `a op b` (operator notation, docs/syntax.md).
+    /// An arithmetic expression `a op b` (operator notation, docs/language/syntax.md).
     Arith(ArithOp, Box<STerm>, Box<STerm>, Pos),
     /// A negation `-a` of something that is not a numeral.
     Neg(Box<STerm>, Pos),
@@ -221,7 +221,7 @@ pub enum SItem {
         params: Vec<SParam>,
         /// The rows written in the declaration.
         rows: Vec<Vec<STerm>>,
-        /// The file the table's other rows are read from, `from "…"` (docs/syntax.md,
+        /// The file the table's other rows are read from, `from "…"` (docs/reference/files.md,
         /// *Tables read from files*).
         source: Option<STableSource>,
         /// The rows read from that file when the program is loaded. A copy of the item, for
@@ -234,7 +234,7 @@ pub enum SItem {
         params: Vec<SParam>,
         pos: Pos,
     },
-    /// A clause. Its head has patterns (docs/syntax.md, *Patterns*) and, for a procedure,
+    /// A clause. Its head has patterns (docs/language/syntax.md, *Patterns*) and, for a procedure,
     /// it may have a guard (*Clause sets*); after `crate::clauses` the head has variables
     /// only and there is no guard.
     Clause {
@@ -282,7 +282,7 @@ pub struct SProgram {
     /// translated: one entry per clause of a predicate (`None` for a clause it left as it
     /// was), one per clause of a procedure's clause set.
     pub written: BTreeMap<String, Vec<Option<SWritten>>>,
-    /// The `include` lines of the file, in order (docs/syntax.md, *Included files*). In a
+    /// The `include` lines of the file, in order (docs/language/syntax.md, *Included files*). In a
     /// program the loader has put together, those of the root file.
     pub includes: Vec<(SInclude, Pos)>,
     /// In a program the loader has put together from several files: the symbols that the
@@ -307,7 +307,7 @@ pub struct SProgram {
     pub open: BTreeSet<String>,
 }
 
-/// What an `include` line names (docs/syntax.md, *Included files*).
+/// What an `include` line names (docs/language/syntax.md, *Included files*).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SInclude {
     /// A file, relative to the directory of the file that includes it.

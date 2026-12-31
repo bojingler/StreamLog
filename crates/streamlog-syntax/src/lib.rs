@@ -1,5 +1,5 @@
 //! Concrete syntax of StreamLog. The specification defines abstract syntax only; this crate
-//! defines how programs are written (docs/syntax.md) and lowers them to `streamlog-core`.
+//! defines how programs are written (docs/language/syntax.md) and lowers them to `streamlog-core`.
 //!
 //! Two front-ends share one surface tree and one lowering:
 //! the *formal* syntax, which mirrors the specification's notation, and the *KL1-flavoured*
@@ -70,12 +70,12 @@ pub fn load(src: &str, syntax: Syntax) -> Result<Program, Vec<Diag>> {
 }
 
 /// Parses and lowers a program in the given syntax, with its warnings: each named variable
-/// that occurs only once in its clause (docs/syntax.md, *The anonymous variable*).
+/// that occurs only once in its clause (docs/language/syntax.md, *The anonymous variable*).
 pub fn load_with_warnings(src: &str, syntax: Syntax) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     load_in(src, syntax, None)
 }
 
-/// Reads the text of a program source (docs/syntax.md, *Lexical rules*): a byte order mark
+/// Reads the text of a program source (docs/language/syntax.md, *Lexical rules*): a byte order mark
 /// at its start decides the encoding (UTF-8, UTF-16LE/BE, UTF-32LE/BE) and is not part of
 /// the text; without one the file is UTF-8. Bytes that are no character are an error
 /// (`InvalidData`) with their line, column and byte, never replaced.
@@ -123,7 +123,7 @@ impl Files for Disk {
 }
 
 /// Reads a program from its root file, with the files and library modules it includes
-/// (docs/syntax.md, *Included files*), and its warnings. The syntax of each file is the one
+/// (docs/language/syntax.md, *Included files*), and its warnings. The syntax of each file is the one
 /// its name says. A diagnostic about an included file names it ([`Diag::file`];
 /// [`Diag::located`] prints it in front).
 pub fn load_file(path: impl AsRef<Path>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
@@ -141,7 +141,7 @@ pub fn load_in(src: &str, syntax: Syntax, path: Option<&Path>) -> Result<(Progra
     load_with(src, syntax, path, None, &mut Disk).map(|(prog, _, warnings)| (prog, warnings))
 }
 
-/// A program asked a query (docs/syntax.md, *Queries*): the program of [`load_in`], with a
+/// A program asked a query (docs/reference/queries.md, *Queries*): the program of [`load_in`], with a
 /// generated predicate whose clause is the query and an initial process that asks it in
 /// place of its own, `(∃x₁:τ₁) … (∃xₙ:τₙ) once query(x₁, …, xₙ) . 0`; and the names of the
 /// variables `x₁, …, xₙ` of the query, in order of first occurrence. The query is written
@@ -262,7 +262,7 @@ pub fn item_spans(src: &str, syntax: Syntax) -> Result<Vec<ItemSpan>, Diag> {
 }
 
 /// The line `line` of `src` with a mark under the column `col`, both counted from 1 in
-/// characters, as a diagnostic shows its place (docs/syntax.md, *Diagnostics*):
+/// characters, as a diagnostic shows its place (docs/reference/diagnostics.md, *Diagnostics*):
 ///
 /// ```text
 ///   3 | path(X, Y) :- edge(X, Z), path(Z, Y, W).

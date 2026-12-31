@@ -1,4 +1,4 @@
-//! `streamlog explain <file> <query>` (docs/syntax.md, *Explanations*): why each answer of a
+//! `streamlog explain <file> <query>` (docs/reference/queries.md, *Explanations*): why each answer of a
 //! query of GPU-eligible predicates holds, as one derivation of it, the same on every run
 //! and device: of least stage (a shortest proof), then by the first clause, then by the
 //! least premises in `≺` (`streamlog_psi::ext::derivations`).

@@ -2,7 +2,7 @@
 
 This page says where StreamLog is going: from the first beta to `1.0.0`, and what comes after
 it. It also says what the alpha releases opened and what they leave. What exists today is in the
-status table of [`docs/status.md`](docs/status.md); what has been done, with its results and
+status table of [`docs/README.md`](docs/README.md); what has been done, with its results and
 measurements, is in [`CHANGELOG.md`](CHANGELOG.md). An item leaves this page when it is
 done.
 
@@ -34,8 +34,8 @@ line pointed the way: modes and linearity for Flat Guarded Horn Clauses, encapsu
 search in AKL and Oz.
 
 1. **Search was given up for concurrency.** KL1 commits to one clause and never backtracks,
-   so a knowledge base could not simply be asked: a search had to be rewritten by hand into
-   processes. StreamLog keeps both and keeps them apart: `pred` searches, `proc` acts, and
+   so a knowledge base could not simply be asked: a search had to be turned into processes, by hand or by
+   a program transformation (K. Ueda, [*Making Exhaustive Search Programs Deterministic*](https://doi.org/10.1007/bf03037456), 1987). StreamLog keeps both and keeps them apart: `pred` searches, `proc` acts, and
    the query forms are the only doors between them (§0, item 1).
 2. **Little was checked before a program ran.** A process could wait for ever on a variable
    that nobody would bind, which the garbage collector of KLIC found and reported while the
@@ -347,7 +347,6 @@ through the control room and the laboratory.
 
 | Missing | Blocks | Comes with |
 | --- | --- | --- |
-| Recursions of several predicates that call each other, evaluated without joining tables | Large program analyses, whose predicates often call each other: they still join tables round by round | The beta period (*Engines that scale*) |
 | Answers as a stream, a complete search, several machines, constraints | *After 1.0* says what | After 1.0 |
 
 ## Versions
@@ -355,8 +354,7 @@ through the control room and the laboratory.
 - **Beta, `1.0.0-beta.N`**, since 2026-12-24. The language is closed and sound: a program that is
   accepted keeps its meaning from then on. Its meaning is the set of its visible traces,
   outcomes included (§3.7, §4): a later version may produce fewer of them, with a stricter
-  scheduler say, but never another one. `docs/syntax.md` (*What is normative, and what is
-  promised*) says what else stays. `N` counts the pushes to the main branch; those that are
+  scheduler say, but never another one. `docs/reference/compatibility.md` (*What is normative, and what is promised*) says what else stays. `N` counts the pushes to the main branch; those that are
   released say so.
 - **`1.0.0`**: the beta after a period of six months without an erratum and without a change of
   meaning, so not before 24 June 2027 (*Decided*, item 44).
@@ -381,7 +379,7 @@ v0.11 type parameters, rationals and qualified names; v0.9 the built-in predicat
 The specification puts two things before any further language feature: an executable
 semantics, and checked proofs of the static substitution layer (§6, *Priority*). Both
 exist: the reference machine checks configuration typing after every transition, and the
-static layer is proved in Lean ([`docs/status.md`](docs/status.md)). So by the specification's own rule the
+static layer is proved in Lean ([`docs/README.md`](docs/README.md)). So by the specification's own rule the
 language may grow. Since Beta it grows by **conservative extensions** only: every program accepted
 before is still accepted and keeps its meaning, and a new form begins where the text is no program
 today (§1.1, *What a later version may take*). The rules that made the foundation trustworthy stay:
@@ -397,7 +395,7 @@ today (§1.1, *What a later version may take*). The rules that made the foundati
    then as changed. From 0.2 on, Theorem 1 holds for the whole language of every release,
    and what is proved never shrinks.
 4. **Notation is not semantics.** What can be written as a translation into the core
-   (operators, list notation, patterns, clause sets) is defined in `docs/syntax.md`, as the
+   (operators, list notation, patterns, clause sets) is defined in `docs/language/syntax.md`, as the
    KL1-flavoured syntax is today, and needs no rule.
 5. **Programs that must run.** Each release names its programs. They are kept in a
    directory `examples/` with their traces and run in the tests on both machines, and on
@@ -414,13 +412,13 @@ proofs of a layer as it is do not.
 Released on 2026-12-13 (CHANGELOG, `0.2.0`). Built-in predicates with exact integers, set
 values and order tests (specification v0.9); type parameters with a prelude, and rationals
 (v0.10, v0.10.1); qualified names (v0.11). Operator and list notation, patterns and clause
-sets, included files and a standard library (`docs/syntax.md`). `streamlog test`, `query`,
+sets, included files and a standard library (`docs/language/syntax.md`). `streamlog test`, `query`,
 `ref explore` and the workspace server `streamlog mcp`; guides for people who come from KL1,
 Prolog, actors and Datalog, grammars for editors, binaries per release and the checker and
 reference machine in the browser. The fourteen classics in `examples/`, held to their traces
 on both machines, four of them timed on the Linux machine. The proofs of the search layer and of the
 type parameters: every fact, lemma and theorem of §4 in the scope of the proof track. The
-first evaluation of the skills is in `docs/evaluations/0.2.md`.
+first evaluation of the skills is in `docs/verification/evaluations/0.2.md`.
 
 What 0.2 leaves:
 
@@ -435,7 +433,7 @@ What 0.2 leaves:
   tree-sitter. Listing
   the editor extension in a marketplace is a publication, still to decide; the browser
   page is on the web since 2026-12-17 (<https://bojingler.github.io/StreamLog/>).
-- **Engines** ([`docs/speed.md`](docs/speed.md)), moved with those of 0.3 by the owner's decision
+- **Engines** ([`docs/performance/measurements.md`](docs/performance/measurements.md)), moved with those of 0.3 by the owner's decision
   at the 0.3.0 round into the beta period (*Beta*, *Engines that scale*), and built there: the hand-over of parts
   on many workers, a tree of a million tasks that hardly loses beyond eight workers any more, a naive reverse as fast under
   Windows as under Linux, and closures on all threads of a large machine (CHANGELOG, `1.0.0-beta.3` and `1.0.0-beta.5`).
@@ -459,7 +457,7 @@ read from files and sets written to them, `streamlog explain`, `streamlog plan` 
 from antlr, and RustSec's advisories against ripgrep's `Cargo.lock` (`public-data/`). The proofs of the bulk layer: Lemma 7,
 Theorem 4 (`@gpu` changes no result) and Theorem 5 (the pure fragment is sound and
 complete), first for positive rules over tables and then restated for v0.12 on the perfect
-model (`proofs/README.md`). The evaluation of the skills is in `docs/evaluations/0.3.md`.
+model (`proofs/README.md`). The evaluation of the skills is in `docs/verification/evaluations/0.3.md`.
 
 What 0.3 leaves:
 
@@ -480,9 +478,10 @@ What 0.3 leaves:
   need rationals on the device. One lock guards all kept extensions, so a second instance
   waits for the first. Linux on arm64 and a device that is not C (Vulkan or WebGPU, say)
   wait for the hardware: `streamlog device check`, `streamlog conform --device` and the
-  device tests are the whole procedure, and the device table of `docs/device-abi.md`
+  device tests are the whole procedure, and the device table of `docs/implementation/device-contract.md`
   records the machine, the system and the date.
-- **Proofs.** Lemma 7(a), the finiteness of `ext(p)`, stays outside Lean, as for v0.11, and
+- **Proofs.** Lemma 7(a), the finiteness of `ext(p)`, stayed outside Lean, as for v0.11 (it is proved
+  since 2026-12-24), and
   that the checker's eligibility implies the eligibility of the clauses is a stated
   hypothesis, accepted by the owner for the time being.
 
@@ -509,7 +508,7 @@ rests on: a request whose answer is a future is never lost. It promises an owner
 answer, so a deadline still needs a timer. The programs of the release are in `examples/`: the
 pipeline, the workflow, the hub, the circuit, the authorization service, the agent of the
 *Outlook*, the soak and the exposure service. The evaluation of the skills is in
-`docs/evaluations/0.4.md`. `0.4.7` (CHANGELOG) added TCP to the module `host` and the two programs
+`docs/verification/evaluations/0.4.md`. `0.4.7` (CHANGELOG) added TCP to the module `host` and the two programs
 that waited for it, a key-value server under a supervisor and a program analysis that serves an
 editor. With them every program that 0.4 names runs. `0.4.10` repairs a crash of every program with
 a predicate that takes a set of lists or trees, and values that hold one part many times. `0.4.22` repairs a false
@@ -540,7 +539,7 @@ The owner closed the specification at v0.13.12 on 2026-12-24 (*Decided*, items 4
 could not be changed afterwards was decided and written down before. Beta rests on five things:
 
 1. **The specification is closed.** No erratum is open: E1 to E9 are corrected in it
-   (`spec/ERRATA.md`). `docs/syntax.md` is normative for what the specification leaves open: both
+   (`spec/ERRATA.md`). `docs/language/syntax.md` is normative for what the specification leaves open: both
    grammars, the notation, the library, the host interface, the exit statuses and the limits.
 2. **The programs of 0.2, 0.3 and 0.4 run.** The promise that a program keeps its meaning is worth
    most when the programs people want to keep can be written.
@@ -557,7 +556,7 @@ could not be changed afterwards was decided and written down before. Beta rests 
    and none is taken away. A fix that refuses a program accepted before is made only for soundness,
    and is announced as such.
 5. **Platforms.** macOS on Apple silicon, Linux and Windows are verified. Each GPU device is either
-   conforming on named hardware or called unverified (`docs/device-abi.md`).
+   conforming on named hardware or called unverified (`docs/implementation/device-contract.md`).
 
 **What can still come**, since it changes no program that is accepted today:
 
@@ -586,7 +585,7 @@ None of this changes the language. In this order:
    the network, and the proofs of Theorems 4 and 5 without extra hypotheses.
 2. **Timed measurements on each machine**: Apple silicon, Linux and Windows, each alone with its
    work. They say what the optimizations gain, and which of them are worth doing. Done on 2026-12-25 for the
-   first of them ([`docs/speed.md`](docs/speed.md)); each further one is timed when it is built.
+   first of them ([`docs/performance/measurements.md`](docs/performance/measurements.md)); each further one is timed when it is built.
 3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
 4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
    with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it. It is on crates.io since `1.0.0-beta.11` (*Decided*, item 46).
@@ -642,7 +641,7 @@ machine reaches 1 G bottom-up: `ext(p)` of recursive predicates over public grap
 as the README counts it, a head row that a rule derives before the rows already known are removed. **It does, since
 `1.0.0-beta.5`** (2026-12-25): reachability in the Gnutella network of August 2002 takes 2.1 billion inferences, each made by
 itself, at 6.1 G a second on the 128 threads of a Threadripper under Linux and 4.5 G under Windows; and in a mesh the 16
-threads of an M4 Max make 3.5 G ([`docs/speed.md`](docs/speed.md)). It was the cores and not the largest NVIDIA GPU: joins of tables on an
+threads of an M4 Max make 3.5 G ([`docs/performance/measurements.md`](docs/performance/measurements.md)). It was the cores and not the largest NVIDIA GPU: joins of tables on an
 RTX 5090 come to 533 M. Top-down, where an inference is
 a call in a search, which is what the 1980s counted, one machine passes the billion too, since `1.0.0-beta.7`: 3.6 G on the 128
 threads of the Threadripper under Windows, 3.4 G under Linux, and 1.0 G on the sixteen cores of the M4 Max, each task alone on a worker. Products of bit matrices count the inferences of the joins they
@@ -781,7 +780,7 @@ user and, where it reached the language, by specification v0.11:
 28. **Included files** (Q5). Every symbol is declared once, in one file; the clauses of a
     predicate or procedure and the rows of a table stand with its declaration; the initial
     process stands in the root file. `fmt --expand` prints the files in a fixed order, so
-    that its output is reproducible, and `docs/syntax.md` says what happens to a name that
+    that its output is reproducible, and `docs/language/syntax.md` says what happens to a name that
     one syntax cannot spell in the other. Implemented in `0.1.14` (O38, O39).
 29. **The names of the library** (Q6). One namespace and plain names in 0.2. A loader may
     rename a module's private predicates apart, since their names occur in no trace
@@ -801,7 +800,7 @@ user and, where it reached the language, by specification v0.11:
     predicates enumerate. Implemented in `0.1.14` as `listkit`, `mapkit` and `numkit`
     (item 29): `zip` fails on unequal lengths; `get` gives every value of a key, the least
     first; `pow(0, 0)` is 1, a negative exponent fails; `gcd(0, 0)` is 0; `divides(d, n)`
-    says that `d` divides `n`; `sum` and `rat_sum`, `abs` and `rat_abs` (docs/syntax.md,
+    says that `d` divides `n`; `sum` and `rat_sum`, `abs` and `rat_abs` (docs/reference/standard-library.md,
     *The standard library*).
 31. **`_` is anonymous** everywhere, in both syntaxes (Q8), and a named variable that occurs
     only once gets a warning: in the formal syntax a misspelt constant in a pure head would
@@ -961,7 +960,7 @@ user and, where it reached the language, by specification v0.11:
     their helpers by an export list can come after 1.0. *Published data types*: new cases only at the end of an
     open one, such as `host::reply`, for which a clause set needs a last clause that takes every value;
     `host::link`, `std::error` and `std::outcome` are closed. *What Beta promises*: both grammars of
-    `docs/syntax.md`, which becomes normative; what is accepted, and which traces a program may show; the
+    `docs/language/syntax.md`, which becomes normative; what is accepted, and which traces a program may show; the
     line protocol, JSON and TSV as written and read; the exit statuses; limits that only rise; the
     published names and answers of the library. Not promised: the wording of messages, warnings and
     reports; the options of the commands other than `run <file>` with `--trace`, the layout of `query`, all that
@@ -1011,7 +1010,7 @@ At every change: README, CHANGELOG and the documents in `docs/` move with the co
 Claude Code skills for application developers (`.claude/skills/`) follow the language, the
 command line, the devices and the host interface, and their test keeps every program in
 them honest. From 0.2 on, each release adds an evaluation of the skills: an assistant that
-has only the skills must write the programs of that release (`docs/evaluations/`; 0.2's is
+has only the skills must write the programs of that release (`docs/verification/evaluations/`; 0.2's is
 the first). Speeds are published only from
 timed runs, with the machine and the date.
 

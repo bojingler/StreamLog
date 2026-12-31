@@ -1,4 +1,4 @@
-//! The kernels that every GPU device runs (`docs/device-abi.md`, *Kernels*).
+//! The kernels that every GPU device runs (`docs/implementation/device-contract.md`, *Kernels*).
 //!
 //! A kernel is run once for every index `g` of a grid. It reads a short array of
 //! parameters and some buffers and writes one or two buffers; every element it writes is

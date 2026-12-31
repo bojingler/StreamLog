@@ -1,6 +1,6 @@
 //! The host of a test: what the lines `% host-…:` of a program file say takes the place of the
 //! clock, the files, the arguments and the network of this machine, so that `streamlog test` can run
-//! a program that includes the module `host`, and every run finds the same (`docs/syntax.md`,
+//! a program that includes the module `host`, and every run finds the same (`docs/reference/testing.md`,
 //! *Tests*).
 //!
 //! Its **clock** stands still while the program can move, and goes to the next timer when everything

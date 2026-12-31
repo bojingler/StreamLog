@@ -49,7 +49,33 @@ cargo test --workspace
 - `unsafe` stays in the four crates that have it (`streamlog-devices`, `streamlog-memory`, `streamlog-signal`,
   `streamlog-web`).
 - A new behaviour has a test that fails without it, and the texts that describe it change with it: README, `docs/`, the skills
-  in `.claude/skills/`. [`docs/building.md`](docs/building.md) says more.
+  in `.claude/skills/` (*What moves with what*, below). [`docs/implementation/building.md`](docs/implementation/building.md) says more.
 - The records of the [compatibility corpus](corpus/README.md) are never edited. If one of them fails, the change is wrong.
+
+## What moves with what
+
+A page that no longer says what the program does is a mistake like any other. `cargo test -p streamlog --test documents --test skills` finds what a test can find: programs that no
+longer run, links that lead nowhere, commands, options, statuses, devices and built-ins that a page lacks or invents, a way of evaluation without an example, a rule that the
+specification doesn't have. What a sentence means, only a reader sees. So look at these pages when you change these sources:
+
+| You change | Look at |
+| --- | --- |
+| `crates/streamlog-syntax/src` | `docs/language/syntax.md`, `editors/vscode/syntaxes`, `.claude/skills/streamlog-programming/references/syntax.md` |
+| `crates/streamlog-syntax/lib` | `docs/reference/standard-library.md`, `.claude/skills/streamlog-programming/references/syntax.md` |
+| `crates/streamlog-core/src/builtin.rs` | `docs/reference/standard-library.md`, `.claude/skills/streamlog-programming/references/syntax.md` |
+| `crates/streamlog-check/src` | `docs/reference/diagnostics.md`, `.claude/skills/streamlog-programming/references/rejections.md` |
+| `crates/streamlog-psi/src` | `docs/reference/testing.md`, `docs/verification/README.md` |
+| `crates/streamlog-pim/src` | `docs/reference/cli.md`, `docs/language/README.md`, `docs/verification/README.md` |
+| `crates/streamlog-delta/src` | `docs/performance/choosing-a-form.md`, `docs/reference/queries.md`, `docs/implementation/device-contract.md`, `.claude/skills/streamlog-bulk-queries/SKILL.md` |
+| `crates/streamlog-devices/src` | `docs/implementation/device-contract.md`, `docs/guides/running.md`, `.claude/skills/streamlog-bulk-queries/SKILL.md` |
+| `crates/streamlog-host/src` | `docs/integrations/rust.md`, `docs/reference/host-protocol.md`, `crates/streamlog-host/README.md`, `.claude/skills/streamlog-embedding/SKILL.md` |
+| `crates/streamlog/src` | `docs/reference/cli.md`, `docs/reference/queries.md`, `docs/reference/testing.md`, `docs/reference/files.md`, `.claude/skills/streamlog-run-and-test/SKILL.md` |
+| `crates/streamlog/src/mcp` | `docs/integrations/workspace-server.md`, `docs/integrations/claude-code.md`, `.claude/skills/streamlog-run-and-test/SKILL.md` |
+| `crates/streamlog-web/src` | `docs/integrations/browser.md`, `web/index.html` |
+| `proofs/StreamLog` | `proofs/README.md`, `docs/verification/README.md` |
+| `conformance` | `conformance/README.md`, `docs/verification/README.md` |
+| `.github/workflows` | `docs/implementation/building.md` |
+
+`README.md`, `docs/README.md` and `CHANGELOG.md` belong to every change that somebody can notice.
 
 Your contribution comes under the license of the project, [MIT](LICENSE).

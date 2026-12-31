@@ -1,4 +1,4 @@
-//! Record and replay (W4; `docs/syntax.md`, *Record and replay*): `streamlog run --record
+//! Record and replay (W4; `docs/reference/cli.md`, *Record and replay*): `streamlog run --record
 //! <file>` writes what the parallel runtime did, and `streamlog replay <program> <file>`
 //! runs the reference machine along it and checks that the run is one of its executions.
 //!

@@ -1,5 +1,5 @@
 //! `streamlog mcp`: StreamLog as a workspace for an assistant, served over the Model
-//! Context Protocol on standard input and output (docs/syntax.md, *The workspace server*;
+//! Context Protocol on standard input and output (docs/integrations/workspace-server.md, *The workspace server*;
 //! ROADMAP, *Decided*, item 32).
 //!
 //! The files of one directory are the source: every call reads them afresh, and `define`

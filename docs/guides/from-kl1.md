@@ -84,8 +84,7 @@ main :- new R : fut(int), spawn square(7, R!), wait(R, V), out ! V.
 ```
 
 `R!` is the capability to bind `R`. Passing it to `square` moves it: the initial process
-cannot bind `R` any more, and the checker refuses a program that binds a future twice or
-never. A task that fails while it owns a capability poisons the future: a task that waits
+cannot bind `R` any more, and the checker refuses a program that could bind a future twice, or a clause that ends without binding it or passing it on. A task that fails while it owns a capability poisons the future: a task that waits
 on it fails in turn, with `err(poisoned(fail))`, instead of waiting for ever.
 
 ## A shoen: a group of tasks
@@ -165,7 +164,7 @@ main :- once (digit(X), digit(Y), X + Y == 15, X * Y == 56), out ! X, out ! Y.
 
 ## Where to go next
 
-- `docs/syntax.md`, *KL1-flavoured syntax*, for the whole grammar and how it maps to the
+- `docs/language/syntax.md`, *KL1-flavoured syntax*, for the whole grammar and how it maps to the
   core language of the specification.
 - `examples/` for the classics of the line in StreamLog: the sieve as a chain of filter
   tasks, Hamming's problem from three streams, a bank account as a server, a ring and a

@@ -1,4 +1,4 @@
-//! TCP for the module `host` (`lib/host.kl1`; `docs/syntax.md`, *TCP*): listeners and
+//! TCP for the module `host` (`lib/host.kl1`; `docs/reference/host-protocol.md`, *TCP*): listeners and
 //! connections, with the standard library alone. It has no way to wait for many sockets at
 //! once, so every connection has a thread that reads and one that writes, and every listener
 //! one that accepts. They bring [`News`] to the run (`super::arrivals`), and nothing here

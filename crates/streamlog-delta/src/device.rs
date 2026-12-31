@@ -1,4 +1,4 @@
-//! The device contract (`docs/device-abi.md`): buffers of unsigned 32-bit integers and the
+//! The device contract (`docs/implementation/device-contract.md`): buffers of unsigned 32-bit integers and the
 //! relational primitives over them, and the `cpu` device, which implements each primitive
 //! in the plainest way and is the oracle for every other device.
 //!

@@ -36,7 +36,7 @@ fn run(code: &Arc<Code>, workers: usize) -> Vec<Term> {
 }
 
 /// `down(n, y)` builds a list of `n` elements the way an output pattern in a clause head
-/// is expanded (`docs/syntax.md`, *Patterns and clause sets*): the equation of the output
+/// is expanded (`docs/language/syntax.md`, *Patterns and clause sets*): the equation of the output
 /// stands at the front of the body and again at its end, where it unifies the term the
 /// first one bound with itself. Until 0.1.30 that second unification walked the whole list
 /// built below it, so a list of `n` elements cost a square of `n` (on the Linux machine

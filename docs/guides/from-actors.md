@@ -3,9 +3,8 @@
 An Erlang process, an Akka actor or a Go goroutine with its channels: StreamLog has the
 same parts, tasks that share nothing and talk by messages, and makes three things explicit.
 A mailbox is a **channel**: a value of its own, with a type and a capacity, that a task
-creates and passes on. A one-shot answer is a **future** with exactly one writer. And when
-the tasks that are left all wait for each other, the run ends and reports the **deadlock**
-instead of hanging.
+creates and passes on. A one-shot answer is a **future** with exactly one writer. And when no task at all can move any more, the run ends and reports the **deadlock**
+instead of hanging. (Tasks that are stuck while others go on are not reported.)
 
 The programs below are in the KL1-flavoured syntax and complete. The repository's test
 suite runs each on both machines and holds it to its `% events:` line, which lists what
@@ -28,7 +27,7 @@ every run shows.
 | `exit(Pid, kill)` | none: send a message that makes the task end | `examples/kv-server.kl1` puts a task beside each worker that fails when told to, and takes the group with it |
 | A supervisor | `group W! p(…)`: the call and the tasks it creates; `wait(W, O)` gives `std::done` or `std::failed(E)` | A failure in the group removes its other members and nothing outside. What to do then, restarting included, the supervisor says itself |
 | Links and monitors between single tasks | none | A task that fails is removed; futures it owned and streams it could still write to report the failure. More is a theme for after 1.0 |
-| Files, sockets, the clock | the library module `host`, each granted on the command line | |
+| Files, sockets, the clock | the library module `host`; files and sockets only as far as the command line grants them | |
 | Distribution across nodes | none; TCP connects programs, in text | Several machines are planned after 1.0 |
 | Shared state | none | Messages are ground values; a channel may be sent, as a value |
 
@@ -72,8 +71,8 @@ user(S) :- new A : fut(int), S ! (add(5) ; A!), new B : fut(int), S ! (add(3) ; 
 main :- new In : ch(req ; prom(int), 4), spawn counter(In⁻, 0), user(In⁺).
 ```
 
-The checker sees to it that every request is answered: a clause of `serve` that forgot
-`Answer` would be refused. If the server failed, `wait(C, V)` would fail in turn, with
+The checker sees to it that no clause forgets a request: one of `serve` without `Answer`
+would be refused. (A server that never comes to its answer, since it loops or waits, it does not find.) If the server failed, `wait(C, V)` would fail in turn, with
 `err(poisoned(fail))`.
 
 ## Fan out, fan in

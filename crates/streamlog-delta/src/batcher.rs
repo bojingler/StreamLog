@@ -60,7 +60,7 @@ struct State<T> {
 struct Inner<T> {
     engine: Arc<dyn Engine>,
     /// Evaluates a batch that the engine failed on. A device failure never changes a
-    /// result and never fails a task (`docs/device-abi.md`).
+    /// result and never fails a task (`docs/implementation/device-contract.md`).
     fallback: Option<Arc<dyn Engine>>,
     policy: Policy,
     log: Option<SharedLog>,

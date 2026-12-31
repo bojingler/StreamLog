@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds `web/streamlog.wasm`, the front end, the checker and the reference machine for the
-# page in this directory (docs/running.md, "In the browser"). Needs the Rust target
+# page in this directory (docs/guides/running.md, "In the browser"). Needs the Rust target
 # wasm32-unknown-unknown: `rustup target add wasm32-unknown-unknown`.
 set -e
 cd "$(dirname "$0")/.."

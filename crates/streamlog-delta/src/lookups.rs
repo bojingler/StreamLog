@@ -1,4 +1,4 @@
-//! Recursions by indices and a set of the rows that are held (`docs/device-abi.md`, *Recursions of any form*).
+//! Recursions by indices and a set of the rows that are held (`docs/implementation/device-contract.md`, *Recursions of any form*).
 //!
 //! A join of two relations gives every row that a rule derives, and most of them are there already: a points-to analysis derives each row some
 //! hundred times. Here no derived row is kept that is not new. The last round's rows of one atom are gone through, the other atoms are looked up by

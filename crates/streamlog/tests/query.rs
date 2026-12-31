@@ -1,4 +1,4 @@
-//! `streamlog query` (docs/syntax.md, *Queries*): the answers of a query on the command line,
+//! `streamlog query` (docs/reference/queries.md, *Queries*): the answers of a query on the command line,
 //! the prompt with `;`, and the statuses.
 
 use std::io::Write;

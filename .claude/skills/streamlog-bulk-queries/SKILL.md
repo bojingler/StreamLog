@@ -5,6 +5,9 @@ description: Choose between once, if, all, tabled all and @gpu all in StreamLog,
 
 # Bulk queries in StreamLog
 
+**Read [references/choosing-a-form.md](references/choosing-a-form.md) before you write a recursion or a join over more than a few thousand rows**, and whenever a bulk query is slow or takes
+much memory: the answers are the same in every form, but the time and the memory can differ a hundredfold.
+
 ## Pick the query form
 
 | Form | Evaluates | Terminates | Needs |
@@ -28,8 +31,11 @@ deliberately:
   inputs other than relations (`+set(ρ)`) → `all`, `once` or `if`. Negated calls, aggregates
   and arithmetic outside recursion are fine under `tabled all` and `@gpu all` (*GPU
   eligibility*, below). Keep the search trees of `all` finite. `streamlog run` lets workers that have no task
-  of their own search parts of a large `all` at the same time; the set is the same, so a
-  program needs no change for it. `once` and `if` stay on one worker.
+  of their own search parts of a large `all`, `once` or `if` at the same time. A program needs no change
+  for it: `all` gives the same set, and `once` and `if` still take the first answer of the depth-first order.
+- **A set as an argument (`+set(ρ)`) → `@gpu all`, also for a single query.** Only `@gpu all` computes such a relation on a device, computes just what a
+  constant in the query asks for, and corrects the last result when the set has changed a little. `tabled all` gives the same answer, but computes the whole relation
+  on one thread of the CPU for each new set: twelve questions about a set of 400 links took it 0.9 s, and `@gpu all` less than 0.01 s.
 
 ## GPU eligibility
 
@@ -50,10 +56,10 @@ device run all of it. *Flat* predicates may also have
 - **relation parameters**: inputs of type `+set(ρ)` for a row type `ρ`, which is a base type or
   a data type whose constructors take nothing but base types and plain constants, such as
   `pair(string, string)` or `data rule = allow(int, int)`. A clause may read one only with
-  `member`, whose first argument may be a pattern of the row (`member(pair(X, Y), E)`, in
-  recursive clauses too), or pass it on to another call;
-- arithmetic and the other computing built-ins, negated calls and aggregates, with values
-  computed only outside recursion.
+  `member`, or pass it on to another call. If `ρ` is a data type with arguments, the first argument of `member` must be a
+  pattern of the row, `member(pair(X, _), E)`, and not a variable for the whole row, `member(P, E)`; it may stand in recursive clauses;
+- negated calls, of predicates outside the recursion, also in recursive clauses;
+- arithmetic, the other computing built-ins and aggregates, in predicates that are not recursive.
 
 `streamlog check` judges programs by the wider rule, and both machines evaluate `tabled
 all` over such a predicate: `streamlog run` computes its extension when the query first
@@ -67,12 +73,10 @@ CPU when the program is loaded and read by the device as a table (`plan` shows e
 a predicate with relation parameters is computed when a batch first passes its sets, on the
 device that the run names (`cores` without `--device`), and kept, so many requests at the
 same sets share one computation. On a device, integers hold 32 bits: a count, a sum or a result
-outside −2³¹ … 2³¹ − 2 sends the computation to the CPU, with the same result. `explain` takes them all except relation parameters, showing a negated call as `¬p(a)`, `no
-row of p`, and an aggregate with its value and the rows it ranges over; a set written in its
-query is refused (`the relation argument … is not a relation parameter of the clause`). To
-explain an answer over a set that a task holds, put its facts into a table for the question;
-`streamlog query` takes the set as it is. `plan` shows only what
-is evaluated at load: a query over relation parameters has no plan. Under `all`,
+outside −2³¹ … 2³¹ − 2 sends the computation to the CPU, with the same result. `explain` takes them all, showing a negated call as `¬p(a)`, `no
+row of p`, and an aggregate with its value and the rows it ranges over; a relation argument is written in
+the query as a set, `'reach({pair(1,2), pair(2,3)}, 1, Y)'`, there as in `streamlog query`. `plan` shows only what
+is evaluated at load: it refuses a query over relation parameters. Under `all`,
 `once` and `if` the same predicates, negated calls and aggregates included, run on both
 machines.
 
@@ -90,11 +94,10 @@ The query of a `tabled all` or `@gpu all` may filter too:
 (`main_all1`; `streamlog fmt <file> --expand` shows it), whose parameters are all
 outputs where that works, so it is eligible when `path` is: the bound `x` selects the
 rows. `+`, `-` and `*` on values bound before the form are computed before it and are
-fine (`path(n + 1, y)`); `/`, `div` and `mod` in the query make the generated predicate
-call a built-in with an output, which v0.12's wider fragment allows outside recursion, and
-a generated predicate is never recursive: `tabled all` and `@gpu all` run it on both
-machines and every device (`all(Y : path(X, Y), Y mod 2 == 0)` computes `Y mod 2` per row
-on the device).
+fine (`path(n + 1, y)`). `/`, `div` and `mod` are fine on the rows themselves: `all(Y : path(X, Y), Y mod 2 == 0)` computes
+`Y mod 2` for each row, on the device. On a value of the task they are refused, since the value would become an input of the generated predicate:
+compute it before, `once int::div(X, 2, H), D = @gpu all(Y : path(H, Y))`. A test of a row against a value of the task, `Y > N`, is refused for the same
+reason; hand the value over as a relation with one row.
 
 Only the fragment reachable from `p` matters; constructors elsewhere in the program are
 fine. The checker says which condition failed:
@@ -124,33 +127,22 @@ How to restructure:
   recursive component, `fpts, pts`).
 - **A row you did not expect** → `streamlog explain prog.sl 'path(a, Y)'` prints, for each
   answer, the shortest derivation: which clause, which rows (with file and line).
-- **Slow or large evaluations** → `streamlog plan prog.sl 'path(a, Y)' [--device d]` shows
+- **Slow or large evaluations** → first [choosing-a-form.md](references/choosing-a-form.md): which form to write for which question, with an example for
+  each way in which the engine evaluates. `streamlog plan prog.sl 'path(a, Y)' [--device d]` shows
   the components, each rule's steps (scan, join on which variables, selections, tests) and
   the rows and time of every round; `run --bulk-report` prints the same for the evaluation
   at load on standard error. Atoms are evaluated in the order written: put the most
   selective atom first, and the atom on the recursive predicate after the table that
-  binds its join variable. A closure of a binary relation with 64 to 65,536
-  constants goes over from joins to products of bit matrices as soon as it derives many
-  pairs: the plan says `dense, n = …`, after which round, and the device of the products. Keep such a
-  recursion in that form (`p(x, z) :- p(x, y), e(y, z)`, its mirror, `p(x, z) :-
-  p(x, y), p(y, z)`, or `p(x, z) :- e(x, u), p(u, v), f(v, z)`) if you want it to qualify. In place of `e(y, z)` one atom with constants, more
-  columns and tests on its own variables does as well (`road(y, open, w, z), w \== toll`), and the clause may ask that the
-  two ends differ (`x \== z`). Two atoms on one side don't fit the matrices, but they do make a chain (next point); any other test
-  that compares variables of two atoms keeps the joins.
-  The answers are the same either way, and the columns may be constants of a data type,
-  strings or integers. With any number of constants, millions among them, a recursion is fast if every recursive clause passes the
-  same argument on (`p(x, z) :- p(x, y), e(y, z)` keeps `x`, its mirror `z`): it is evaluated for each value of that
-  argument by itself, and the plan says `for each value`. So write a closure of a large relation in one of
-  these two forms, not as `p(x, y), p(y, z)`. Several predicates that call each other, as in a points-to analysis, are fast if they have two
-  arguments and each recursive clause is a chain, whose atoms lead from the first argument of the head to the second by one variable each
-  (`va(x, y) :- vf(z, x), ma(z, w), vf(w, y)`): the plan says `row by row` then, and there is no join. Other recursions go `by indices` from
-  `1.0.0-beta.18` on, if their predicates have up to four arguments and no recursive clause has an aggregate or computes a value. Clauses without recursion do since
-  `1.0.0-beta.19`, if they derive most rows many times. Before, and for those still, every way to a row takes memory for the time of a round: ten gigabytes for two million rows happen. On a Mac with Apple silicon, `--device ane` puts
-  those products on the Neural Engine (Core ML), everything else on `cores`. It pays to keep the
-  form: on an M4 Max the closure of a ring of 4,096 constants, 17 million pairs, took 0.05 s with the
-  products and 13 s with joins. Where a GPU pays
-  depends on the machine and the relation; `xpu` finds out by itself, product by product
-  (`streamlog bench --dense 1024,4096` measures your machine).
+  binds its join variable. The engine has several ways to go through a recursion, takes
+  one by itself, and the plan names it: `dense` (bit matrices), `for each value`, `row by row`, `by indices`, or nothing, which means joins. Joins hold every *way* to a row in memory for a round, also if the row is there already, so
+  a relation of two million rows can need ten gigabytes; the others need memory for the rows only. What you write decides which of them are open to it:
+  - a closure that passes one argument on, `p(x, z) :- p(x, y), e(y, z)` or its mirror, and not `p(x, y), p(y, z)`, over a large relation;
+  - for relations that need each other, as in a points-to analysis, predicates with two arguments whose recursive clauses are chains;
+  - otherwise at most four arguments, and no aggregate or computed value in a recursive clause.
+
+  With fewer than 64 constants everything is done by joins, and it is fast enough. Where the joins find what is new quickly, the engine stays with them, and the plan shows only their steps. The page has the conditions, the versions and
+  an example for each. On a Mac with Apple silicon, `--device ane` puts the products of bit matrices on the Neural Engine (Core ML), everything else on `cores`. Where a GPU pays depends on the machine and the relation; `xpu` finds out by
+  itself, product by product (`streamlog bench --dense 1024,4096` measures your machine).
 - **Data that lives in files** → read the table from the file: `table edge : −node × −node
   from "edges.tsv"` (`.tsv`, `.json`, `.jsonl`; UTF-8 unless a byte order mark or
   `encoding "…"` says otherwise). The rows are read at load time and the table stays
@@ -199,7 +191,7 @@ main :- service({}).
 
 The extension of `link` is computed for each set when a query first passes it, on the
 device of the run (`cores` without `--device`), joins and the dense plan included. A query that names a constant, as `link(E, X, Y)`
-does with `X` known, needs few of its rows, and mostly only these are computed: write the constant into the query, and do not
+does with `X` known, needs few of its rows, and `@gpu all` computes only these if the set has 128 elements or more for each constant asked for (below that, the whole is as fast): write the constant into the query, and do not
 filter the set afterwards. That holds if every recursive clause passes the argument on as it is, or passes all *other* arguments on
 and reads them nowhere else, as `link` does. It holds for a predicate that calls the recursive one too, constant or not, if another
 atom of the same clause says which values it reads: `exposed(P, X) :- reach(P, X, Y), sensitive(P, Y)` computes what leads to a sensitive node, not
@@ -255,9 +247,7 @@ and the test suites check that. So there is nothing to check in a program's outp
 requests answered in one batch print exactly what they print one at a time. To see the
 batches, `run --batches` lists them at the end: each batch's device, its requests by
 predicate, and why it was formed (`when full`, `after the timeout`, `when the workers were
-idle`); use it to tune `--batch` and `--flush`. The test mode of the runtime (`streamlog_pim`, not promised) keeps
-the *batch record* of the specification, which names each request (`record` in `Config`,
-streamlog-embedding). `run --bulk-report` reports the evaluation of `ext(p)` at load, not
+idle`); use it to tune `--batch` and `--flush`. `run --bulk-report` reports the evaluation of `ext(p)` at load, not
 the batches.
 
 `streamlog devices` lists the devices and whether this machine has them:

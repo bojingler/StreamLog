@@ -1,4 +1,4 @@
-//! Queries asked of a program (`streamlog query`; docs/syntax.md, *Queries*).
+//! Queries asked of a program (`streamlog query`; docs/reference/queries.md, *Queries*).
 //!
 //! A query is a condition, as after `once`: atoms separated by `,` in the KL1-flavoured
 //! syntax and by `.` in the formal one, in the syntax of the program's root file. Its

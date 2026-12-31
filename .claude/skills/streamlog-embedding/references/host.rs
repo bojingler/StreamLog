@@ -16,7 +16,8 @@ loop(N) :- inp ? X, out ! X + N, loop(N + 1).
 main :- loop(0).
 ";
 
-/// Runs the program with these inputs; the status is that of `streamlog run`.
+/// Runs the program with these inputs. The status is that of `streamlog run`, but for one: here the end of the inputs is
+/// a success, and `streamlog run` gives 4.
 fn run(program: &Program, inputs: &[i64]) -> Result<u8, Error> {
     let mut options = Options::new();
     // Optional: the device that computes bulk queries, instead of the cores of the CPU.
@@ -51,7 +52,8 @@ fn run(program: &Program, inputs: &[i64]) -> Result<u8, Error> {
             Event::Stopped(Stop::Asked) => return Ok(0),
             Event::Stopped(why) => {
                 eprintln!("{why:?}");
-                return Ok(5);
+                // A limit is 5; a fault of StreamLog itself is 70.
+                return Ok(if matches!(why, Stop::Limit(_)) { 5 } else { 70 });
             }
             // `Event` may get further cases: whoever lists them needs one for the rest.
             other => eprintln!("{other:?}"),

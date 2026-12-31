@@ -1,4 +1,4 @@
-//! Printing in the formal concrete syntax (docs/syntax.md), in Unicode or ASCII spelling.
+//! Printing in the formal concrete syntax (docs/language/syntax.md), in Unicode or ASCII spelling.
 
 use crate::ids::{Name, Symbol, Var};
 use crate::notation::{self, Cmp};
@@ -71,7 +71,7 @@ impl Printer {
             });
             return format!("v{}", n + 1);
         }
-        // The anonymous variable (docs/syntax.md): `_` in a program as written, where each
+        // The anonymous variable (docs/language/syntax.md): `_` in a program as written, where each
         // occurrence is a variable of its own and its binder is not written; elsewhere a
         // name of its own, so that the binder and the occurrences can be told apart.
         let anonymous;
@@ -82,7 +82,7 @@ impl Printer {
             anonymous = Symbol::new(&format!("_{id}"));
             &anonymous
         } else if let Some(generated) = base.as_str().strip_prefix('#') {
-            // A parameter the front end generated for a pattern (docs/syntax.md, *Patterns*).
+            // A parameter the front end generated for a pattern (docs/language/syntax.md, *Patterns*).
             anonymous = Symbol::new(generated);
             &anonymous
         } else {
@@ -483,7 +483,7 @@ impl Printer {
     }
 
     /// A clause as its source wrote it: its patterns, the binders of its variables that the
-    /// head does not bind, its guard and its body (docs/syntax.md, *Patterns* and *Clause
+    /// head does not bind, its guard and its body (docs/language/syntax.md, *Patterns* and *Clause
     /// sets*).
     pub fn written(&mut self, sym: &Symbol, w: &WrittenClause) -> String {
         let head: Vec<String> = w.head.iter().map(|t| self.term(t)).collect();
@@ -514,13 +514,13 @@ impl Printer {
     }
 }
 
-/// The name of every anonymous variable `_` (docs/syntax.md, *The anonymous variable*).
+/// The name of every anonymous variable `_` (docs/language/syntax.md, *The anonymous variable*).
 pub const ANONYMOUS: &str = "_";
 
 /// A string as it is written in a program and in a value, in both syntaxes: between double
 /// quotes, with `\\`, `\"`, `\n`, `\t` and `\r`, and with `\u{…}` for the other control characters,
 /// the separators U+2028 and U+2029 and the mark U+FEFF. Every other character stands for
-/// itself. The set is fixed (`docs/syntax.md`, *Lexical rules*), and the lexer reads all of it
+/// itself. The set is fixed (`docs/language/syntax.md`, *Lexical rules*), and the lexer reads all of it
 /// back. (Until 0.4.14 this was Rust's `{:?}`, whose set grows with Unicode and which the lexer
 /// did not read.)
 pub fn quoted(s: &str) -> String {
@@ -548,7 +548,7 @@ fn quote_into(s: &str, out: &mut String) {
 }
 
 /// A type parameter as written: `α` and `⋄α` for a Greek name, `'a` and `''a` otherwise
-/// (docs/syntax.md).
+/// (docs/language/syntax.md).
 pub fn param_to_string(a: &Symbol, nf: bool) -> String {
     let greek = a.as_str().chars().next().is_some_and(|c| ('α'..='ω').contains(&c));
     match (greek, nf) {
@@ -584,7 +584,7 @@ fn print_program(prog: &Program, style: Style, lists: bool, canonical: bool) -> 
     let mut out = String::new();
     let pr = Printer::new(style);
     // As written, a program read from several files is its root file: its include lines,
-    // and what it declares itself (docs/syntax.md, *Included files*).
+    // and what it declares itself (docs/language/syntax.md, *Included files*).
     let own = |sym: &Symbol| !lists || !prog.sources.included.contains_key(sym);
     // As written, with the root file's comments, each before its item (C27).
     let comments = |place: &str| if lists { prog.sources.comments_at(place) } else { String::new() };

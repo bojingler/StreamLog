@@ -1,5 +1,5 @@
 //! Every error of a program's text and names is told at once, and none that is the mere consequence
-//! of another (docs/syntax.md, *Diagnostics*).
+//! of another (docs/reference/diagnostics.md, *Diagnostics*).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

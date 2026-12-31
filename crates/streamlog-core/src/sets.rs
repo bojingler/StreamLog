@@ -26,7 +26,7 @@ use std::cmp::Ordering;
 use std::sync::{Arc, Weak};
 
 /// Up to so many elements a set stays in one piece when it is changed. With `--cfg small_pieces` nearly every set that a program
-/// changes is cut: so the whole suite looks at sets in pieces (`docs/building.md`).
+/// changes is cut: so the whole suite looks at sets in pieces (`docs/implementation/building.md`).
 const WHOLE: usize = if cfg!(small_pieces) { 8 } else { 512 };
 
 /// How many elements the pieces have into which a set is cut. A piece grows to twice as many before it is cut again.

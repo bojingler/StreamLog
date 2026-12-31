@@ -39,7 +39,7 @@ fn patterns(grammar: &Json) -> String {
     all
 }
 
-/// The words of the concrete syntax that a reader must tell apart (docs/syntax.md).
+/// The words of the concrete syntax that a reader must tell apart (docs/language/syntax.md).
 const KEYWORDS: &[&str] = &[
     "data", "ext", "Ext", "pred", "table", "proc", "include", "rows", "row", "if", "then", "else", "once",
     "all", "tabled", "spawn", "wait", "new", "exists", "true", "main", "P0", "P₀", "@gpu", "ν", "∃", "div",

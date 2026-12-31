@@ -29,7 +29,7 @@ runs on both machines.
 ## File formats
 
 Programs are written in the formal syntax (`.sl`) or the KL1-flavoured syntax (`.kl1`);
-see [`docs/syntax.md`](../docs/syntax.md). Directives are comment lines of the form
+see [`docs/language/syntax.md`](../docs/language/syntax.md). Directives are comment lines of the form
 `% key: value`.
 
 **Case tables** (`cases.txt`) have one case per line: `name | what it tests | initial
@@ -98,7 +98,7 @@ show starvation only when a runtime has one worker; with more workers they pass 
 ## The notation cases
 
 Operator and list notation is concrete syntax, which the checker expands into calls of the
-built-ins before anything runs ([`docs/syntax.md`](../docs/syntax.md), *Operators and
+built-ins before anything runs ([`docs/language/syntax.md`](../docs/language/syntax.md), *Operators and
 lists*); so are patterns and clause sets, which the front end translates into equations and
 chains of `if` (*Patterns and clause sets*), and included files, which it puts together
 into one program (*Included files*). The cases of §5 are written without it and test no front end, so `notation/` adds

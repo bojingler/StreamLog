@@ -1,4 +1,4 @@
-//! TCP through the module `host` (`docs/syntax.md`, *TCP*), on real sockets of this machine's
+//! TCP through the module `host` (`docs/reference/host-protocol.md`, *TCP*), on real sockets of this machine's
 //! loopback interface: programs that listen, with clients of the test, and one that is both
 //! sides. The parts that need no socket (lines, characters, addresses) have their tests in
 //! `src/net.rs`.

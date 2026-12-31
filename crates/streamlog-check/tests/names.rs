@@ -1,5 +1,5 @@
 //! The names a program can give, and the places it leaves free (§1.1, *What a later version may
-//! take*; docs/syntax.md, *Restrictions of the concrete syntax*).
+//! take*; docs/language/syntax.md, *Restrictions of the concrete syntax*).
 
 use streamlog_check::check_program;
 use streamlog_core::{Program, Style, program_to_string};

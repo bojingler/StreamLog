@@ -298,7 +298,7 @@ pub fn ending(trace: &[Label]) -> Ending {
     }
 }
 
-/// The exit status of a run that showed this whole trace (docs/syntax.md, *Exit statuses*).
+/// The exit status of a run that showed this whole trace (docs/reference/cli.md, *Exit statuses*).
 pub fn status(trace: &[Label]) -> i32 {
     let errors = i32::from(trace.iter().any(|l| matches!(l, Label::Err(_))));
     match ending(trace) {
@@ -321,7 +321,7 @@ pub fn most_events(record: &Record) -> usize {
 /// Holds the reference machine to a record.
 ///
 /// If every run was recorded, the traces must be the same set: a new one is a new meaning, and one
-/// that is gone was promised (docs/syntax.md, *What Beta promises*). Otherwise every recorded
+/// that is gone was promised (docs/reference/compatibility.md, *What Beta promises*). Otherwise every recorded
 /// trace must still be one of the program's.
 pub fn judge_reference(record: &Record, subject: &Subject, bounds: &Bounds) -> Result<(), String> {
     match &record.traces {

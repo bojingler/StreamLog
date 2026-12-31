@@ -3,7 +3,7 @@
 //! The one written form of a list is its constructor term, `cons(1,cons(2,nil))` (§1.2), which
 //! nests as deep as the list is long. So a value is read in a loop with the parts that are open on
 //! a stack of its own, and what a run has written can be read back whatever its length. The grammar is that of
-//! `docs/syntax.md`, *Values*.
+//! `docs/reference/host-protocol.md`, *Values*.
 
 use crate::lexer::{Diag, Pos, Tok, lex};
 use crate::lower::{lower_value, rational};

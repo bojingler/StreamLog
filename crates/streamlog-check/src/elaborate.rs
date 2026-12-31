@@ -1,4 +1,4 @@
-//! The elaboration of operator notation (docs/syntax.md, *Operators and lists*). A program
+//! The elaboration of operator notation (docs/language/syntax.md, *Operators and lists*). A program
 //! as written with arithmetic, comparisons, sequences of atoms in query positions and list
 //! notation becomes the program of §1, with calls of the built-ins of §1.8, as Appendix C
 //! of the specification describes and as decided for 0.2.

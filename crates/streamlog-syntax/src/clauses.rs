@@ -1,4 +1,4 @@
-//! Patterns in clause heads and clause sets of procedures (docs/syntax.md, *Patterns* and
+//! Patterns in clause heads and clause sets of procedures (docs/language/syntax.md, *Patterns* and
 //! *Clause sets*; specification v0.11, Appendix C). A translation into the clauses of §1.6,
 //! after `_` is renamed apart (`crate::anon`) and before the implicit variables of the
 //! KL1-flavoured syntax are bound (`crate::kl1::close_all`):
@@ -105,7 +105,7 @@ impl Env {
     }
 
     /// Whether an identifier in a term is a variable: in the KL1-flavoured syntax by its
-    /// spelling, in the formal syntax when it names nothing declared (docs/syntax.md, *How
+    /// spelling, in the formal syntax when it names nothing declared (docs/language/syntax.md, *How
     /// identifiers are resolved*).
     fn is_var(&self, name: &str) -> bool {
         if self.kl1 { is_variable(name) } else { !self.globals.contains(name) && !is_builtin_symbol(name) }
@@ -152,7 +152,7 @@ impl Env {
                     return Err(Diag::at(
                         *pos,
                         format!(
-                            "a set in a pattern is a value and has no variables (here `{v}`): a set with variables has no canonical order to match against; write a variable and take the set apart in the body (docs/syntax.md, *Patterns*)"
+                            "a set in a pattern is a value and has no variables (here `{v}`): a set with variables has no canonical order to match against; write a variable and take the set apart in the body (docs/language/syntax.md, *Patterns*)"
                         ),
                     ));
                 }
@@ -193,7 +193,7 @@ impl Env {
             self.vars(t, &mut vs);
             // A promise is linear: it occurs once in the head, wherever it stands (§1.6). So
             // does an output of a procedure, since a second occurrence would be a pattern
-            // there, and its body binds it (docs/syntax.md, *Clause sets*).
+            // there, and its body binds it (docs/language/syntax.md, *Clause sets*).
             for v in &vs {
                 if let Some((_, earlier)) = seen.iter().find(|(s, _)| s == v) {
                     let out = |s: &Slot| procedure && *s == Slot::Out;
@@ -216,7 +216,7 @@ impl Env {
                     return Err(Diag::at(
                         t.pos(),
                         format!(
-                            "a pattern stands only at a `+` value parameter of a procedure: parameter {n} of `{head}` is {what}, which the body binds; write a variable there (docs/syntax.md, *Clause sets*)"
+                            "a pattern stands only at a `+` value parameter of a procedure: parameter {n} of `{head}` is {what}, which the body binds; write a variable there (docs/language/syntax.md, *Clause sets*)"
                         ),
                     ));
                 }
@@ -441,7 +441,7 @@ impl Clause {
 /// item whether its body has an anonymous variable still to bind; it is kept in step with
 /// the items, and a translated clause has none left.
 /// The variables of a query asked of a program, in order of first occurrence
-/// (docs/syntax.md, *Queries*): in the KL1-flavoured syntax by their spelling, in the formal
+/// (docs/reference/queries.md, *Queries*): in the KL1-flavoured syntax by their spelling, in the formal
 /// syntax the identifiers that name nothing that `context` declares, as in a clause head.
 pub(crate) fn query_vars(context: &SProgram, cond: &SCond) -> Vec<String> {
     let env = Env::of(context);
@@ -562,7 +562,7 @@ fn stand_together(items: &[SItem], env: &Env) -> PResult<()> {
                         return Err(Diag::at(
                             *pos,
                             format!(
-                                "the clauses of `{head}` do not stand together: this one is apart from the one at line {}; they are tried in textual order, so a procedure's clauses stand one after another (docs/syntax.md, *Clause sets*)",
+                                "the clauses of `{head}` do not stand together: this one is apart from the one at line {}; they are tried in textual order, so a procedure's clauses stand one after another (docs/language/syntax.md, *Clause sets*)",
                                 earlier.line
                             ),
                         ));
@@ -606,7 +606,7 @@ impl Env {
             return Err(Diag::at(
                 g.pos,
                 format!(
-                    "a clause of the pure predicate `{head}` has no guard: a pure goal has no `if`, and backtracking needs no commit, so write the test at the front of the body (docs/syntax.md, *Patterns*)"
+                    "a clause of the pure predicate `{head}` has no guard: a pure goal has no `if`, and backtracking needs no commit, so write the test at the front of the body (docs/language/syntax.md, *Patterns*)"
                 ),
             ));
         }
@@ -715,7 +715,7 @@ impl Env {
             return Err(Diag::at(
                 g.pos,
                 format!(
-                    "the last clause of `{head}` has a guard, so its clauses do not cover every value: a clause with a guard covers nothing; add a clause without one (docs/syntax.md, *Clause sets*)"
+                    "the last clause of `{head}` has a guard, so its clauses do not cover every value: a clause with a guard covers nothing; add a clause without one (docs/language/syntax.md, *Clause sets*)"
                 ),
             ));
         }
@@ -876,7 +876,7 @@ impl Env {
                 return Err(Diag::at(
                     set[j].pos,
                     format!(
-                        "clause {n} of `{head}` can never apply: {why}{hint} (docs/syntax.md, *Clause sets*)"
+                        "clause {n} of `{head}` can never apply: {why}{hint} (docs/language/syntax.md, *Clause sets*)"
                     ),
                 ));
             }
@@ -891,7 +891,7 @@ impl Env {
                 return Err(Diag::at(
                     set[0].pos,
                     format!(
-                        "the clauses of `{head}` do not cover every value: `{ty}` is an open type, which may get more cases later, so a clause with a variable in its place must take what the others leave, as in `{head}({})` (docs/syntax.md, *Clause sets*)",
+                        "the clauses of `{head}` do not cover every value: `{ty}` is an open type, which may get more cases later, so a clause with a variable in its place must take what the others leave, as in `{head}({})` (docs/language/syntax.md, *Clause sets*)",
                         call.join(", ")
                     ),
                 ));
@@ -905,7 +905,7 @@ impl Env {
             return Err(Diag::at(
                 set[0].pos,
                 format!(
-                    "the clauses of `{head}` do not cover every value: no clause applies to `{head}({})`{note}; add a clause for it (docs/syntax.md, *Clause sets*)",
+                    "the clauses of `{head}` do not cover every value: no clause applies to `{head}({})`{note}; add a clause for it (docs/language/syntax.md, *Clause sets*)",
                     call.join(", ")
                 ),
             ));

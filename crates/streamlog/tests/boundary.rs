@@ -1,4 +1,4 @@
-//! Values that cross the boundary of a program (docs/syntax.md, *Lexical rules*, *Host
+//! Values that cross the boundary of a program (docs/language/syntax.md, *Lexical rules*, *Host
 //! interface*, *Formats*): every string is written so that it is read back, no reply of the host
 //! is lost, long lists come in, and a line of input that is none ends nothing. Each case here lost
 //! something before 0.4.15.

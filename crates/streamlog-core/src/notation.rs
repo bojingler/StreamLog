@@ -1,7 +1,7 @@
 //! The reserved spellings of operator notation in a program *as written*. Operator notation is
 //! concrete syntax and not part of the specification (§6, item 15; Appendix C): a program as
 //! written may hold these forms, and the checker elaborates them into calls of built-ins
-//! before anything runs (`streamlog_check::elaborate`; docs/syntax.md, *Operators and
+//! before anything runs (`streamlog_check::elaborate`; docs/language/syntax.md, *Operators and
 //! lists*). No program can spell them, because no identifier starts with `#`.
 //!
 //! - An arithmetic expression is a [`Term::Ctor`] whose constructor is one of the

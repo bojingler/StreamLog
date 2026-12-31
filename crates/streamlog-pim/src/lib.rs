@@ -2,8 +2,8 @@
 //! specification §5.
 //!
 //! A program is compiled once ([`code`]) and run by a fixed number of worker threads ([`rt`]),
-//! each with a first-in first-out run queue of its own (`lanes`). Each task is a resumable
-//! interpreter state
+//! each with a run queue of its own, from which it takes the newest task (`lanes`). Each task is a
+//! resumable interpreter state
 //! with its own binding store ([`task`], [`store`]); pure queries run on a trail-based
 //! depth-first engine ([`engine`]); `tabled all` and `@gpu all` read `ext(p)`, computed
 //! once at load by semi-naive iteration ([`tabled`]). A predicate whose extension depends

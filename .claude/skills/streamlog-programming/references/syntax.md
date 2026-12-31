@@ -2,7 +2,7 @@
 
 Both syntaxes are read into the same core program, and all checking is done on the
 core. A file ending in `.kl1` is KL1-flavoured; any other file is formal. The reference is
-`docs/syntax.md` of the repository. The language is closed since `1.0.0-beta.1`: a program that is
+`docs/language/syntax.md` of the repository. The language is closed since `1.0.0-beta.1`: a program that is
 accepted keeps its meaning in every later version, and that document says what else is promised.
 
 ## Contents
@@ -163,8 +163,8 @@ Notes:
   - Cells by column type. Tab-separated: `int` a numeral (`-7`, any size) or a whole
     decimal (`12.0`), `rat` a numeral, `n/d` or a decimal (`12.50`, `1.5e3`), `string`
     the raw text with `\t`, `\n`, `\r`, `\\`, `\#` escapes, a data type the name of a constant
-    (`red`, `geo::north`). JSON: `int` a number whose value is whole, `rat` a number or a
-    string `"1/3"`, `string` a JSON string, a data type a JSON string naming a constant.
+    (`red`, `geo::north`). JSON: `int` a number whose value is whole, `rat` a number, a
+    string `"1/3"` or `{"rat": "1/3"}`, `string` a JSON string, a data type a JSON string naming a constant.
     Decimals are read exactly: `0.1` is 1/10, never a float; exponents within ±10000.
     No other column types.
   - Encoding: a byte order mark decides (UTF-8, UTF-16LE/BE, UTF-32LE/BE), else
@@ -397,7 +397,7 @@ Notation too: `streamlog fmt <file> --expand` shows the equations and `if`s it s
 - `include` is a reserved word.
 
 The library with its modes (`α` any type, `''a` a name-free one, compared in the order
-`≺`; the StreamLog repository's `docs/syntax.md`, *The standard library*, has every edge case). Every name carries its
+`≺`; the StreamLog repository's `docs/reference/standard-library.md`, *The standard library*, has every edge case). Every name carries its
 module's namespace, `listkit::append`. To see what a predicate answers, ask it in a file
 that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` prints
 `L = cons(1,cons(2,cons(3,nil)))`.
@@ -411,7 +411,8 @@ that includes its module: `streamlog query f.kl1 'numkit::numlist(1, 3, L)'` pri
 | `host` | the clock, timers, random numbers, arguments, environment variables and files, as procedures: next section |
 
 `*` marks the predicates that **enumerate**: one answer per solution, in order, so `once`
-takes the first and `all` collects them. The others have at most one answer, and every search ends.
+takes the first and `all` collects them. The others have at most one answer (`mapkit::get` if the map was made by the module: a
+set written by hand may have a key twice), and every search ends.
 
 **These names are all a program may use of a module it includes** (since 0.4.13). The module's own
 helpers and the constructors of `host::message` and `host::order` are refused (`is not a public name of

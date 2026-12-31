@@ -1,5 +1,5 @@
 //! Requests and answers: what a task at a bulk query asks of the engine, and what comes
-//! back (specification §3.6, R-GPU-ALL; `docs/device-abi.md`, *Requests*).
+//! back (specification §3.6, R-GPU-ALL; `docs/implementation/device-contract.md`, *Requests*).
 //!
 //! A request is read-only and is determined by the task's process while the task stands at
 //! the head of its query (§5.1, *Staging and commitment*, rule 1). It carries the query

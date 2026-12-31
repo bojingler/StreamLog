@@ -7,7 +7,7 @@ typed**, and the checker proves before a run that every output is ground where a
 ends. Many of Prolog's control constructs exist because that is not known.
 
 The programs below are in the KL1-flavoured syntax, the closer of the two to Prolog
-(`docs/syntax.md`). Each is complete, and the repository's test suite runs it on both
+(`docs/language/syntax.md`). Each is complete, and the repository's test suite runs it on both
 machines and holds it to its `% events:` line, which lists what every run shows.
 
 ## The short version
@@ -74,7 +74,7 @@ main :- once app([1, 2], [3], L), out ! L,
     S = all(halves(X, Y) : listkit::split(X, Y, [1, 2])), ways ! S.
 ```
 
-The heads take their arguments apart as Prolog heads do (`docs/syntax.md`, *Patterns*).
+The heads take their arguments apart as Prolog heads do (`docs/language/syntax.md`, *Patterns*).
 The events show lists as the built-in constructors `cons` and `nil` that `[1, 2, 3]`
 stands for.
 
@@ -143,7 +143,7 @@ aggregate (stratification). A test for difference needs no negation: `X \== Y`.
 
 - [First steps](first-steps.md) if you would rather see the language grow program by
   program, tasks and servers included.
-- `docs/syntax.md` for the whole language as written, and the skill
+- `docs/language/syntax.md` for the whole language as written, and the skill
   streamlog-programming for idioms and the checker's messages.
 - `streamlog query` to try a predicate on its own before building on it.
 - The other guides: [from KL1](from-kl1.md), [from actors](from-actors.md),

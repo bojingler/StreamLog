@@ -1080,7 +1080,7 @@ impl Store {
             }
             // The same term of the code read in the same frame: the same term, which unifies
             // with itself and binds nothing. Without this, the equation that repeats an output
-            // pattern at the end of a body (`docs/syntax.md`, *Patterns and clause sets*)
+            // pattern at the end of a body (`docs/language/syntax.md`, *Patterns and clause sets*)
             // walked the whole output built so far, and a list built by a recursive clause
             // cost a square of its length (the naive reverse a cube).
             (Seen::Code(i1, b1, _), Seen::Code(i2, b2, _)) if i1 == i2 && b1 == b2 => true,

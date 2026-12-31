@@ -1,4 +1,4 @@
-//! The warning about a named variable that occurs only once in its clause (docs/syntax.md,
+//! The warning about a named variable that occurs only once in its clause (docs/language/syntax.md,
 //! *The anonymous variable*). Such a variable is usually a slip: a misspelt variable, or, in
 //! the formal syntax, a misspelt constant in a clause head, which reads as a variable and
 //! matches everything. Names that start with `_` are exempt, and so is `_` itself.

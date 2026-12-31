@@ -478,7 +478,7 @@ pub fn check_program(prog: &Program) -> Result<(), Vec<CheckError>> {
     })
 }
 
-/// Elaborates the operator notation of a program (docs/syntax.md, *Operators and lists*) and
+/// Elaborates the operator notation of a program (docs/language/syntax.md, *Operators and lists*) and
 /// checks it, as [`check_program`] does. On success `prog` is the program of §1 that runs:
 /// expressions are calls of the built-ins of §1.8, comparisons are the tests `ord::…`, and
 /// a query of several atoms is a call of a generated predicate. The program as written is
@@ -510,7 +510,7 @@ fn elaborate_here(prog: &mut Program) -> Result<(), Vec<CheckError>> {
         elaborate::explain(errors, &generated)
     })?;
     let mut original = std::mem::replace(prog, Program::empty());
-    // Where the program comes from stays with it (docs/syntax.md, *Included files*).
+    // Where the program comes from stays with it (docs/language/syntax.md, *Included files*).
     runnable.sources = original.sources.clone();
     if let Some(annotated) = runnable.annotated.as_deref_mut() {
         annotated.sources = original.sources.clone();
@@ -527,7 +527,7 @@ fn elaborate_here(prog: &mut Program) -> Result<(), Vec<CheckError>> {
 
 /// The output parameters of a pure clause that the front end generated for patterns of its
 /// head, with the patterns: the equations at the front of the body that bind them
-/// (docs/syntax.md, *Patterns*).
+/// (docs/language/syntax.md, *Patterns*).
 fn output_patterns(params: &[Var], body: &Goal) -> BTreeMap<Var, Term> {
     let mut out = BTreeMap::new();
     let mut g = body;
@@ -940,7 +940,7 @@ fn check(prog: &Program, notation: bool) -> Result<Notes, Vec<CheckError>> {
         };
         match check_body(&clause.body) {
             // A clause set as written is a chain of `if`s here: say which clause the error
-            // is in, by checking each branch as a clause of its own (docs/syntax.md, *Clause
+            // is in, by checking each branch as a clause of its own (docs/language/syntax.md, *Clause
             // sets*).
             Err(msg) if prog.written_clauses.contains_key(q) => {
                 let k = prog.written_clauses[q].len();

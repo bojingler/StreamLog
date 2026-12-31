@@ -70,7 +70,7 @@ impl Printer {
             }
             format!("_{id}")
         } else if let Some(generated) = base.as_str().strip_prefix('#') {
-            // A parameter the front end generated for a pattern (docs/syntax.md, *Patterns*).
+            // A parameter the front end generated for a pattern (docs/language/syntax.md, *Patterns*).
             capitalised(&Symbol::new(generated))
         } else {
             capitalised(base)
@@ -252,7 +252,7 @@ impl Printer {
     }
 
     /// A clause as its source wrote it: its patterns, and its body with the guard and the
-    /// binders of the variables that neither the head nor the guard binds (docs/syntax.md,
+    /// binders of the variables that neither the head nor the guard binds (docs/language/syntax.md,
     /// *Patterns* and *Clause sets*).
     fn written(&mut self, w: &WrittenClause) -> (Vec<String>, String) {
         let params: Vec<String> = w.head.iter().map(|t| self.term(t)).collect();
@@ -394,7 +394,7 @@ fn conj_atoms(g: &Goal) -> usize {
 fn print_kl1(prog: &Program, lists: bool) -> Result<String, String> {
     let mut out = String::new();
     // As written, a program read from several files is its root file: its include lines,
-    // and what it declares itself (docs/syntax.md, *Included files*).
+    // and what it declares itself (docs/language/syntax.md, *Included files*).
     let own = |sym: &Symbol| !lists || !prog.sources.included.contains_key(sym);
     // The names that other files declare are not printed, but the root may use them: each
     // must be one this syntax can spell.

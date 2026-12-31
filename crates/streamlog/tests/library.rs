@@ -1,4 +1,4 @@
-//! The standard library (`lib/`, docs/syntax.md, *The standard library*): its modules held
+//! The standard library (`lib/`, docs/reference/standard-library.md, *The standard library*): its modules held
 //! to the tests in `lib/tests` on both machines, with the reference machine validating every
 //! state, and the command line on programs that include files.
 

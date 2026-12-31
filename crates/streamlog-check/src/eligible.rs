@@ -239,7 +239,7 @@ impl Clause<'_> {
                 // 1. Equations between simple terms.
                 Goal::Unify(a, b, rest) => {
                     if !self.simple(a) || !self.simple(b) {
-                        // The equation of a pattern in the head (docs/syntax.md, *Patterns*).
+                        // The equation of a pattern in the head (docs/language/syntax.md, *Patterns*).
                         if let Term::Var(y) = a {
                             if y.base.as_str().starts_with('#') {
                                 let mut p = streamlog_core::Printer::new(streamlog_core::Style::Unicode);

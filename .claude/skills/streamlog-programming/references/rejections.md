@@ -1,7 +1,7 @@
 # Why `streamlog check` rejects a program, and what to do
 
 A rejected program makes the tool exit with status 65. Parse errors are reported as
-`file:line:col: message`, type errors as `file: <where>: message (rule)`. `<where>` is
+`file:line:col: message`, type errors as `file:line:col: <where>: message (rule)`. `<where>` is
 `main`, `clause of q` for a procedure, `clause n of p` for a pure predicate, and
 `clause n of q` for a clause of a procedure's clause set. The rule in
 parentheses is the typing rule of the specification that failed (`send`, `bind`, `spawn`,
@@ -44,11 +44,11 @@ does not make `X` known to be ground. Unify with the ground term directly.
 | `the argument x of the negated call ¬item(x) is not known to be ground (p-not)` | a negated call binds nothing; its argument is bound only after it | move the goal that binds `x` before the negation |
 | `x is in the group of the aggregate … and is not known to be ground (p-agg)` | an aggregate counts for the group the clause has reached; it does not enumerate groups | bind the group first: `move(X, _), N = count{Y \| move(X, Y)}` |
 | `in the aggregate …: the input argument y of ord::lt is not known to be ground (query)` | a tuple variable at an input position: nothing enumerates its values | aggregate over a predicate or table that produces them |
-| `the tuple variable w of … is not bound by the atom (p-agg)` | a tuple variable that does not occur in the atom | drop it, or put it where the atom gives it a value |
+| `the tuple variable w does not occur in the atom of the aggregate (§1.4)`, or `… is not bound by the atom (p-agg)` | a tuple variable that does not occur in the atom | drop it, or put it where the atom gives it a value |
 | `` `sum` adds numbers `` / `` `min` selects by the canonical order `` | `sum` at a type other than `int` or `rat`; `min` or `max` at an unrestricted parameter | sum numbers only; mark the parameter `⋄α` for `min` and `max` |
 | `the argument _ of the negated call ¬likes(x, _) is not known to be ground … define a predicate without this parameter and negate that` | `_` asks for a value, and a negated call finds none | `likes_someone(x) :- likes(x, _)`, then `not likes_someone(x)` |
 | `p uses itself negatively, in a negated call or as the atom of an aggregate: the program is not stratified (§1.6)` | recursion through `¬` or through an aggregate | split the relation: compute what the negation or aggregate asks about in a predicate that does not depend on the clause |
-| `a negated call or an aggregate is a goal of a pure clause, not an atom of a condition` | `¬` or an aggregate after `if`, `once` or in an all form | give the question a predicate of its own and query that |
+| ``expected a call, a comparison or an equation``, ``expected a term, found `¬` ``, or `a negated call or an aggregate is a goal of a pure clause, not an atom of a condition` | `¬` or an aggregate after `if`, `once` or in an all form | give the question a predicate of its own and query that |
 
 ## Futures and promises (linearity)
 
@@ -88,7 +88,7 @@ The checker knows these forms, and `streamlog run` and `streamlog ref run` run t
 | `q is not a declared pure predicate (query)` | the predicate is undeclared, or it is a `proc` used in `once`/`if`/`all` | declare it with `pred` or `table`; procedures cannot be queried |
 | `p takes 1 argument(s), 2 given (query)` | wrong arity | match the signature |
 | `p is not GPU-eligible … it has an input parameter (gpu, §3.6)` | `tabled all`/`@gpu all` over a predicate with a `+` parameter | make every parameter `−` and select with constants in the query; or, to hand the predicate facts that change, make it a relation parameter, `+set(ρ)`, read with `member` (streamlog-bulk-queries, *Knowledge that changes*) |
-| `p is not GPU-eligible … the equation x = w(z) is not function-free` | a reachable clause builds or matches a constructor or a set | move term building into the template of the query; keep clauses to variables and constants |
+| `p is not GPU-eligible … in the equation x = w(z) the term w(z) is not a variable or a constant` | a reachable clause builds or matches a constructor or a set | move term building into the template of the query; keep clauses to variables and constants |
 | `` `p` is not GPU-eligible … in a clause of `p`, it computes a value with `int::add`, and its group is recursive: only predicates outside recursion create values, or the extension could be infinite (§3.6) `` | arithmetic (`X + 1`), another computing built-in or an aggregate in a predicate of a recursive group that `tabled all` or `@gpu all` evaluates | compute in a predicate outside the recursion (over the finished relation), replace the computation by a table of its pairs (`succ(X, Y)` for the values that can occur), or compute with `all` or in the process around the query |
 | `` … it calls the built-in `set::insert`, which is neither a test nor a computing built-in between base types (§3.6) `` | a built-in over sets or lists in such a predicate | keep set values out of the relation: tables of base values and constants, the set as a relation argument `+set(ρ)` read with `member` |
 | `ord::less is in a reserved namespace and is not a built-in: the table of §1.8 has no such name, …` | a misspelt or invented built-in | see the table in [syntax.md](syntax.md), *Built-ins* |
@@ -184,14 +184,14 @@ A message about an included file starts with its name: `shapes.kl1:4:1: …`, or
 | `the initial process stands in the root file, and this file is included` | `main` in an included file | keep `main` in the file you run; a file to include has none |
 | `cannot read the included file` | a wrong path; it is relative to the including file | fix the path |
 | `` the standard library has no module `lists`; its modules are … `` | a misspelt module | `listkit`, `mapkit`, `numkit`, `textkit` or `host` |
-| `` would be read relative to the file that includes it, and this text was given without a directory `` | a host read text with `load_formal`/`load_kl1` | read it with `streamlog_syntax::load_file(path)` |
+| `` would be read relative to the file that includes it, and this text was given without a directory `` | a host read text with `load_formal`/`load_kl1` | read the program with `Program::from_file(path)` |
 | `the program has no initial process` | `streamlog check` on a file meant to be included | check the file that includes it |
 
 ## Declarations and syntax
 
 | Message (abridged) | Cause | Fix |
 | --- | --- | --- |
-| `the payload type ch(int) of an environment channel must be external` | an `Ext` channel carries channels or futures, or an uninhabited type | only data, sets, `int`, `string` cross the boundary |
+| `the payload type ch(int) of an environment channel must be external` | an `Ext` channel carries channels or futures, or an uninhabited type | only data, sets, `int`, `rat` and `string` cross the boundary |
 | `a set written in a program holds values only, and x is not one` | a variable or a name inside `{…}` | `set::insert(x, {}, s)`, or an `all` form |
 | `int::add is built in: a built-in cannot be declared and cannot head a clause (§1.6)` | a declaration or clause for a built-in | choose another name |
 | `int::twice is not built in, and it is in the reserved namespace int, where nothing can be declared, bound or given clauses (§1.1)` | a declaration in one of the namespaces of the built-ins (`int`, `rat`, `string`, `ord`, `set`, `list`, `option`, `pair`, `ch`, `fut`, `prom`, `std`) | choose a namespace of your own, `ints::twice`, or a plain name |

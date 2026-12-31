@@ -1,4 +1,4 @@
-//! `--write` of `run` and `ref run` (docs/syntax.md, *Sets written to files*): the formats
+//! `--write` of `run` and `ref run` (docs/reference/files.md, *Sets written to files*): the formats
 //! and encodings, a written file read back as a table, `--append`, standard output,
 //! `--decimals`, `--crlf`, and the statuses of wrong usage and of a file that cannot be
 //! written, through the command line.

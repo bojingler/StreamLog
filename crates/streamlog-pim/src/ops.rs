@@ -366,7 +366,7 @@ struct Reading<'c, 'p> {
     steps: Vec<Step>,
     /// The equations so far. One that has held holds for good, since backtracking takes its bindings back only
     /// together with what follows it. So the second of two equal ones does nothing: every output pattern makes two
-    /// (`docs/syntax.md`, *Patterns and clause sets*), one of them after the last call of its body.
+    /// (`docs/language/syntax.md`, *Patterns and clause sets*), one of them after the last call of its body.
     held: HashSet<(Tree, Tree)>,
 }
 
@@ -845,7 +845,7 @@ struct Writing<'c, 'p> {
     chunk: usize,
     regs: u32,
     /// The terms with arguments so far. An output pattern stands in two equations of its clause
-    /// (`docs/syntax.md`, *Patterns and clause sets*): as one term of the code, it is found to be the
+    /// (`docs/language/syntax.md`, *Patterns and clause sets*): as one term of the code, it is found to be the
     /// same at one look.
     built: HashMap<Tree, TermId>,
 }

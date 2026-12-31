@@ -1,4 +1,4 @@
-//! The rows of the file a table is read from (docs/syntax.md, *Tables read from files*), as the
+//! The rows of the file a table is read from (docs/reference/files.md, *Tables read from files*), as the
 //! program takes them: as terms, from the start.
 //!
 //! [`crate::data`] says what a cell stands for, and where a wrong one is. Its terms of the source

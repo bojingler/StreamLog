@@ -632,10 +632,10 @@ dependency graph given as data (see "Type parameters"). Lemma 10(d) is proved fo
 reference traversal (`Observe`) and, since 2026-12-13, for every rule of
 §3.3 to §3.6 and for finite executions (`ObserveProc`).
 
-With these, every fact, lemma and theorem of §4 in the scope of Stage 1-L is
+With these, every fact, lemma and theorem of §4 in the scope of Stage 1-L was
 proved, with the hypotheses and readings stated above. Corollary 1.1 and
-Theorems 2–5 are outside it: they are about `ext(p)`, devices and the
-runtime, and the ROADMAP places them with the bulk and process layers.
+Theorems 2–5 were outside that stage and came with the bulk and process layers;
+what follows tells of them in the order in which they were proved.
 
 The bulk layer (ROADMAP 0.3) started on 2026-12-15 with Lemma 7 (`Bulk`), on
 a least model defined from the clauses as written (`LeastModel`),

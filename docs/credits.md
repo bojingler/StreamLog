@@ -17,13 +17,15 @@ other here.
 - **Modes for a concurrent logic language.** K. Ueda and M. Morita, [Moded Flat GHC and Its Message-Oriented Implementation Technique](https://www.ueda.info.waseda.ac.jp/~ueda/pub/ngc94.pdf)
   (New Generation Computing 13, 1994).
 - **Search closed inside a concurrent program.** S. Janson and S. Haridi, Programming Paradigms of the Andorra Kernel Language (1991); C. Schulte and G. Smolka,
-  [Encapsulated Search for Higher-order Concurrent Constraint Programming](https://www.ps.uni-saarland.de/Publications/documents/SS_ilps94.pdf) (1994), for Oz.
+  [Encapsulated Search in Higher-order Concurrent Constraint Programming](https://www.ps.uni-saarland.de/Publications/documents/SS_ilps94.pdf) (1994), for Oz.
+- **One owner for each promise.** Earlier work: C. Voss and V. Sarkar, [An Ownership Policy and Deadlock Detector for Promises](https://doi.org/10.1145/3437801.3441616) (PPoPP 2021), who give each promise an owning task and
+  find at run time those that are not kept; here the checker does it before the run.
 - **What rules mean.** The least model that bulk queries compute is that of M. van Emden and R. Kowalski, The Semantics of Predicate Logic as a Programming Language (Journal of the
   ACM, 1976).
 
 ## Relations that follow their facts
 
-When a set changes by a few elements, what was computed for the one before is corrected ([*From one set to the next*](device-abi.md), `live.rs`, `walk.rs`, `follow.rs`).
+When a set changes by a few elements, what was computed for the one before is corrected ([*From one set to the next*](implementation/device-contract.md), `live.rs`, `walk.rs`, `follow.rs`).
 
 - **Built on:** B. Motik, Y. Nenov, R. Piro and I. Horrocks,
   [Maintenance of Datalog Materialisations Revisited](https://www.cs.ox.ac.uk/boris.motik/pubs/mnph19maintenance-revisited.pdf) (Artificial Intelligence 269, 2019). It sets the known algorithms side by side,
@@ -44,15 +46,17 @@ When a set changes by a few elements, what was computed for the one before is co
 - **One search for all values, if nobody asks which one it was** (`restrict.rs`): inspired by R. Ramakrishnan, C. Beeri and R. Krishnamurthy,
   [Optimizing Existential Datalog Queries](https://doi.org/10.1145/308386.308420) (PODS 1988), who leave arguments out of a recursion that are only asked to be there. We do it for one argument, by a constant in its place.
 - **Closures and the same generation as products of bit matrices** (`matrix.rs`): earlier work on the same two questions is by Z. Fan, J. Zhu, Z. Zhang, A. Albarghouthi, P. Koutris and J. Patel,
-  [Scaling-Up In-Memory Datalog Processing: Observations and Techniques](https://arxiv.org/abs/1812.03975) (2018), the paper on RecStep.
+  [Scaling-Up In-Memory Datalog Processing: Observations and Techniques](https://arxiv.org/abs/1812.03975) (PVLDB 12, 2019), the paper on RecStep.
 - **Predicates that call each other, row by row** (`chains.rs`): a row of the result is put together at once, with marks for what is there and a list of it, as F. Gustavson multiplies sparse matrices,
   [Two Fast Algorithms for Sparse Matrices](https://doi.org/10.1145/355791.355796) (ACM Transactions on Mathematical Software 4, 1978). Earlier work on the points-to analysis that we time is by K. Wang, A. Hussain,
   Z. Zuo, G. Xu and A. Amiri Sani, [Graspan](https://aftabhussain.github.io/documents/pubs/asplos17-graspan.pdf) (ASPLOS 2017), who add the edges to a graph on a disk.
 - **Recursions by indices and a set of the rows** (`lookups.rs`): earlier work is Soufflé, which evaluates this way with B-trees and finds the fewest indices that serve all looks, P. Subotić, H. Jordan, L. Chang, A. Fekete and B. Scholz,
   [Automatic Index Selection for Large-Scale Datalog Computation](https://souffle-lang.github.io/vldb19.html) (PVLDB 12, 2018). The analysis that we time is that of L. O. Andersen,
   [Program Analysis and Specialization for the C Programming Language](https://www.cmi.ac.in/~madhavan/courses/program-analysis-2014/papers/andersen-thesis94.pdf) (PhD thesis, DIKU, 1994), with fields.
+- **Why a row holds** (`explain.rs`): earlier work is by D. Zhao, P. Subotić and B. Scholz,
+  [Debugging Large-scale Datalog: A Scalable Provenance Evaluation Strategy](https://doi.org/10.1145/3379446) (ACM TOPLAS 42, 2020), who explain rows in Soufflé by proof trees of least height, as `streamlog explain` does.
 - **Datalog on a GPU.** The questions and graphs of our table are those of Y. Sun, A. R. Shovon, T. Gilray, K. Micinski and S. Kumar,
-  [Optimizing Datalog for the GPU](https://arxiv.org/abs/2311.02206), the paper on GPUlog, and so are the numbers given there for GPUlog and Soufflé. SRDatalog is from Y. Sun, K. Qi, T. Gilray, S. Kumar and K. Micinski,
+  [Optimizing Datalog for the GPU](https://arxiv.org/abs/2311.02206) (ASPLOS 2025), the paper on GPUlog, and so are the numbers given there for GPUlog and Soufflé. SRDatalog is from Y. Sun, K. Qi, T. Gilray, S. Kumar and K. Micinski,
   [Scaling Worst-Case Optimal Datalog to GPUs](https://arxiv.org/abs/2604.20073) (2026).
 - **Merging and sorting on a GPU** (`kernels.rs`, `parallel.rs`): to cut a merge into equal parts by a search is inspired by the merge path of O. Green, R. McColl and D. A. Bader,
   [GPU Merge Path](https://doi.org/10.1145/2304576.2304621) (ICS 2012); to sort digit by digit with counts for each block is the known method, as in N. Satish, M. Harris and M. Garland,

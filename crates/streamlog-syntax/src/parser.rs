@@ -1,4 +1,4 @@
-//! Parser for the formal syntax (docs/syntax.md, "Formal syntax"). It mirrors the abstract
+//! Parser for the formal syntax (docs/language/syntax.md, "Formal syntax"). It mirrors the abstract
 //! syntax of specification §1 one to one, so the programs of the specification can be
 //! pasted as they stand, in Unicode or with the ASCII spellings.
 
@@ -353,7 +353,7 @@ impl Parser {
 
     // -- terms -------------------------------------------------------------------------
 
-    /// A term, or an expression of terms and arithmetic operators (docs/syntax.md,
+    /// A term, or an expression of terms and arithmetic operators (docs/language/syntax.md,
     /// *Operators and lists*).
     pub(crate) fn term(&mut self) -> PResult<STerm> {
         self.nested(Parser::sum)
@@ -1080,7 +1080,7 @@ impl Parser {
         Ok(vec![SItem::Clause { head, params, guard, body, pos }])
     }
 
-    /// The patterns of a clause head, in parentheses (docs/syntax.md, *Patterns*): terms
+    /// The patterns of a clause head, in parentheses (docs/language/syntax.md, *Patterns*): terms
     /// without operators.
     pub(crate) fn head_patterns(&mut self) -> PResult<Vec<STerm>> {
         self.expect(&Tok::LParen)?;
@@ -1097,7 +1097,7 @@ impl Parser {
         Ok(params)
     }
 
-    /// The guard and the body of a clause, after its `:-` (docs/syntax.md, *Clause sets*).
+    /// The guard and the body of a clause, after its `:-` (docs/language/syntax.md, *Clause sets*).
     /// A guard begins the body if a `|` stands at bracket depth zero before the clause ends
     /// and what comes before it reads as a guard. A guard and a sequence can begin alike
     /// (`x < y | …` and the send `x<y> . …`), which is why the parser looks that far ahead.
@@ -1211,7 +1211,7 @@ impl Parser {
     }
 
     /// The file a table's rows are read from, if `from "…"` follows, with `encoding "…"`
-    /// and `format "…"` in either order (docs/syntax.md, *Tables read from files*). The
+    /// and `format "…"` in either order (docs/reference/files.md, *Tables read from files*). The
     /// three words mean this only before a string, so they stay identifiers elsewhere.
     pub(crate) fn table_source(&mut self) -> PResult<Option<STableSource>> {
         if !self.is_kw("from") || !matches!(self.peek_at(1), Tok::Str(_)) {
@@ -1244,7 +1244,7 @@ impl Parser {
     }
 
     /// An `include` line of the formal syntax, if one begins here: `include "geo.sl"` names
-    /// a file, `include listkit` a module of the library (docs/syntax.md, *Included files*).
+    /// a file, `include listkit` a module of the library (docs/language/syntax.md, *Included files*).
     pub(crate) fn include(&mut self) -> PResult<Option<(SInclude, Pos)>> {
         if !self.is_kw("include") || !matches!(self.peek_at(1), Tok::Str(_) | Tok::Ident(_)) {
             return Ok(None);
@@ -1261,7 +1261,7 @@ impl Parser {
 }
 
 /// Refuses an operator in a pattern: an expression would need calls of the built-ins, and a
-/// clause head has no place for them (docs/syntax.md, *Patterns*). A negative numeral is a
+/// clause head has no place for them (docs/language/syntax.md, *Patterns*). A negative numeral is a
 /// literal, not an operator.
 pub(crate) fn no_operator(t: &STerm) -> PResult<()> {
     match t {
@@ -1301,13 +1301,13 @@ pub(crate) fn no_includes(prog: &SProgram) -> Result<(), Diag> {
     match prog.includes.first() {
         Some((_, pos)) => Err(Diag::at(
             *pos,
-            "an `include` line is resolved by the loader: read the program with `streamlog_syntax::load` or `load_file` (docs/syntax.md, *Included files*)",
+            "an `include` line is resolved by the loader: read the program with `streamlog_syntax::load` or `load_file` (docs/language/syntax.md, *Included files*)",
         )),
         None => Ok(()),
     }
 }
 
-/// The steps after reading, for one file (docs/syntax.md, *Patterns and clause sets*): `_`
+/// The steps after reading, for one file (docs/language/syntax.md, *Patterns and clause sets*): `_`
 /// renamed apart, patterns and clause sets translated, implicit binders closed. `context`
 /// holds the declarations of the other files of the program, which the translation and the
 /// inference of binder types read as if they stood in this file.

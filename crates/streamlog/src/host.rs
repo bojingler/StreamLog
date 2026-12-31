@@ -1,5 +1,5 @@
 //! Who answers the requests of a program with the library module `host` (`lib/host.kl1`;
-//! `docs/syntax.md`, *Services of the host*): this machine (`streamlog_host`), or the host of a
+//! `docs/reference/host-protocol.md`, *Services of the host*): this machine (`streamlog_host`), or the host of a
 //! test. Replies are inputs of the run (§3.2): delivered when the run waits, or as soon as the
 //! requester receives with `--inputs eager`.
 

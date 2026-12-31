@@ -91,7 +91,7 @@ pub struct Checker<'a> {
     /// predicates exist.
     pub notation: bool,
     /// The output parameters of the clause being checked that stand for patterns of its
-    /// head as written, with the patterns (docs/syntax.md, *Patterns*): an output that is
+    /// head as written, with the patterns (docs/language/syntax.md, *Patterns*): an output that is
     /// not ground at the end is reported as its pattern.
     pub patterns: RefCell<BTreeMap<Var, Term>>,
     /// The number of nodes of the unit visited so far, in the order of
@@ -103,7 +103,7 @@ pub struct Checker<'a> {
 
 fn show(t: &Term) -> String {
     match t {
-        // The anonymous variable, as the program spells it (docs/syntax.md).
+        // The anonymous variable, as the program spells it (docs/language/syntax.md).
         Term::Var(v) if v.base.as_str() == streamlog_core::ANONYMOUS => streamlog_core::ANONYMOUS.to_string(),
         _ => t.to_string(),
     }

@@ -141,9 +141,9 @@ before you go on.
     the group by another atom first: `deg(P, N) :- person(P), N = count{Y | knows(P, Y)}.`
     A predicate may not use its own recursive group negatively or under an aggregate
     (stratification). Both machines run them (`streamlog run`, `ref run`, `query`). v0.12
-    also widened what `tabled all` and `@gpu all` accept: relation arguments `+set(ρ)`, and,
-    in predicates outside recursion, negated calls, aggregates and built-ins that compute
-    (`X + 1`, `int::add`, `string::concat`; inside a recursive group only tests). They run
+    also widened what `tabled all` and `@gpu all` accept: relation arguments `+set(ρ)`; negated calls of a predicate
+    outside the recursion, also in recursive clauses; and, in predicates that are not recursive, aggregates and built-ins that compute
+    (`X + 1`, `int::add`, `string::concat`). They run
     on both machines and every device: negated calls as anti-joins, counts, `min`, `max`,
     integer sums and integer arithmetic on the device itself; predicates that compute
     rationals or strings are computed on the CPU at load, and the instance of a predicate

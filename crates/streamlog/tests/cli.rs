@@ -1,5 +1,5 @@
 //! The command line as a user meets it: exit statuses X1–X5 of specification §5, the
-//! deadlock diagnostic, and the line protocol of the environment channels (docs/syntax.md).
+//! deadlock diagnostic, and the line protocol of the environment channels (docs/language/syntax.md).
 //! What the two machines have in common is tested on both: `run` is the parallel runtime,
 //! `ref run` the reference machine.
 

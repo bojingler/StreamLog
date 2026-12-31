@@ -249,7 +249,7 @@ fn define_and_remove_write_only_a_program_that_checks() {
     let (data, text) =
         s.call("define", r#"{"program":"family.kl1","text":"ancestor(X, Y) :- parent(X, Y), Y = 3."}"#);
     assert_eq!(data.get("written").and_then(Json::as_bool), Some(false));
-    // At the equation it is about (docs/syntax.md, *Diagnostics*).
+    // At the equation it is about (docs/reference/diagnostics.md, *Diagnostics*).
     assert!(text.contains("<text>:1:33: clause 1 of ancestor"), "{text}");
     assert_eq!(std::fs::read(&file).unwrap(), before);
     // So does removing a predicate that something still calls.

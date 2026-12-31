@@ -231,7 +231,7 @@ fn pre2(n: &str, c: &str, rest: Pair) -> Pair {
     (format!("{n}{}", rest.0), format!("{c}{}", rest.1))
 }
 
-/// An integer expression of the notation (docs/syntax.md, *Arithmetic*).
+/// An integer expression of the notation (docs/language/syntax.md, *Arithmetic*).
 #[derive(Clone)]
 enum Expr {
     Atom(String),
@@ -705,7 +705,7 @@ impl Gen<'_> {
                 };
                 pre(&format!("(∃{q}:rat) once {call} . outq⟨{q}⟩ . "), rest(self, env, caps))
             }
-            // From here on, only with notation (docs/syntax.md, *Operators and lists*,
+            // From here on, only with notation (docs/language/syntax.md, *Operators and lists*,
             // *Patterns and clause sets*): each production writes the construct, and the
             // core form spells out what it means, without the front end's elaboration.
             32 | 33 => {

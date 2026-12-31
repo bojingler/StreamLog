@@ -1,10 +1,11 @@
-//! A run of a program on either machine, with the line protocol of `docs/syntax.md`:
+//! A run of a program on either machine, with the line protocol of `docs/language/syntax.md`:
 //! inputs one per line, visible events one per line. `run` and `ref run` connect a run to
 //! the standard streams; `streamlog test` gives it the `% input:` lines of a file and keeps
 //! what it writes.
 
 use crate::arrivals::{Arrivals, Line, Next};
 use crate::host::{Served, Server, told};
+use crate::ways::{FOLLOWED, IN_PART, THROUGH};
 use crate::{EX_INTERNAL, EX_UNAVAILABLE};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
@@ -50,7 +51,7 @@ pub trait Output {
     }
 }
 
-/// `--io json`: every event as one line of JSON (`docs/syntax.md`, *JSON at the boundary*):
+/// `--io json`: every event as one line of JSON (`docs/reference/host-protocol.md`, *JSON at the boundary*):
 /// an output `{"channel": "c", "value": v}`, an input in a trace the same with
 /// `"input": true`, `{"err": e}`, `{"caught": e}`, `{"outcome": "✓"}`. Values are written
 /// as `--write` writes JSON, rationals that are no decimal tagged `{"rat": "n/d"}`.
@@ -793,7 +794,17 @@ fn compiled(program: &Hosted, options: &PimOptions, out: &dyn Output) -> Result<
             "bulk report: ext(p) of the GPU-eligible predicates, computed at load\n{text}"
         ));
     }
-    let code = loaded.map_err(|why| refused(Error::Unready(why)))?;
+    let code = match loaded {
+        Ok(code) => code,
+        // As a run without the report: what the device cannot do, such as numbers beyond 32 bits, is done on the CPU.
+        Err(why) => {
+            out.diagnostic(&format!(
+                "bulk report: the device `{device}` did not compute the extensions ({why}); they were computed on the CPU, which has no rounds to show\n"
+            ));
+            let compiled = inside::compiled(program, options.device.as_deref()).map_err(refused)?;
+            return Ok(Compiled { note: None, ..compiled });
+        }
+    };
     // Without a device it is `cores`, by the engine that the runtime takes by itself.
     let engine = match options.device {
         None => code.default_engine(),
@@ -1129,7 +1140,7 @@ pub fn neural_engine_plan(device: &str) -> Option<String> {
 /// How the relation instances of a run were computed (`run --counters`), and on which device.
 pub fn instances_report(c: &streamlog_delta::Computed, device: &str) -> String {
     format!(
-        "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan, {} only for the constants asked for, {} from a part of a recursion below), {} followed from the one before, {} on the CPU\n",
+        "streamlog: relation instances: {} computed on the device `{device}` ({} by the dense plan, {} {IN_PART}, {} {THROUGH}), {} {FOLLOWED}, {} on the CPU\n",
         c.on_device, c.dense, c.in_part, c.through, c.followed, c.on_cpu
     )
 }

@@ -18,7 +18,7 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 | `streamlog ref explore <file> [options]` | run a small program under **every** schedule on PSI: all its traces, what led to each deadlock and who waits for what (`--moves` for every move by rule), and a fair run that never ends if there is one, as a schedule into a cycle and the cycle |
 | `streamlog replay <file> <record>` | check a run recorded with `run --record` against the reference machine (below) |
 | `streamlog query <file> '<query>'` | ask the program a pure query and print every answer, `Y = bob`; without a query, a `?-` prompt where `;` asks for the next answer (below) |
-| `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax |
+| `streamlog fmt <file> --kl1 \| --formal \| --ascii` | print the program in another syntax. Without one of them it prints the formal syntax, for a `.kl1` file too |
 | `streamlog test <file or directory>…` | hold programs to the `% events:` and `% expect-error:` lines written in them, on both machines |
 | `streamlog fmt <file> --expand` | print the program that runs: operators, conditions and lists expanded into built-in calls, generated predicates and `cons`/`nil`, head patterns into equations and clause sets into chains of `if`, and every included file and library module, in the order they were read; combine with `--kl1`, `--formal` or `--ascii`. Without `--expand`, `fmt` prints the file it is given, with its include lines and its comments (`% events:` and `% input:` lines too), each before the item it preceded; a comment inside a clause moves to before the next item. `--expand` prints no comments |
 | `streamlog devices` | list devices for `@gpu all` and which this machine has |
@@ -26,8 +26,8 @@ The file always comes first; options follow it (`streamlog run prog.kl1 --trace`
 
 Options of `run`: `--trace`, `--workers <n>` (default: number of cores), `--quantum <n>`
 (transitions per turn, default 256), `--max-tasks <n>` (default 1,000,000: the tasks that
-exist at one time; a parent that waits for its children counts as long as it waits, so a
-tree of tasks of depth 20 needs `--max-tasks 2200000`; a waiting task costs about 1.2 KB),
+exist at one time; a parent that waits for its children counts as long as it waits. A tree of tasks is worked off branch by branch, so few of
+them exist at once, and one of depth 20 needs no option; tasks that really wait all at once cost about 1 KB each),
 and for bulk queries `--device`, `--batch`, `--flush` (see streamlog-bulk-queries).
 `run --record run.rec` records a run of the parallel runtime, and `streamlog replay <file>
 run.rec` checks it on the reference machine: status 0 if the run is an execution the
@@ -37,8 +37,7 @@ allows that output, and the cause is in the program, not the runtime. It works f
 program, ends, groups and the module `host` included (host replies are recorded as inputs).
 `run --counters` reports at the end what the run did: calls and spawns per procedure,
 messages per channel, outputs, transitions, and how turns ended, and for a program with
-relation arguments where their instances were computed (on the device, by the dense plan,
-or on the CPU). Use it to find the procedure that does the work or the channel that
+relation arguments where the instances that `@gpu all` asked for were computed (on the device, by which way, or on the CPU). Use it to find the procedure that does the work or the channel that
 carries the traffic; `run --batches`
 lists the batches of `@gpu all` requests (streamlog-bulk-queries). `run --inspect <ms>`
 lists every task and what it waits for, every `<ms>` milliseconds while the run goes on, and
@@ -163,7 +162,7 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
   takes any value. The options are checked before the run; a mismatch is status 64.
 - Each value sent replaces the file; `--append` keeps all of them (not for `.json`).
   Other channels still print their lines; `--trace` still prints everything.
-- A written file reads back as a table (`table t : … from "reach.tsv"`), same set. So it
+- A written set of rows reads back as a table (`table t : … from "reach.tsv"`), the same set, unless it was rounded with `--decimals`. So it
   has no header line, and its cells are written as a table reads them: strings as their
   text without quotes (`Web Shop`, with `\t`, `\n`, `\r`, `\\` for those characters),
   constants by name, numbers as numerals; in JSON, strings and constants as JSON strings.
@@ -189,12 +188,12 @@ streamlog run prices.sl --write totals=t.tsv --decimals totals=2 --encoding tota
 | 66 | the file could not be read |
 | 69 | the requested device is not available on this machine |
 | 70 | an internal check failed: a bug in StreamLog, worth reporting with the program |
-| 73 | a file of `--write` could not be written (no such directory, no permission, disk full) |
+| 73 | a file of `--write` or `--record` could not be written (no such directory, no permission, disk full, or a row that the format cannot hold) |
 | 141 | the reader of standard output closed it early (`streamlog run p.sl \| head -1`): the command ended quietly, as after a broken pipe |
 
 A program that nests more than 10,000 levels (a list of 10,000 elements written out as `cons(…)`,
 say; `[1,2,…]` is one level) is rejected with status 65 and a message saying so; terms that a run
-builds and the values of input lines have no such bound, except memory. Every command takes
+builds and the values of input lines have no such bound, except memory (with `--io json` a value has at most 1,000 levels of arrays and objects, two for each constructor). Every command takes
 `--max-memory <MiB>` (or `none`; the default is four fifths of the memory of the machine, or of the container it
 runs in): a run that uses too much stops with status
 5 and says so. A program that grows by mistake meets the default late on a large machine, so
@@ -236,8 +235,8 @@ no
 - A library predicate needs its module included in the program; the message says which
   include line.
 - `query` searches top-down, as `once` and `all` do. On a left-recursive relation
-  (`path(X, Y) :- path(X, Z), edge(Z, Y)`) or a cyclic graph it never finds the end and stops
-  at `--max-steps` (status 5); ask such a relation with `streamlog explain` (below), which
+  (`path(X, Y) :- path(X, Z), edge(Z, Y)`) or a cyclic graph it never finds the end and goes on
+  up to the memory limit; `--max-steps <n>` ends it before (status 5). If the predicate is a relational one (GPU-eligible), ask `streamlog explain` (below), which
   evaluates it bottom-up and gives every answer with `'path(a, Y)'`.
 - Answers come one at a time, in depth-first order with duplicates, exactly as the
   reference machine's search yields them. `yes` answers a query without variables; `no`
@@ -281,15 +280,17 @@ that matches no row, or that the atoms match rows separately but never together.
 - **Why not, when a negated call removes the answer.** `explain auth.kl1 'allowed("bob", "read", "plan.txt")'`
   says only that no row of `allowed` matches. Explain the parts as one query instead: the
   positive premises and the negated atom, `'granted("bob", "read", "plan.txt"), denied("bob", "read", "plan.txt")'`,
-  which shows the grant and the deny row that overrides it. A negated
-call in a derivation is a leaf, `¬dst(a)` with `no row of dst`; an aggregate shows its
-value, `count{y | path(a, y)} = 3`, with the rows it ranges over below it. A query
-over other predicates is refused (status 64): step through those with `ref explore` or the
-workspace server instead. The workspace server has the same as its tool `explain`, bounded
-by a `budget` of derived atoms.
+  which shows the grant and the deny row that overrides it.
+- **Negated calls and aggregates.** A negated call in a derivation is a leaf, `¬dst(a)` with `no row of dst`; an aggregate shows its
+  value, `count{y | path(a, y)} = 3`, with the rows it ranges over below it.
+- **What it does not explain.** A predicate that is searched from the top down: one with an input parameter that is not a relation, or whose
+  clauses build structures or take them apart, as `append` on lists does. The query is refused with the condition it misses (status 64), and
+  no GPU has to do with it. `streamlog query` gives the answers of such a predicate, and `ref_step` of the workspace server shows its search step by step.
+
+The workspace server has the same as its tool `explain`, bounded by a `budget` of derived atoms.
 
 `streamlog plan <file> '<query>' [--device d]` shows how the bulk engine evaluates the
-same kind of query: components, the steps of each rule, and the rows, inferences and time of
+same kind of query, but for those that pass sets to relation arguments: components, the steps of each rule, and the rows, inferences and time of
 every round. `streamlog run <file> --bulk-report` writes that report for the evaluation at
 load to standard error.
 
@@ -313,7 +314,8 @@ between calls and return data rather than text. Prefer them over the shell when:
   back; `inspect` lists its tasks and what each waits for, between calls, without
   ending it; `stop` ends it, and on the parallel runtime also says what the run did: calls
   per procedure, messages per channel, transitions. This is the way to try a server or
-  an interactive program.
+  an interactive program, but not one that includes the module `host`: nobody answers its requests there, so use `streamlog run`, or `streamlog test` with
+  `% host-…:` lines.
 - a deadlock or a strange interleaving needs explaining: `ref_start`, then `ref_step` by
   task (`0.R`), by rule (`R-RECV`) or in turn, shows each transition with the rule of the
   specification that took it, and the state after it (every task, what it waits on, the
@@ -374,7 +376,7 @@ destination of an `all` form did not unify with the collected set. The task is r
 **`err(poisoned(fail))`**: a task waited on a future whose owner failed. Look for the
 first `err`; later ones are usually consequences.
 
-Specification v0.13 adds three errors, which `run` and `ref run` report:
+Specification v0.13 adds the errors `closed`, `dropped` and `aborted`, which `run` and `ref run` report:
 - **`err(closed)`**: a plain receive at the end of a stream (no task can reach a send end
   any more and the queue is empty; use `on … then … else` to take the end as normal), or a
   send to a channel no task can receive from.
@@ -515,7 +517,7 @@ otherwise). The reference runs check the typing of the state after every transit
 a long search that is most of their time, and `--no-validate` leaves it out. Every trace
 must be one of the allowed ones, and every run must end with status 0–4. If they all pass, it
 explores the other runs like `ref explore`, up to 5,000 states (`--explore <n>`, 0 for none), and
-fails the file if one shows another trace, deadlocks or never ends. Read the `ok` line:
+fails the file if one shows another trace, deadlocks (unless a trace with `δ` is allowed) or never ends. Read the `ok` line:
 `(16 runs; every run explored, 312 states)` excludes a rare deadlock, `(16 runs; 5000 states
 explored, not every run)` does not; then test a smaller version of the program, or raise the
 number. It prints `ok`

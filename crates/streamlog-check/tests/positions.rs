@@ -1,4 +1,4 @@
-//! Where the messages of the checker stand (docs/syntax.md, *Diagnostics*): the lowering
+//! Where the messages of the checker stand (docs/reference/diagnostics.md, *Diagnostics*): the lowering
 //! records the position of every node of every body (`Sources::spans`), and the checker
 //! counts the same nodes in the same order to say which one a message is about.
 

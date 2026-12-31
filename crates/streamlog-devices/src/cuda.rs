@@ -3,7 +3,7 @@
 //!
 //! It was written on a machine without an NVIDIA GPU and first ran on 2026-12-09, on an
 //! NVIDIA GeForce RTX 4090 under Linux, where it passed every conformance test of
-//! `docs/device-abi.md` unchanged. On a machine without the driver it reports that the
+//! `docs/implementation/device-contract.md` unchanged. On a machine without the driver it reports that the
 //! driver cannot be loaded; that path is tested too.
 //!
 //! Both libraries are loaded at run time, so a build needs no CUDA toolkit: on Linux

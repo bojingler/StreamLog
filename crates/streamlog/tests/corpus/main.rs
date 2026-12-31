@@ -10,7 +10,7 @@
 //! - What the parallel runtime shows, under three configurations, is in the record, or else, where the
 //!   record does not have every run, admitted by the reference machine.
 //! - The same for the command `streamlog run <file> --trace`, with the exit status that goes with the
-//!   trace: the way of running a program that `docs/syntax.md` promises.
+//!   trace: the way of running a program that `docs/language/syntax.md` promises.
 //!
 //! Programs that are new are added with
 //!
@@ -39,7 +39,7 @@ use streamlog_core::Include;
 /// What to do when a test here fails.
 const WHAT_NOW: &str = "\
 A program that was accepted has changed its meaning, or is refused. That breaks the promise of\n\
-docs/syntax.md (What Beta promises): mend the version, not the record. corpus/README.md says when a\n\
+docs/language/syntax.md (What Beta promises): mend the version, not the record. corpus/README.md says when a\n\
 record may change.";
 
 /// Applies `judge` to the records of a group that fall to this part of `parts`, and fails with

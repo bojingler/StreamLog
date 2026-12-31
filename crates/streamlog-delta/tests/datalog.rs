@@ -1132,7 +1132,7 @@ fn a_component_goes_over_to_the_dense_plan_between_two_rounds() {
                     continue;
                 };
                 assert!((1..component.rounds.len()).contains(&dense.from), "{what}, {device}: {dense:?}");
-                // The rule of docs/device-abi.md, on the counts of the joins: after this round and
+                // The rule of docs/implementation/device-contract.md, on the counts of the joins: after this round and
                 // after none before it.
                 let pays = |after: usize| {
                     let added = |round: usize| expected.components[0].rounds[round].added[0].1 as f64;

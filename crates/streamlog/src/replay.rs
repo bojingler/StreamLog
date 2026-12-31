@@ -1,4 +1,4 @@
-//! `streamlog replay` (W4; `docs/syntax.md`, *Record and replay*): the reference machine
+//! `streamlog replay` (W4; `docs/reference/cli.md`, *Record and replay*): the reference machine
 //! along a record of `streamlog run --record`, by `streamlog_psi::replay`, with the inputs
 //! of the record read at the program's types.
 

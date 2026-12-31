@@ -1,5 +1,5 @@
 //! Loading a program for the command line and for the server (`streamlog mcp`): read,
-//! parse, check and elaborate, with the messages as data (docs/syntax.md, *Diagnostics*).
+//! parse, check and elaborate, with the messages as data (docs/reference/diagnostics.md, *Diagnostics*).
 //! The command line prints them; the server returns them.
 //!
 //! Every file is read through [`Files`]: the root, each file that an include line leads to, and those of the tables. So

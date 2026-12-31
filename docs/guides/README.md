@@ -23,9 +23,9 @@ Each idiom of a related language with its StreamLog form, or the reason why it h
 | [from-actors.md](from-actors.md) | Erlang, Akka, goroutines: mailboxes, request and reply, futures, supervision, stopping |
 | [from-datalog.md](from-datalog.md) | Datalog: tables, rules, bottom-up queries on the CPU and on devices, aggregates |
 
-Every program in the guides is complete, and the repository's test suite runs it on both
-machines and holds it to the events it states (`crates/streamlog/tests/skills.rs`). It runs
+Every program in the guides is complete, and the repository's test suite checks it, runs those that state their
+events on both machines and holds them to these (`crates/streamlog/tests/skills.rs`). It runs
 the commands of the first steps too, and compares what they print.
 
-The language itself is described in [`../syntax.md`](../syntax.md); the specification is
+The language itself is described in [`../language/`](../language/README.md); the specification is
 [`../../spec/foundation_specification.md`](../../spec/foundation_specification.md).

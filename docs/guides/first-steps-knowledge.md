@@ -285,7 +285,7 @@ streamlog run service.kl1 --batches          says at the end which batches there
 Without `--device` the batches are evaluated on `cores`, the processor with all its cores. A
 GPU is not faster by being one: on none of the three machines on which StreamLog was timed did
 it beat the cores for the ways through a random graph, at any size
-([Speed](../speed.md)). Our seven ferries need neither. Write `@gpu
+([Speed](../performance/measurements.md)). Our seven ferries need neither. Write `@gpu
 all` where many tasks ask or relations are large, and measure on your own machine. `streamlog plan
 today.kl1 'reach(X, Y)'` shows how a relation was computed, round by round.
 

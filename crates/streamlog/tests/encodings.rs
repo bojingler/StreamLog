@@ -1,4 +1,4 @@
-//! The encodings of program sources (docs/syntax.md, *Lexical rules*): a source that starts
+//! The encodings of program sources (docs/language/syntax.md, *Lexical rules*): a source that starts
 //! with a byte order mark is read in its encoding, one without is UTF-8, and bytes that are
 //! no character are an error with their place, through the command line.
 

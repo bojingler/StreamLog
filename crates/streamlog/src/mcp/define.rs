@@ -1,5 +1,5 @@
 //! `define` and `remove`: a definition is written into its file only when the whole program
-//! checks with it (docs/syntax.md, *The workspace server*).
+//! checks with it (docs/integrations/workspace-server.md, *The workspace server*).
 //!
 //! The change is made on a copy of the file's text: the items of a name (its declaration
 //! and clauses) are replaced where they stand, a new name goes before the initial process
@@ -364,7 +364,7 @@ fn apply(
         std::process::id()
     ));
     // In the encoding the file was read in: a source that starts with a byte order mark keeps
-    // it, one without stays UTF-8 (docs/syntax.md, *Lexical rules*). The file is as it was
+    // it, one without stays UTF-8 (docs/language/syntax.md, *Lexical rules*). The file is as it was
     // read, checked just above.
     let bytes = match std::fs::read(canonical).ok().as_deref().and_then(streamlog_syntax::source_mark) {
         Some(encoding) => streamlog_syntax::data::encode(&changed, encoding, true),

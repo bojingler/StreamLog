@@ -1,5 +1,5 @@
 //! Standard input and the module `host` at the same time: either may move a run on, and neither may hold up the
-//! other or be forgotten (`docs/syntax.md`, *Host interface* and *Services of the host*).
+//! other or be forgotten (`docs/reference/host-protocol.md`, *Host interface* and *Services of the host*).
 
 mod sockets;
 

@@ -2,7 +2,7 @@
 //! a run on the parallel runtime or on the reference machine, bounded by a budget of
 //! transitions and a backstop of time. A call leaves a run halted, stopped from outside,
 //! in a resource stop or paused; a live run (`start`) can also be left waiting for an input
-//! (docs/syntax.md, *The workspace server*).
+//! (docs/integrations/workspace-server.md, *The workspace server*).
 
 use crate::runs::{Captured, Lines, Output};
 use std::collections::VecDeque;

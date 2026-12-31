@@ -1,4 +1,4 @@
-//! Tables read from files (docs/syntax.md, *Tables read from files*): the encoding of a data
+//! Tables read from files (docs/reference/files.md, *Tables read from files*): the encoding of a data
 //! file and its rows, read at the types of the table's columns.
 //!
 //! A file is decoded to Unicode scalar values first: its byte order mark decides the
@@ -371,7 +371,7 @@ pub(crate) fn tsv_lines(
 /// of any size.
 pub const MAX_EXPONENT: i64 = 10_000;
 
-/// The exact value of a decimal (docs/syntax.md, *Tables read from files*).
+/// The exact value of a decimal (docs/reference/files.md, *Tables read from files*).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Exact {
     Int(Integer),

@@ -1,4 +1,4 @@
-//! `streamlog query`: pure queries asked of a program (docs/syntax.md, *Queries*).
+//! `streamlog query`: pure queries asked of a program (docs/reference/queries.md, *Queries*).
 //!
 //! ```text
 //! streamlog query <file> <query> [--answers <n>] [--max-steps <n>]

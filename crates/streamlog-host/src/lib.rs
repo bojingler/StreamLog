@@ -39,7 +39,7 @@
 //! compiles with every later one, and means the same. The oldest Rust it needs, 1.85 today, may rise with a minor
 //! version. Not promised are speed, memory, and the wording of messages and reports.
 //!
-//! What a program means is promised by the language itself (`docs/syntax.md`, *What is promised*).
+//! What a program means is promised by the language itself (`docs/integrations/rust.md`, *What is promised*).
 //!
 //! The other crates of StreamLog are its inside. They may change with every version, and so may everything in this one
 //! that these pages do not show.

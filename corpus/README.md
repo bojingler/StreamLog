@@ -2,7 +2,7 @@
 
 A recorded set of accepted programs, each with the traces it may show. Every later version must
 accept each of them and run it only to traces that its record admits. This is the promise of
-[`docs/syntax.md`](../docs/syntax.md) (*What is normative, and what is promised*), held by a test.
+[`docs/language/syntax.md`](../docs/language/syntax.md) (*What is normative, and what is promised*), held by a test.
 
 **State: the recording that counts.** It was made for specification v0.13.12, at which the language is
 closed, and every version from `1.0.0-beta.1` on is held to it. It is not made anew: programs may be added, and

@@ -5,7 +5,7 @@
 %
 % Names are for integers; those for rationals begin with `rat_`. `min` and `max` take any
 % name-free type and compare in the canonical order. `between` enumerates; the others have
-% at most one answer. docs/syntax.md, *The standard library*, is the reference.
+% at most one answer. docs/reference/standard-library.md, *The standard library*, is the reference.
 
 % Enumerates the integers from L to H, ascending; none when L > H.
 :- pred numkit::between(+int, +int, -int).

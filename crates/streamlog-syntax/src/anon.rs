@@ -1,4 +1,4 @@
-//! The anonymous variable `_` (docs/syntax.md, *The anonymous variable*). Each occurrence
+//! The anonymous variable `_` (docs/language/syntax.md, *The anonymous variable*). Each occurrence
 //! of `_` in a clause or in the initial process is a variable of its own, in both syntaxes:
 //! before anything else reads the program, every occurrence is renamed apart, to a spelling
 //! no program can write (`_#1`, `_#2`, …). The lowering gives such a variable the name `_`,
