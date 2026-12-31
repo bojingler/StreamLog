@@ -16,11 +16,11 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.23`
+## [1.0.0-beta.23] - 2027-01-01
 
-**Large tables and relations take less memory, many about half.** Nothing changed in the language, and no answer changed.
+The seventeenth published beta. **Large tables and relations take less memory, many about half.** Nothing changed in the language, and no answer changed.
 
-#### Changed
+### Changed
 
 - **What a program holds.** The comparison with Soufflé had shown where StreamLog needed two to eight times as much memory. On an M4 Max the points-to analysis of PostgreSQL went from 13,428 to 6,480 MiB and the closure of a graph with 400 million rows from 10,992 to 4,771,
   that of Linux only from 9,496 to 7,347, and no question took measurably longer ([figures](docs/performance/measurements.md)).
@@ -29,7 +29,7 @@ the commit message and in this file as it stood at that commit.
   - *Nothing is held longer than it is needed* when the engine leaves the joins for the evaluation row by row or by indices, and at the end of these; the lists in which these keep their rows reserve less.
   - *A count over a whole relation* does not look for equal rows any more.
 
-#### Verified
+### Verified
 
 On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
 
@@ -41,23 +41,12 @@ On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in
 
 The sixteenth published beta. **Programs written for Soufflé run on StreamLog, and a comparison with Soufflé can be repeated by anybody.** Nothing changed in the language or in the engine, and no answer changed.
 
-### Added
+In short: [`tools/from-souffle.py`](tools/from-souffle.py) translates a Datalog program for Soufflé with its fact files, and refuses what it cannot translate, with the line. [`public-data/souffle`](public-data/souffle/README.md) has the same questions for both, the rules of the measurement, the scripts and the results: StreamLog was faster in all but one, and took two to eight times the memory outside of dense graphs.
+`1.0.0` comes no earlier than six months after somebody outside the project first used StreamLog, and after six quiet months.
 
-- **Programs written for Soufflé run on StreamLog.** [`tools/from-souffle.py`](tools/from-souffle.py) translates a Datalog program for [Soufflé](https://souffle-lang.github.io) with its fact files, and refuses what it cannot translate, with the line. Of the 266 test programs in Soufflé's repository, 109 give the
-  same results as there and none gives another one; 152 are refused, most often for a value computed inside a recursion, records or components. [`docs/integrations/souffle.md`](docs/integrations/souffle.md) says what is translated.
-- **A comparison with Soufflé that anybody can repeat**: [`public-data/souffle`](public-data/souffle/README.md) has the questions, the rules of the measurement, written down before the first timed run, the scripts, and the results. On one machine StreamLog was faster in all questions but one, 1.4 to 9 times outside the dense graphs, and took two to eight times the memory there.
-
-### Changed
-
-- The page of measurements says that the Linux machine has memory in seven of its eight channels, and the Windows machine faster memory in all eight.
-- **`1.0.0` waits for others.** It follows six months after StreamLog was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. Until now the second half was the whole condition, and gave the date 24 June 2027. `ROADMAP.md` (*Decided*, item 50) says what counts as use.
-
-### Verified
-
-On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
-
-- 887 tests on macOS and 885 on Linux, the 385 conformance cases on every device of the two machines, and every device check.
-- The translator on the 266 test programs of Soufflé 2.5: 109 with the results that lie beside them, 2 that only print sizes, one that did not finish in 40 seconds, 2 without their facts, 152 refused, none with another result.
+It passed with 887 tests on macOS and 885 on Linux, and 385 conformance cases on the runtime and every
+device. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.22`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.22/CHANGELOG.md).
 
 ## [1.0.0-beta.21] - 2026-12-31
 
