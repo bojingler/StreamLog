@@ -16,6 +16,24 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### Added
+
+- **Which check stands behind which sentence** ([`conformance/coverage`](conformance/coverage/README.md)). The normative sections of the specification are cut into 1,179 numbered units, and a table says for each what would fail if an implementation
+  violated it, or that nothing would. Two agents who did not know the program judged them apart from each other; the weaker judgement stands. For 29 units at least one of them found no check, nearly all about what the type checker must refuse. Programs were written for those that a program can reach.
+  **The implementation was right in all of them.** A test holds the table to the text, to the checks that exist, and to what its page says; and it fails if a rule of execution is used by no case any more.
+- **A check by another model** ([`experiments/outside-check`](experiments/outside-check/owner/README.md)): tasks, hidden programs and the evaluation for a person, or for a model of another family, who wants to check StreamLog from the text of its specification alone.
+
+### Changed
+
+- **The README is rewritten after an independent assessment.** How StreamLog was made comes early, what is behind the state of the art is said with numbers, and how to get ready-made programs is there.
+- **The [credits](docs/credits.md) stand in three groups**: *built on*, *inspired by*, *earlier work*. Added are, among others, *Linear Promises* (Rau, Voss and Sarkar, 2021), which has the heart of our typing of promises and should have been named from the beginning; GLP, a concurrent logic language of today;
+  Cedar's way to develop with proofs; and Warshall and Warren for closures by bit matrices.
+
+### Corrected
+
+- **Three pages said that we had no comparison on program analyses.** There is one, with [Soufflé](public-data/souffle/README.md), since `1.0.0-beta.22`. The published times of SRDatalog for three of its four questions are named now as well: it is ahead there.
+- The page on verification said that people had compared the definitions in Lean with the text of the specification. Nobody but the model that wrote them has.
+
 ## [1.0.0-beta.25] - 2027-01-01
 
 The nineteenth published beta. **The specification is v0.13.13, and the type checker has been written three more times, by readers who had only its text.** No program changes its meaning, none that was accepted is refused, and the runtime is that of `1.0.0-beta.24`.

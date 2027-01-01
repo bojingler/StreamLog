@@ -630,6 +630,15 @@ None of this changes the language. In this order:
    **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 6; the program that reads the neutral form; Lean's own compiler
    and everything below it; and anything about the Rust code, which is tested against a better judge and not proven. The machine will be slow, and replaces none that we have.
 
+8. **What an assessment suggested.** On 1 January 2027 an AI agent that had been told nothing of the project judged the repository, as another had before `1.0.0-beta.14` (*Decided*, item 55). Its corrections to the
+   README, the measurements and the [credits](docs/credits.md) are made. These suggestions of it are taken into the plan, in the order of their value as we see it:
+   - *`streamlog query` for relations.* It searches as Prolog does, so a rule that calls itself first goes round for ever, also where `tabled all` and `explain` answer at once. It should say so, or compute the relation when asked to.
+   - *Tasks that are stuck while others go on* are to be reported without `--inspect`.
+   - *Comparisons that others would accept*: FlowLog, Ascent and SRDatalog run by ourselves on one machine, with the program analyses that they use, also where StreamLog will be behind.
+   - *The order of joins* by an optimizer, and then joins that are optimal in the worst case. More work on GPUs waits for this.
+   - *Aggregates inside a recursion*, for shortest paths and the like, which Flix and Soufflé have. It is a change of the language, so its text comes first, and it may come after 1.0.
+   - *Fewer versions*, which somebody outside can follow. And later an interface for C or Python, and a language server.
+
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
 from 0.2, 0.3 and 0.4 by the owner's decisions:
@@ -1062,6 +1071,7 @@ user and, where it reached the language, by specification v0.11:
     the processor.
 54. **Conformance to the specification is measured, and comes first**, decided by the owner on 2027-01-01 on their own question whether the checks cover it (*The beta period*, item 5), together with a package by
     which another model can check StreamLog.
+55. **The README follows an independent assessment, and the credits stand in three groups**, *built on*, *inspired by* and *earlier work*; asked for by the owner on 2027-01-01 for the release after `1.0.0-beta.25` (*The beta period*, item 8).
 
 ## Standing work
 
