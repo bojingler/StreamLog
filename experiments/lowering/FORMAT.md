@@ -10,3 +10,13 @@ Each file holds one program as JSON: the abstract syntax of Section 1 of the spe
 - **Actions**: `send` (with `capabilities`), `receive` (binds `variable`, and the promise variables in `promises`), `unify`, `resolve` (`φ! := t`), `wait` (binds `variable`), `call`, `spawn`, `group` (`outcome` is its write capability), `once`, `all` (`form` is `all`, `tabled all` or `@gpu all`).
 - **Write capabilities** stand as `{"capability":"future","name":…}` for `φ!` and `{"capability":"variable","name":…}` for a promise variable. In the arguments of a call either a term or a capability may stand.
 - Binders have been renamed apart where a name was bound twice: a variable whose name ends in `#` and a number is another variable than the one without it.
+
+# Runs
+
+`lowering schedules` and `lowering record` write one object on a line for each program: `id`, `program` in the form above, and `runs`. A run has
+
+- `machine`: `reference` or `parallel`, the one that took it;
+- `steps`, each a list: the number of the task, the name of the rule, and for an input its value. The first task has the number 0. New tasks get the numbers above all that are there, for `par` first the left side and then the right one; a task that has gone leaves its number free. The steps within a search,
+  `R-SEARCH` and `R-ALL-ANS`, are left out, since they concern nobody else: the rule with which the search ends stands for them;
+- `trace`: what was shown, each with a `label`: `out` and `in` with `channel` and `value`, `err` and `caught` with `error`, a list of words such as `["poisoned","fail"]`;
+- `end`: `ok` for `✓` or `dead` for `δ`. Runs without an end are not written.

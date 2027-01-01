@@ -122,13 +122,16 @@ jobs:
       - name: Build
         working-directory: proofs
         run: lake build
-      - name: The built-ins, the unification and the searches of the Rust code against those that are proven
+      - name: The built-ins, the unification, the searches and whole runs of the Rust code against what is proven
         run: |
           cargo run --release -p lowering -- builtins 300 "$GITHUB_RUN_NUMBER" > calls.tsv
           cargo run --release -p lowering -- searches conformance .claude/skills 300 "$GITHUB_RUN_NUMBER" > searches.jsonl
+          cargo run --release -p lowering -- schedules conformance .claude/skills 600 "$GITHUB_RUN_NUMBER" > schedules.jsonl
           cd proofs
+          lake build Reader
           lake env lean --run Run/Values.lean ../calls.tsv
           lake env lean --run Run/Searches.lean ../searches.jsonl
+          lake env lean --run Run/Traces.lean ../schedules.jsonl
       - name: No sorry, admit, native_decide or axiom outside Open.lean
         run: |
           hits=$(grep -rnE '\b(sorry|admit|native_decide)\b|^axiom ' proofs/StreamLog proofs/StreamLog.lean | grep -v '^proofs/StreamLog/Open.lean:' || true)

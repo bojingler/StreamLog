@@ -7,6 +7,9 @@ trace.
 
 `checkTrace_sound`: **if it accepts, the trace is one of an execution that the rules allow**, for every well-typed program that satisfies
 the standing hypotheses of §4, whoever made the choices. So the program that looks for them need not be trusted.
+
+The idea is older: R. McConnell, K. Mehlhorn, S. Näher and P. Schweitzer, *Certifying algorithms* (2011); for runs of programs against a
+model H. Cirstea, M. Kuppe, B. Loillier and S. Merz, *Validating traces of distributed programs against TLA+ specifications* (2024).
 -/
 import StreamLog.Turn
 import StreamLog.Aggregates

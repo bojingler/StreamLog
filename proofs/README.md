@@ -21,10 +21,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (236 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (246 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (9963 constants, among them 4986 theorems and 3847
+with `Lean.collectAxioms` (10804 constants, among them 5414 theorems and 4233
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
@@ -33,7 +33,7 @@ statement at present (see "Open").
 
 ## What runs
 
-Seven modules are functions that compute, each with the proof that it is what the specification defines:
+Twelve modules are functions that compute, each with the proof that it is what the specification defines. Together they are **a checker of runs: if it accepts a trace, the specification allows this trace**.
 
 | Module | Computes | Proven |
 | --- | --- | --- |
@@ -44,6 +44,17 @@ Seven modules are functions that compute, each with the proof that it is what th
 | `Aggregates` | `count`, `sum`, `min`, `max` (§3.4) | `aggOf_set`: neither the order of the tuples nor a repetition matters; `aggOf_values`: the result has the type that (p-agg) gives it |
 | `Step` | the next step of a search (§3.4), with new variables and variants of the clauses | `next_sound`: it is one of the S-rules; `next_stuck`: where it finds none, no rule applies; `next_progress`: at a well-moded branch it finds one, unless it does not know how a traversal of a level below ends |
 | `Walk` | the traversal of a query, with a limit on its steps; negated calls and aggregates by traversals of the levels below | `search_correct`: for a well-typed, stratified program the answers that it finds are those of the reference traversal, and if it ends, no traversal finds others or another order. If the steps are not enough, it says so |
+| `Finite` | states as lists; what is reachable, closed, abandoned (§3.1); **settling** | `FState.reachF_iff`, `closedF_iff`, `abandonedF_iff`, `membersF_iff`; `settleF_den`: it is the settling of the rules, where that leaves no choice |
+| `Aside` | which names may be allocated, what an error poisons and marks (R-ERROR) | `unallocF_sound`, `poisonF_den`, `markMF_den`, `markGF_den` |
+| `Local` | the step of one task by itself: every rule of §3.3 and §3.5 but the bulk queries | `runF_sound`, `wakeF_sound`, `searchF_sound`: it is a step by the rule |
+| `Turn` | the step of a state: errors, new tasks, groups, and settling after it | `stepF_sound`: it is a step of §3.3, in every well-typed state |
+| `Run` | a whole run, compared with a trace; the ends `✓` and `δ`; whether an input is a value of its type | `endsF_sound`: where it says `δ`, no step is possible; `trace_checked`, below |
+
+**`trace_checked`**, for every program that satisfies the standing hypotheses of §4 (`Program.Core13`), with the order of §1.2, and every well-typed initial process: if `checkTrace` accepts a trace, for whatever choices, the trace is that of an execution by the rules
+that has come to its end. A *choice* says which task goes on, and the little that the rules leave open: whether a send that could do both goes through or fails, and the value of an input. Everything else the checker computes itself, so whoever looks for the choices need not be trusted. Two things are still
+missing: `tabled all` and `@gpu all`, whose answers need a certificate that no row is missing ([roadmap](../ROADMAP.md#the-beta-period)), and a proven type checker, since that a program is well-typed is an assumption of the theorem.
+
+### The Rust programs held against them
 
 `Run/Values.lean` holds the Rust programs against them. The program [`lowering`](../experiments/lowering) writes random calls of every built-in and problems of unification, with the answers of `streamlog-core`, and this one computes them again:
 
@@ -52,17 +63,41 @@ cargo run --release -p lowering -- builtins 1000 1 > calls.tsv
 cd proofs && lake env lean --run Run/Values.lean ../calls.tsv
 ```
 
-On 2027-01-01 there was no difference in 136,000 calls, of large sets too, and in 80,000 problems of unification, 16,542 of them with a unifier. Nine faults planted in the built-ins and three in the unification were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a smaller run with every push.
+On 2027-01-01 there was no difference in 136,000 calls, of large sets too, and in 80,000 problems of unification, 16,542 of them with a unifier. Nine faults planted in the built-ins and three in the unification were all noticed, three of them only after the random inputs had been made larger.
+
 `Run/Searches.lean` does the same for whole searches. It reads programs in the [neutral form](../experiments/lowering/FORMAT.md), takes the queries that their tasks ask in a run, and compares the answers of the Rust reference machine with those of `search`, in their order:
 
 ```sh
-cargo run --release -p lowering -- searches conformance .claude/skills 1200 1 > searches.jsonl
-cd proofs && lake env lean --run Run/Searches.lean ../searches.jsonl
+cargo run --release -p lowering -- searches conformance .claude/skills 8000 1 > searches.jsonl
+cd proofs && lake build Reader && lake env lean --run Run/Searches.lean ../searches.jsonl
 ```
 
-On 2027-01-01 the answers were the same in 3,604 searches, 7,429 of them, for the programs of the specification, of the skills, and 3,090 random ones, among them many with recursion, negated calls and aggregates. 312 of the searches had not ended, and were compared as far as they had come. Five faults planted in the search were all noticed.
+On 2027-01-01 the answers were the same in 5,630 searches, 8,404 of them, for the programs of the specification, of the skills, and 5,058 random ones, among them many with recursion, negated calls and aggregates. 443 of the searches had not ended, and were compared as far as they had come. Five faults planted in the search were all noticed.
 
-The built-ins are the same code in both machines. Unification and search are those of the reference machine; the parallel runtime has its own, which this does not reach and which is held to the reference machine by other tests. Nothing is proven of the Rust code, of the program that writes the calls and programs, or of those that read them. That the programs are well-typed and stratified, as the theorem on searches asks, is the judgement of the Rust checker.
+`Run/Traces.lean` does it for **whole runs, of the reference machine and of the parallel runtime**. The Rust side writes which task took a step after which, by which rule and with which input, and what the run showed. For a run of the parallel runtime it takes the steps from the record
+that `streamlog run --record` writes, with the search of `streamlog replay`; what was shown, and the end, come from the runtime itself. The Lean side makes choices of the steps, and lets `checkTrace` compute the run anew:
+
+```sh
+cargo run --release -p lowering -- schedules conformance .claude/skills 3000 1 > schedules.jsonl
+cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../schedules.jsonl
+```
+
+On 2027-01-01 it accepted **every one of 6,614 runs, 3,115 of them of the parallel runtime** on one to four threads, with 127,185 steps: runs of 2,625 programs, among them the cases of the specification, six programs of `examples/` and 2,422 random ones. Every rule was used but the four for bulk queries. Sixteen faults were planted
+in the reference machine; fifteen were noticed, and the sixteenth changes nothing that can be seen. One of the fifteen had gone unnoticed at first, for want of a program that reaches the rule, so eleven programs were written for the rare rules. And the runs found a fault of a released version: the record of a run could say of a member of a group that
+it had ended when a failure from above had come first, and `streamlog replay` refused a run that the specification allows.
+
+A run of your own is checked in the same way:
+
+```sh
+cargo run --release -p streamlog -- run examples/bank.kl1 --record bank.rec
+cargo run --release -p lowering -- record examples/bank.kl1 bank.rec > bank.jsonl
+cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../bank.jsonl
+```
+
+Continuous integration repeats a smaller part of all this with every push.
+
+**What this does not show.** Nothing is proven of the Rust code: a run that nobody checks may be wrong, and a checked one says nothing of the next. That a record shows all that a run did outside is not proven either, nor that a run goes on when it should. The program that writes the files and the one that
+reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there could turn one program into another. The functions are executed by Lean's interpreter, not by its kernel. And that the programs are well-typed and stratified, as the theorems ask, is the judgement of the Rust checker.
 
 ## Conventions of the development
 

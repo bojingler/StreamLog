@@ -171,7 +171,8 @@ test*). `streamlog check` tells the errors of the text and of names together, th
 `streamlog run --record run.rec` records what the parallel runtime did, and `streamlog
 replay prog.kl1 run.rec` runs the reference machine along it: the run is shown to be one of
 the specification's executions, or the first step where it is not is named. Programs of every kind can be
-replayed, those with ends and groups and those that use the host included. The replay goes at the pace of the reference machine, and slowly where many tasks live at once: it is for small runs. Both
+replayed, those with ends and groups and those that use the host included. The replay goes at the pace of the reference machine, and slowly where many tasks live at once: it is for small runs. Who doubts the reference machine can have its steps
+[checked by something proven](../../proofs/README.md#what-runs). Both
 machines name tasks alike (`0.L.s1`), in their reports too. `run --counters` says what a run
 did (calls per procedure, messages per channel, how often tasks waited), `run --batches`
 how its bulk queries were batched, and `run --inspect <ms>` where every task stands, while

@@ -155,6 +155,12 @@ $ streamlog replay sieve.kl1 run.rec
 the run is an execution of the reference machine: 1744 steps, outcome ✓
 ```
 
+A record serves a second judge, too: a [checker that is proven in Lean](../../proofs/README.md#what-runs) computes the steps that the replay has found anew, by functions that take only steps of the
+specification's rules. It needs a clone of the repository, and leaves out runs with `tabled all` and `@gpu all` so far.
+
+Until `1.0.0-beta.26` a replay could refuse a run that is an execution: where the last member of a group came to its end just as a failure marked the group from above, the record counted it as
+ended, and the group had reported `aborted`. Such a record has to be made again.
+
 ### Memory
 
 Every command takes `--max-memory <MiB>` or `--max-memory none`: the memory the process may take. Without

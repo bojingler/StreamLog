@@ -18,14 +18,24 @@ the commit message and in this file as it stood at that commit.
 
 ### `1.0.0-beta.27`
 
-**The first parts of something proven that runs: values, built-ins, unification and the search.** Nothing changed in the language, in the program or in the libraries.
+**A checker of runs that is proven: if it accepts a trace, the specification allows this trace.** Nothing changed in the language. One fault in the records of runs is repaired.
 
 #### Added
 
-- **The canonical order, all 34 built-ins and unification as functions in Lean**, with the proof that each is what the specification defines, and that the table of the built-ins satisfies the conditions (B1) to (B4) that the theorems ask for ([what runs](proofs/README.md#what-runs)). Until now
+- **A checker of runs, proven in Lean** (`trace_checked`, [what runs](proofs/README.md#what-runs)). It computes every step of a run anew, by functions that are proven to take only steps of the rules, settling and the ends `✓` and `δ` included, and compares what is visible. This holds for every well-typed
+  program that satisfies the standing hypotheses of §4, whoever found the steps. It accepted **every one of 6,614 runs, 3,115 of them of the parallel runtime**, whose steps come from the records that `streamlog run --record` writes. Of sixteen faults planted in the reference machine fifteen were noticed, one of
+  them only after a program had been written for its rule; the sixteenth changes nothing that can be seen. Runs with `tabled all` and `@gpu all` are left out so far. You can check [a run of your own](proofs/README.md#the-rust-programs-held-against-them).
+- **The canonical order, all 34 built-ins and unification as functions in Lean**, with the proof that each is what the specification defines, and that the table of the built-ins satisfies the conditions (B1) to (B4) that the theorems ask for. Until now
   that was shown for six rows, two of them in a simpler form, and assumed for the others.
 - **The search of §3.4 as a function in Lean**, with negated calls and aggregates, and the proof that its answers are those of the specification, in the same order; if it may not take enough steps, it says so.
-- **The Rust code is held against them**: 136,000 random calls of the built-ins, 80,000 problems of unification and 3,604 searches, without a difference. Seventeen planted faults were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a part of it with every push.
+- **The Rust code is held against them, too**: 136,000 random calls of the built-ins, 80,000 problems of unification and 5,630 searches, without a difference. Seventeen planted faults were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a part of
+  all this with every push.
+- `streamlog_psi::replay::steps`: the steps of the reference machine that follow a record, for a program that wants to look at them.
+
+#### Fixed
+
+- **`streamlog replay` could refuse a run that the specification allows**, since groups exist (`0.4.0`). Where the last member of a group came to its end just as a failure marked this group from above, the group reported `aborted`, and the record said that the member had ended by itself, which no execution
+  does in that order. The same could happen between the end of an inner group and that of the group above it. Both are one step now, as in §3.1. What programs did and showed was right; only the record was not, so records of such runs have to be made again. Found by the first run for the checker.
 
 ### `1.0.0-beta.26`
 

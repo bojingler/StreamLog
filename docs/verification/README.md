@@ -1,7 +1,7 @@
 # How StreamLog is checked
 
 Three things are kept together here: a specification, proofs in Lean, and programs in Rust. **The proofs are about the language, not about the Rust code.** What
-connects the code with the language is tests.
+connects the code with the language is tests, and for single runs a checker that is proven.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
@@ -24,6 +24,7 @@ flowchart TB
     spec -- "read again by somebody who knew nothing else" --> others
     others -- "the same verdicts:<br/>cases and generated programs" --> check
     lean -. "no proof about the code" .- psi
+    lean -- "a proven checker computes<br/>single runs anew" --> pim
 ```
 
 | Link | What holds it | What it does not show |
@@ -31,6 +32,7 @@ flowchart TB
 | Specification to Lean | The rules are definitions there, and Theorems 1 to 5 are proved about them, with no axiom of our own. [`proofs/README.md`](../../proofs/README.md) says what each result assumes and how each rule is read | That the definitions say what the text says. The model that wrote them has compared them with the text, and the regression cases of §4.5 are examples there. No person has compared them |
 | Specification to the reference machine | One function for each rule. After every step the state is checked for the typing that Theorem 1 speaks of. The [cases of the specification](../../conformance/README.md) pass, small ones under every interleaving | That no rule is misread in a way that no case shows. A [second machine](../../experiments/outside-check/TRIAL.md), written from the text alone by a model of the same family, allows the same traces for 435 small programs |
 | Reference machine to the parallel runtime | The same cases on 1 to 16 workers. Runs of generated programs are followed on the reference machine, each step an allowed one. The protocol by which tasks sleep and wake is model-checked with loom, on tiny programs and with at most three preemptions in most tests | Programs of a kind that the generators don't make, and schedules that didn't come up |
+| Lean to single runs of both machines | The steps of a run, for the parallel runtime from its record, are computed anew by functions that are proven to take only steps of the rules: **a trace that they accept is one that the specification allows**. All of 6,614 runs were accepted, 3,115 of them of the parallel runtime ([what runs](../../proofs/README.md#what-runs)) | Anything about a run that nobody checked. Bulk queries, which are left out so far. That the program is well-typed is taken from the Rust checker, and the programs that write and read the files are not proven |
 | Reference machine to the bulk engine | The same cases on every device, and generated programs whose relations must be those of the definition. Each primitive of a GPU gives bit for bit what the reference device gives | The same, and devices that we don't have |
 | Specification to the checker | The cases of §2.6. And **three more checkers, each written from the specification alone** by an agent that had seen nothing of this one: they give the same verdict on almost 26,000 different generated programs ([experiment](../../experiments/lowering/RESULTS.md)) | That the four are not wrong together: all were written by models of one family, and the programs come from our generators |
 | One version to the next | The [compatibility corpus](../../corpus/README.md): 588 programs with the traces that they may show | What none of them uses |
@@ -45,7 +47,7 @@ Where a proof or a machine disagreed with the specification, the case is in [`sp
 ## Errors that code and tests share
 
 Code, tests, proofs and most of these documents were written by one AI model. So a misunderstanding may stand on both sides of a comparison, and then everything is green. This is the weakest point of all that is
-described here. Of thirteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
+described here. Of fourteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
 else, a comparison of a document with the program, or a run under other conditions.
 
 What works against it is **somebody who reads the specification without knowing the program**. On 1 January 2027 three agents in fresh sessions did that for the type checker, by rules written down before, with two more that
@@ -64,8 +66,9 @@ to share. The three also noticed what nobody had who knew the program, erratum E
 The same was done for the **reference machine** on the same day, in the [trial](../../experiments/outside-check/TRIAL.md) of a package that is meant for other readers: an agent wrote a second one from the text alone. It allows exactly the same traces as ours
 for 135 required cases and 300 hidden programs, over every order of steps. It also found two errata, E11 and E12, and nine errors in the key with which we had wanted to judge it. The same limits hold: one family of models, small programs, our generators.
 
-What is still to come is a reader from [outside](../../experiments/outside-check/owner/README.md), and more that is **proven** and runs. There is a beginning: the order of values, all 34 built-ins and unification are functions in Lean, with the proof that they are what the specification defines, and the Rust code gives the same answers in 136,000 random calls and 80,000 problems of
-unification ([what runs](../../proofs/README.md#what-runs)). The search of the pure part is proven as well, and the reference machine finds the same answers in 3,604 searches. No theorem speaks yet of a program that takes the steps of a run ([roadmap](../../ROADMAP.md#the-beta-period)).
+What is still to come is a reader from [outside](../../experiments/outside-check/owner/README.md), and more that is **proven** and runs ([roadmap](../../ROADMAP.md#the-beta-period)). There is a good part of it: the order of values, all 34 built-ins, unification, the search and the steps of a run are functions in Lean, with the proof that
+they do what the specification defines. The Rust code gives the same answers in 136,000 random calls of built-ins, 80,000 problems of unification and 5,630 searches, and the checker of runs in the table above is made of them ([what runs](../../proofs/README.md#what-runs)). So two things that were written down separately, the rules in Lean and the reference machine in Rust, have met for the
+first time in something else than a reader's eye. They agreed.
 
 ## Evaluations of the skills
 

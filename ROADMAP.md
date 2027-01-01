@@ -614,17 +614,17 @@ None of this changes the language. In this order:
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
-7. **Something proven that runs.** No theorem reaches a program that takes the steps of a run: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
-   one reference machine that is itself only tested. This is to change in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice:
+7. **Something proven that runs.** Until `1.0.0-beta.26` no theorem reached a program that takes the steps of a run: the proofs were about the rules, and the Rust programs were held to the rules by tests, all of them in the end by
+   one reference machine that is itself only tested. This changes in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice. Three are done:
    - *The values.* **Done**: the order `≺`, unification, and the complete table of the built-ins of §1.8 are functions in Lean, with the proof that they are what the specification defines and that the table meets the conditions (B1) to (B4), which had been
      assumed of it as a whole. The Rust code agrees with them in every one of 216,000 random cases ([what runs](proofs/README.md#what-runs)). To come: the unification of the parallel runtime, which is code of its own.
    - *The search* (§3.4). **Done**: a function takes the next step of a traversal, and with a limit on its steps it follows a query to its end, negated calls and aggregates by traversals of the levels below. Its answers are proven to be those of the specification, in the same order
-     (`search_correct`), and it says so if the steps were not enough. The Rust reference machine gives the same answers in 3,604 searches of programs that are read into Lean from the neutral form. To come: the searches of the parallel runtime, held against it directly.
-   - *A checker of runs.* The parallel runtime can record a run, and `streamlog replay` finds the steps between what was recorded. That search may stay unproven, if it hands over every step, and a small checker in Lean follows them:
-     **if it accepts, the run is one that the rules allow**, for every program. Each rule becomes a function that says whether *this* step is right, which is the first half of the next but one. Two places need more: that a run ended in `δ`
-     means that *no* step was possible, which is to be checked for every task; and bulk answers, for which the next step is there.
+     (`search_correct`), and it says so if the steps were not enough. The Rust reference machine gives the same answers in 5,630 searches of programs that are read into Lean from the neutral form. To come: the searches of the parallel runtime, held against it directly.
+   - *A checker of runs.* **Done, but for bulk queries.** The parallel runtime can record a run, `streamlog replay` finds the steps between what was recorded, and a checker in Lean computes each of them anew. **If it accepts a trace, the specification allows it** (`trace_checked`), for every well-typed program,
+     whoever found the steps. It accepted every one of 6,614 runs, 3,115 of them of the parallel runtime, and noticed all planted faults that can be seen ([what runs](proofs/README.md#what-runs)). To come: larger programs, for which the literal reference machine is too slow; a command for users that needs less than a clone of the repository; and runs that
+     wait for input, which have no end yet to compare.
    - *Certificates for bulk answers* (§3.6). That every row of an answer is derived, and that the answer is closed under the rules, level by level, so that none is missing. That finitely many rounds reach the extension is proven (Lemma 7(a)).
-   - *The whole machine.* For each state the list of *all* steps that are possible, with the proof that none is missing, up to the names of new channels and futures. Settling, which is no function that computes in Lean today, becomes one. Then
+   - *The whole machine.* For each state the list of *all* steps that are possible, with the proof that none is missing, up to the names of new channels and futures. The steps themselves, and settling, are there from the checker of runs. Then
      every order of events of small programs can be held against the Rust reference machine, both ways.
 
    Programs come in through the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven.

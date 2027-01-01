@@ -76,7 +76,7 @@ Something missing, or in the wrong group? Please [say so](https://github.com/boj
 
 - **The same program written by several agents**: J. Ron, B. Baudry and M. Monperrus, [N-Version Programming with Coding Agents](https://arxiv.org/abs/2606.20158) (2026); and for the control that does not get the specification, O. Grynets,
   D. Kostetskyi and V. Lyashkevych, [Measuring What a Specification Determines](https://arxiv.org/abs/2608.19475) (2026).
-- **A proven judge**, which is planned: M. Rinard, [Testing, Credible Compilation, and Verification in the Axon Verified Compiler](https://arxiv.org/abs/2605.01660) (2026), whose theorem is about a program that runs; and J. Tantow, L. Gerlach, S. Mennicke
+- **A proven judge** of single runs (`proofs/StreamLog/Run.lean`), and of bulk answers, which is planned: M. Rinard, [Testing, Credible Compilation, and Verification in the Axon Verified Compiler](https://arxiv.org/abs/2605.01660) (2026), whose theorem is about a program that runs; and J. Tantow, L. Gerlach, S. Mennicke
   and M. Krötzsch, [Verifying Datalog Reasoning with Lean](https://doi.org/10.4230/LIPIcs.ITP.2025.36) (ITP 2025), who check the results of an engine with a checker that is proven.
 
 ## Earlier work
@@ -112,7 +112,10 @@ Something missing, or in the wrong group? Please [say so](https://github.com/boj
 **Checking**
 
 - **Proofs about a model, and random tests of the program against it**: C. Disselkoen and others, [How We Built Cedar: A Verification-Guided Approach](https://arxiv.org/abs/2407.01688) (2024). It is the nearest precedent of how StreamLog is made, and a step ahead: there the model that
-  the proofs are about is the one that the program is tested against. Here they are still two.
+  the proofs are about is the one that the program is tested against. Here they are still two, joined by the checker of runs.
+- **Runs of a program held against its formal model** (`proofs/Run/Traces.lean`): H. Cirstea, M. Kuppe, B. Loillier and S. Merz, [Validating Traces of Distributed Programs Against TLA+ Specifications](https://arxiv.org/abs/2404.16075) (SEFM 2024). There a model checker looks for the steps between what was
+  recorded; here `streamlog replay` does, and a checker that is proven goes over them.
+- **A small checker that is trusted, and a large program that need not be**: R. McConnell, K. Mehlhorn, S. Näher and P. Schweitzer, [Certifying Algorithms](https://doi.org/10.1016/j.cosrev.2010.09.009) (Computer Science Review 5, 2011), who tell the history of the idea.
 
 ## The language itself
 

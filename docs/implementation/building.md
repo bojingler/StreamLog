@@ -13,7 +13,8 @@ its run-time compiler). For Linux on arm64 there is a package, which was only ru
 GitHub's runners for Linux, macOS and Windows (`.github/workflows/ci.yml`): the format
 check, the lints, every test, the conformance cases on both machines and on the devices
 without a GPU (`cpu`, `rows`, `host`, `cores`), and the device checks of `host` and
-`cores`; on Linux also the Lean proofs, with the scan for `sorry`, the loom model check
+`cores`; on Linux also the Lean proofs, with the scan for `sorry`, runs of both machines against the
+[checker that is proven](../../proofs/README.md#what-runs), the loom model check
 below, and the browser page built for WebAssembly and tested under Node. The runners have no GPU, so the GPU devices are verified on machines that have one.
 Since `0.1.5` the five jobs are required: a push to `main` lands only when all of them have
 passed on its commit. A change therefore goes to the branch `next` first, and `main` moves
