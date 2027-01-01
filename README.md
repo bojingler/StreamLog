@@ -176,7 +176,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.25`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.26`, a beta, and young (the last release is `1.0.0-beta.25`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
 **The language is settled**, in [specification](spec/foundation_specification.md) v0.13.13. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.

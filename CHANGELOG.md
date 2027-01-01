@@ -16,13 +16,16 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### Added
+### `1.0.0-beta.26`
+
+**Two applications, a second reference machine that was written from the specification alone, and a table that says which check stands behind which sentence.** Nothing changed in the language, in the program or in the libraries: what is new are the applications, tests and documents.
+
+#### Added
 
 - **Two applications** ([`apps/`](apps/README.md)), made with the Rust interface that everybody has, and ready to run as containers:
   - **A gate for AI agents.** It remembers what the agents of a session have read, written and told each other, and objects before a call of a tool that would send something out after private content and foreign text have come together. It speaks the hooks of Claude Code. Held against 22,940
     recorded runs of AgentDojo it stopped 94 % of the 1,178 attacks that had sent something out, and came between the person and harmless work in 16 % of the tasks ([results](apps/trial/agentdojo/RESULTS.md), with what speaks against them).
   - **Who may do what, and why**, for authorization models of OpenFGA. It gives the expected answer in all 1,745 tests of the 36 sample stores that it can read; it has no conditions and no modules, which the other 18 need. The gate can ask it, or any service that speaks the Authorization API 1.0.
-
 - **Which check stands behind which sentence** ([`conformance/coverage`](conformance/coverage/README.md)). The normative sections of the specification are cut into 1,179 numbered units, and a table says for each what would fail if an implementation
   violated it, or that nothing would. Two agents who did not know the program judged them apart from each other; the weaker judgement stands. For 29 units at least one of them found no check, nearly all about what the type checker must refuse. Programs were written for those that a program can reach.
   **The implementation was right in all of them.** A test holds the table to the text, to the checks that exist, and to what its page says; and it fails if a rule of execution is used by no case any more.
@@ -30,13 +33,13 @@ the commit message and in this file as it stood at that commit.
   version 0.13 of the specification had left behind ([E11 and E12](spec/ERRATA.md)); no rule changes.
 - **A check by another model** ([`experiments/outside-check`](experiments/outside-check/owner/README.md)): tasks, hidden programs and the evaluation for a person, or for a model of another family, who wants to check StreamLog from the text of its specification alone.
 
-### Changed
+#### Changed
 
 - **The README is rewritten after an independent assessment.** How StreamLog was made comes early, what is behind the state of the art is said with numbers, and how to get ready-made programs is there.
 - **The [credits](docs/credits.md) stand in three groups**: *built on*, *inspired by*, *earlier work*. Added are, among others, *Linear Promises* (Rau, Voss and Sarkar, 2021), which has the heart of our typing of promises and should have been named from the beginning; GLP, a concurrent logic language of today;
   Cedar's way to develop with proofs; and Warshall and Warren for closures by bit matrices.
 
-### Corrected
+#### Corrected
 
 - **Three pages said that we had no comparison on program analyses.** There is one, with [Soufflé](public-data/souffle/README.md), since `1.0.0-beta.22`. The published times of SRDatalog for three of its four questions are named now as well: it is ahead there.
 - The page on verification said that people had compared the definitions in Lean with the text of the specification. Nobody but the model that wrote them has.

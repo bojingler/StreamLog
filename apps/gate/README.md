@@ -67,4 +67,5 @@ Of the services that say they speak this standard we have tried none yet: [OpenF
 - It learns from events what happens between agents and which files you name in a prompt. If such an event gets lost, it does not know of it; only calls of tools are certain to be stopped.
 - While it is not running, another program on the computer can take its place, answer that nothing speaks against a call, and learn the token.
 - A recipient whom you name in a request may get whatever the agent sends, also what you did not mean. It counts as a word of its own, and longer names than that do not: `anne` is not `anne@example.org`. Your requests are kept in memory only, so a gate that starts again objects more often until you name somebody anew.
+- Without `--log` it keeps what a session has done in memory, for at most 10,000 sessions, and then takes no new one. With a log there is no such limit.
 - The log has the names of files, addresses, and commands of the agents, in clear text. It stays when a session ends; delete it when you don't need it any more.
