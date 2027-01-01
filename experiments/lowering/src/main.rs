@@ -3,7 +3,7 @@
 //! usage: lowering <conformance directory> <skills directory> <output directory> <number of hidden programs> [<first seed>]
 //!        lowering judge <directory>: our verdict on each program in the neutral form, as it is and after it was written and read again in the formal syntax
 //!        lowering runs <conformance directory> <skills directory> <output directory> <number of hidden programs> <first seed>: programs with every trace that they may show
-//!        lowering builtins <number for each> <seed>: calls of every built-in, for the table that is proven in Lean
+//!        lowering builtins <number for each> <seed>: calls of every built-in and 20 times as many problems of unification, for what is proven in Lean
 //!        lowering traces <directory>: every trace of each case of it; lowering probe <directory>: whether programs of somebody else do what their writer expects
 
 mod built;
@@ -314,7 +314,8 @@ fn main() {
         return judge(Path::new(&args[2]));
     }
     if args[1] == "builtins" {
-        return built::calls(args[2].parse().unwrap(), args[3].parse().unwrap());
+        built::calls(args[2].parse().unwrap(), args[3].parse().unwrap());
+        return built::problems(20 * args[2].parse::<u64>().unwrap(), args[3].parse().unwrap());
     }
     if args[1] == "traces" {
         return runs::traces(Path::new(&args[2]));

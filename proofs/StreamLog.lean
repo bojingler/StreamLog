@@ -107,3 +107,7 @@ import StreamLog.Evaluation13
 import StreamLog.RegressionRounds13
 import StreamLog.RegressionConst13
 import StreamLog.RegressionFlat13
+import StreamLog.Values
+import StreamLog.Sets
+import StreamLog.Table
+import StreamLog.Mgu

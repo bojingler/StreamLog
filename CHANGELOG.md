@@ -16,6 +16,16 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.27`
+
+**The first parts of something proven that runs: values, built-ins and unification.** Nothing changed in the language, in the program or in the libraries.
+
+#### Added
+
+- **The canonical order, all 34 built-ins and unification as functions in Lean**, with the proof that each is what the specification defines, and that the table of the built-ins satisfies the conditions (B1) to (B4) that the theorems ask for ([what runs](proofs/README.md#what-runs)). Until now
+  that was shown for six rows, two of them in a simpler form, and assumed for the others.
+- **The Rust code is held against them**: 136,000 random calls of the built-ins and 80,000 problems of unification, without a difference. Twelve planted faults were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a part of it with every push.
+
 ### `1.0.0-beta.26`
 
 **Two applications, a second reference machine that was written from the specification alone, and a table that says which check stands behind which sentence.** Nothing changed in the language, in the program or in the libraries: what is new are the applications, tests and documents.

@@ -1,14 +1,17 @@
 /-
-Holds the built-ins of the Rust program against the table that is proven (`StreamLog.table_ok`).
+Holds the built-ins and the unification of the Rust program against the functions that are proven
+(`StreamLog.table_ok`, `StreamLog.unify_spec`).
 
     lowering builtins 1000 1 > calls.tsv
-    lake env lean --run Run/Table.lean calls.tsv
+    lake env lean --run Run/Values.lean calls.tsv
 
 Each line of the file is a call: the name, the inputs, and the completions that the Rust program gave (the
 form is described in `experiments/lowering/src/built.rs`). This program computes the completions with
-`tableRun` and compares. What is not proven: this reader, and that the Rust program wrote down what it did.
+`tableRun` and compares. A line `unify` has two terms and the unifier that the Rust program found. Most general
+unifiers differ in the names of variables, so two are the same if each is an instance of the other. What is not proven: this reader, and that the Rust program wrote down what it did.
 -/
 import StreamLog.Table
+import StreamLog.Mgu
 
 open StreamLog
 
@@ -26,6 +29,7 @@ partial def term : List String → Option (Term × List String)
   | "c" :: g :: n :: rest => do
     let (ts, rest) ← terms (← n.toNat?) rest
     return (if ts.isEmpty then .const (.sym g) else .con g ts, rest)
+  | "x" :: n :: rest => do return (.var (← n.toNat?), rest)
   | "v" :: n :: rest => do
     let (ts, rest) ← terms (← n.toNat?) rest
     return (.setv ts, rest)
@@ -56,13 +60,38 @@ def call (line : String) : Option (String × List Term × List (List Term)) := d
   guard (tuples.length = k)
   return (name, inputs, tuples)
 
+/-- The pairs of a substitution. -/
+def pairs : List Term → Option Subst
+  | [] => some Subst.empty
+  | .var x :: t :: rest => do return (← pairs rest).upd x t
+  | _ => none
+
+/-- Whether the Rust program has found a most general unifier, or rightly none. -/
+def unifies (line : String) : Option Bool := do
+  let [_, terms, found] := line.splitOn "\t" | none
+  let [t, u] ← allTerms (terms.splitOn " ") | none
+  match unify [t] [u], found with
+  | none, found => return found == "none"
+  | some _, "none" => return false
+  | some θ, found =>
+    let ρ ← pairs (← allTerms ((found.splitOn " ").drop 1))
+    return (t.vars ++ u.vars).all (fun x => (θ.app x).subst ρ = ρ.app x ∧ (ρ.app x).subst θ = θ.app x)
+
 def main (args : List String) : IO UInt32 := do
   let lines := (← IO.FS.lines (args.headD "calls.tsv")).toList
   let mut right := 0
   let mut wrong := 0
   let mut some' := 0
   let mut seen : List String := []
+  let mut unified := 0
+  let mut apart := 0
   for line in lines do
+    if line.startsWith "unify" then
+      if unifies line = some true then
+        if line.endsWith "none" then apart := apart + 1 else unified := unified + 1
+      else
+        IO.println line; wrong := wrong + 1
+      continue
     match call line with
     | none => IO.println s!"not read: {line}"; wrong := wrong + 1
     | some (name, inputs, results) =>
@@ -75,5 +104,5 @@ def main (args : List String) : IO UInt32 := do
       else
         IO.println s!"{line}\n  proven: {repr (tableRun rankOf name inputs)}"
         wrong := wrong + 1
-  IO.println s!"{seen.length} built-ins, {right} calls the same ({some'} with a completion), {wrong} not"
+  IO.println s!"{seen.length} built-ins, {right} calls the same ({some'} with a completion); {unified} unifiers the same, {apart} times rightly none; {wrong} not"
   return if wrong = 0 ∧ seen.length = 34 then 0 else 1

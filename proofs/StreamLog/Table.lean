@@ -47,7 +47,7 @@ def Row.run (r : Row) (vin : List Term) : List (List Term) :=
   | none => []
 
 /-- Two sequences, one for the `+` and one for the `−` positions, make one tuple. -/
-theorem weave {α : Type} : ∀ (ms : List IO) (vin wout : List α),
+theorem Row.weave {α : Type} : ∀ (ms : List IO) (vin wout : List α),
     vin.length = (ms.filter (· = .inp)).length → wout.length = (ms.filter (· = .out)).length →
     ∃ tup : List α, tup.length = ms.length ∧ pick .inp ms tup = vin ∧ pick .out ms tup = wout
   | [], vin, wout, hi, ho => by
@@ -56,11 +56,11 @@ theorem weave {α : Type} : ∀ (ms : List IO) (vin wout : List α),
     exact ⟨[], rfl, rfl, rfl⟩
   | .inp :: ms, [], _, hi, _ => by simp at hi
   | .inp :: ms, v :: vin, wout, hi, ho => by
-    obtain ⟨tup, h₁, h₂, h₃⟩ := weave ms vin wout (by simpa using hi) (by simpa using ho)
+    obtain ⟨tup, h₁, h₂, h₃⟩ := Row.weave ms vin wout (by simpa using hi) (by simpa using ho)
     exact ⟨v :: tup, by simp [h₁], by simp [pick, h₂], by simp [pick, h₃]⟩
   | .out :: ms, _, [], _, ho => by simp at ho
   | .out :: ms, vin, w :: wout, hi, ho => by
-    obtain ⟨tup, h₁, h₂, h₃⟩ := weave ms vin wout (by simpa using hi) (by simpa using ho)
+    obtain ⟨tup, h₁, h₂, h₃⟩ := Row.weave ms vin wout (by simpa using hi) (by simpa using ho)
     exact ⟨w :: tup, by simp [h₁], by simp [pick, h₂], by simp [pick, h₃]⟩
 
 /-- What is left to show for a row: its types are name-free, and its result has them. -/
@@ -85,7 +85,7 @@ theorem Row.ok {P : Program} {b : Sym} (r : Row) (ht : r.Typed P.D)
       · rename_i a ha
         have hw : r.out a = some wout := by simpa using h
         have hv := (r.read_iff vin a).mp ha
-        obtain ⟨tup, h₁, h₂, h₃⟩ := weave r.schema.modes vin wout
+        obtain ⟨tup, h₁, h₂, h₃⟩ := Row.weave r.schema.modes vin wout
           (by rw [hv]; exact r.inLen a) (r.outLen a wout hw)
         have hl : tup.length = r.schema.length := by rw [h₁]; simp [Schema.modes]
         exact ⟨tup, ⟨a, wout, hw, hl, by rw [h₂, hv], h₃⟩, hl, h₂, h₃⟩

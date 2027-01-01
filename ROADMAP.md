@@ -614,10 +614,10 @@ None of this changes the language. In this order:
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
-7. **Something proven that runs.** Today no theorem reaches a program that runs: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
+7. **Something proven that runs.** No theorem reaches a program that takes the steps of a run: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
    one reference machine that is itself only tested. This is to change in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice:
-   - *The values.* The order `≺`, unification, and the complete table of the built-ins of §1.8 as functions in Lean, with the proof that they meet the conditions (B1) to (B4). So far these conditions are
-     assumed of the table as a whole.
+   - *The values.* **Done**: the order `≺`, unification, and the complete table of the built-ins of §1.8 are functions in Lean, with the proof that they are what the specification defines and that the table meets the conditions (B1) to (B4), which had been
+     assumed of it as a whole. The Rust code agrees with them in every one of 216,000 random cases ([what runs](proofs/README.md#what-runs)). To come: the unification of the parallel runtime, which is code of its own.
    - *The search* (§3.4). A function that takes the next step of a traversal, and the proof that it takes this one and no other; on it rests Lemma 6, that there is only one. Negated calls and aggregates
      by traversals of the levels below. A search may never end, so it gets a number of steps, and says so if they were not enough.
    - *A checker of runs.* The parallel runtime can record a run, and `streamlog replay` finds the steps between what was recorded. That search may stay unproven, if it hands over every step, and a small checker in Lean follows them:

@@ -122,6 +122,11 @@ jobs:
       - name: Build
         working-directory: proofs
         run: lake build
+      - name: The built-ins and the unification of the Rust code against those that are proven
+        run: |
+          cargo run --release -p lowering -- builtins 300 "$GITHUB_RUN_NUMBER" > calls.tsv
+          cd proofs
+          lake env lean --run Run/Values.lean ../calls.tsv
       - name: No sorry, admit, native_decide or axiom outside Open.lean
         run: |
           hits=$(grep -rnE '\b(sorry|admit|native_decide)\b|^axiom ' proofs/StreamLog proofs/StreamLog.lean | grep -v '^proofs/StreamLog/Open.lean:' || true)

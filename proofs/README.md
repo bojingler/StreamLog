@@ -21,15 +21,36 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2026-12-24, specification v0.13.12): `lake build` succeeds (222 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (230 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (9109 constants, among them 4501 theorems and 3503
+with `Lean.collectAxioms` (9691 constants, among them 4830 theorems and 3741
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
-`Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01 a fresh copy of the repository was checked once more under Linux with
+`Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules *Values*, *Sets*, *Table* and *Mgu* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
 accepted it, 66,182 declarations with those of Lean's library. It took seven and a half minutes on 48 threads, and needs `bubblewrap`. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
+
+## What runs
+
+Four modules are functions that compute, each with the proof that it is what the specification defines:
+
+| Module | Computes | Proven |
+| --- | --- | --- |
+| `Values` | equality, the canonical order `≺` (§1.2), being a value (§1.3) | `Term.precB_iff`, `Term.valueB_iff` |
+| `Sets` | the set value with given elements | `setOf_iff`: it is the one ascending list of them; `setOf_total`: for values of one type there is one |
+| `Table` | the completions of **all 34 built-ins** of §1.8 | `table_ok`: the table satisfies (B1)–(B4). `div_mod`, `make_num_den`, `readInt_numeral`, `slice_iff`, `min_iff`, `union_iff`, `inter_iff` and `diff_iff` say of single rows what §1.8 says |
+| `Mgu` | most general unifiers (§1.7) | `unify_spec`: what it gives is one, and if it gives none, there is none |
+
+`Run/Values.lean` holds the Rust programs against them. The program [`lowering`](../experiments/lowering) writes random calls of every built-in and problems of unification, with the answers of `streamlog-core`, and this one computes them again:
+
+```sh
+cargo run --release -p lowering -- builtins 1000 1 > calls.tsv
+cd proofs && lake env lean --run Run/Values.lean ../calls.tsv
+```
+
+On 2027-01-01 there was no difference in 136,000 calls, of large sets too, and in 80,000 problems of unification, 16,542 of them with a unifier. Nine faults planted in the built-ins and three in the unification were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a smaller run with every push.
+The built-ins are the same code in both machines. The unification is that of the reference machine; the searches of the parallel runtime have their own, which this does not reach. Nothing is proven of the Rust code, of the program that writes the calls, or of the one that reads them.
 
 ## Conventions of the development
 
@@ -59,6 +80,7 @@ statement at present (see "Open").
 | `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4, with S-BUILTIN, and S-NOT and S-AGG of v0.12 with their three cases each, a divergent branch stepping to itself; they read the outcome of the traversal of the level below from the program, `Program.negates` and `Program.collects`, at the predicate with its instance and, for an aggregate, at the atom with its tuple variables numbered (`canonAtom`), and `agg(S)` from `Program.aggregate`), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`); `⟦b⟧`, `C_b` (`Program.Completes`), values (`Program.IsValue`) |
 | `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; closed types in a state and `Δ ⊢ S` of v0.10.1 (`Proc.TClosed`, `State.TClosed`, `TaskClosed`, `WTC`); the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
+| `Values`, `Sets`, `Table`, `Mgu` | §1.2, §1.3, §1.7, §1.8 as functions that compute; see *What runs* |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
 | `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29, R30; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
 | `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31 and R33 (§4.5): where the traversal of the level below is infinite, S-NOT and S-AGG step to themselves and to nothing else, so every stack the search reaches is the first one: it neither stops nor answers (R33: no `n = 1` from the answers so far). R32 is in `RegressionPerfect`; R34 comes with Theorem 5(f) of v0.12 |
@@ -487,10 +509,10 @@ well-formed judgments, identification of tasks up to renaming).
 
 | Reading or hypothesis | Where | Specification |
 | --- | --- | --- |
-| The table of built-ins is a **parameter**: schemas `Decls.builtinSig`, interpretations `⟦b⟧` as `Program.interp`, completions as `Program.completions`. Every result is proved for every table that satisfies (B1)–(B4); no proof has a case for a particular built-in (the case of a call of a built-in is `WM.builtin`, from (B4) alone). `member` is an instance (`member_ok`), the fixture's table with `member`, `set::card`, `ord::lt` and `int::div` satisfies the conditions (`fixture_builtins_ok`), and so does the table of `RegressionTP` with `ord::lt`, `set::to_list` and `int::add` (`fixtureT_builtins_ok`) | `Typing`, `Dynamic`, `ConfigTyping`, `Builtin` | States the table and the conditions; the mechanization abstracts the table so that a new built-in adds no case to a proof |
+| The table of built-ins is a **parameter**: schemas `Decls.builtinSig`, interpretations `⟦b⟧` as `Program.interp`, completions as `Program.completions`. Every result is proved for every table that satisfies (B1)–(B4); no proof has a case for a particular built-in (the case of a call of a built-in is `WM.builtin`, from (B4) alone). `member` is an instance (`member_ok`), the fixture's table with `member`, `set::card`, `ord::lt` and `int::div` satisfies the conditions (`fixture_builtins_ok`), and so does the table of `RegressionTP` with `ord::lt`, `set::to_list` and `int::add` (`fixtureT_builtins_ok`). **The complete table of §1.8 does** (`table_ok`, for a program that has it: `Program.Standard`) | `Typing`, `Dynamic`, `ConfigTyping`, `Builtin` | States the table and the conditions; the mechanization abstracts the table so that a new built-in adds no case to a proof |
 | Built-in symbols and declared symbols are two constructors of `PredSym` (`builtin b`, `user p`); the reservation of `member` and of the qualified names is this separation. S-CALL is stated for `user p` only, so dispatch is disjoint by the shape of the rules | `Syntax`, `Dynamic` | States (§1.1, §3.4 "Dispatch is disjoint") |
 | Schemas: types with numbered type variables (`STy`); an instance replaces every variable by a name-free type (`IsInstance`). Name-free is the complement of `Ty.HasNames`, the least fixpoint of "`ch`/`fut` reachable through set types and constructor signatures" | `Typing` | States (§1.2, §1.8) |
-| (B1) is `BuiltinOk.nameFree`. (B2): the completions are a function to finite lists, and `BuiltinOk.complete` says the list holds exactly `C_b(v̄)` as defined from `⟦b⟧` (`Program.Completes`); computability is not expressed, a Lean function being the representation. (B3) holds by construction: `completions b v̄` takes no state, world, schedule or time. (B4): `⟦b⟧` and the completions take no instance, so "the same completions under every instance" holds by construction; `BuiltinOk.typed` is the other half, stated in every world `Δ` (with (B1) the world is immaterial). Only (B4) enters a proof so far (Lemma 5(b)); (B1), `complete` and `sorted` are for the statements not yet formulated (Lemma 5(e3), Lemma 8, Theorem 5) | `ConfigTyping` | States (B1)–(B4) |
+| (B1) is `BuiltinOk.nameFree`. (B2): the completions are a function to finite lists, and `BuiltinOk.complete` says the list holds exactly `C_b(v̄)` as defined from `⟦b⟧` (`Program.Completes`); computability is not expressed in the condition; the completions of the complete table are a function that runs (`tableRun`). (B3) holds by construction: `completions b v̄` takes no state, world, schedule or time. (B4): `⟦b⟧` and the completions take no instance, so "the same completions under every instance" holds by construction; `BuiltinOk.typed` is the other half, stated in every world `Δ` (with (B1) the world is immaterial). Only (B4) enters a proof so far (Lemma 5(b)); (B1), `complete` and `sorted` are for the statements not yet formulated (Lemma 5(e3), Lemma 8, Theorem 5) | `ConfigTyping` | States (B1)–(B4) |
 | **Canonical order of completions.** S-BUILTIN enumerates the list `P.completions b v̄` in its order. `BuiltinOk.sorted` says the list ascends strictly in `≺` of tuples (`List.Pairwise (List.Lex P.lt)`; for a strict order this makes it duplicate-free) whenever the inputs are values in the sense of §1.3 (`Program.IsValue`: set values in canonical order). The proofs about typing and preservation use membership only. `≺` is the parameter `Program.lt`; `Program.canonical` (set values, R-ALL-DONE) is now defined from it, `vs.Pairwise P.lt`, instead of being a separate abstract predicate | `Dynamic`, `ConfigTyping` | States (`w̄₁ ≺ … ≺ w̄ₖ`, tuples ordered lexicographically, §1.2) |
 | "`v̄ = in(ū)` are values" in S-BUILTIN is `varsL (in(ū)) = []`. Terms of the development may list a set value in any order (typing does not ask for the canonical order, `Syntax`), so the order condition of `sorted` is stated for `IsValue` inputs and not made a premise of the rule; otherwise a typed, realized call with a set value listed out of order would have no step | `Dynamic` | States "values"; the mechanization does not identify a set value with its canonical listing |
 | `in(ū)` and `out(ū)` are `pick .inp` and `pick .out` of the modes of the schema, the same for every instance (`Schema.inst_modes`); `(out(ū) = w̄) . G` is `Goal.eqs`, one equation per `−` position in order, and `G` itself for a test | `Typing`, `Dynamic` | States (§2.1 Notation, §3.4 after S-BUILTIN) |

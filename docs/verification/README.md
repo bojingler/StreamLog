@@ -64,7 +64,8 @@ to share. The three also noticed what nobody had who knew the program, erratum E
 The same was done for the **reference machine** on the same day, in the [trial](../../experiments/outside-check/TRIAL.md) of a package that is meant for other readers: an agent wrote a second one from the text alone. It allows exactly the same traces as ours
 for 135 required cases and 300 hidden programs, over every order of steps. It also found two errata, E11 and E12, and nine errors in the key with which we had wanted to judge it. The same limits hold: one family of models, small programs, our generators.
 
-What is still to come is a reader from [outside](../../experiments/outside-check/owner/README.md), and something **proven** that runs. Today no theorem speaks of a program that runs ([roadmap](../../ROADMAP.md#the-beta-period)).
+What is still to come is a reader from [outside](../../experiments/outside-check/owner/README.md), and more that is **proven** and runs. There is a beginning: the order of values, all 34 built-ins and unification are functions in Lean, with the proof that they are what the specification defines, and the Rust code gives the same answers in 136,000 random calls and 80,000 problems of
+unification ([what runs](../../proofs/README.md#what-runs)). No theorem speaks yet of a program that takes the steps of a run ([roadmap](../../ROADMAP.md#the-beta-period)).
 
 ## Evaluations of the skills
 

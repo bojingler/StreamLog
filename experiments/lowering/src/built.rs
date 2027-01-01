@@ -2,7 +2,9 @@
 //! (`proofs/Run/Table.lean`).
 //!
 //! A line is the name, the inputs and the completions, apart by tabs. Values are written with their parts after them, apart by spaces:
-//! `i 5`, `q 1 2`, `s 2 97 98` (two scalar values), `c cons 2 …`, `c nil 0`, `v 3 …` (a set).
+//! `i 5`, `q 1 2`, `s 2 97 98` (two scalar values), `c cons 2 …`, `c nil 0`, `v 3 …` (a set), `x 4` (a variable).
+//!
+//! And problems of unification with the unifier that the program finds: `unify`, the two terms, and the pairs of variable and term, or `none`.
 
 use std::fmt::Write as _;
 use streamlog_core::*;
@@ -32,7 +34,8 @@ fn show(t: &Term, out: &mut String) {
             write!(out, "v {}", vs.len()).unwrap();
             parts(out, vs.iter());
         }
-        other => panic!("not a value without names: {other:?}"),
+        Term::Var(x) => write!(out, "x {}", x.id).unwrap(),
+        other => panic!("neither a value without names nor a variable: {other:?}"),
     }
 }
 
@@ -190,6 +193,70 @@ pub fn calls(n: u64, seed: u64) {
             }
             out.push('\n');
         }
+    }
+    print!("{out}");
+}
+
+/// A term with variables, small and with few symbols, so that two have a unifier now and then.
+fn open(rng: &mut EditRng, depth: usize) -> Term {
+    match rng.below(if depth == 0 { 5 } else { 11 }) {
+        0..=2 => Term::Var(Var::new("X", rng.below(6) as u32)),
+        3 => Term::int(rng.below(2) as i64),
+        4 => match rng.below(3) {
+            0 => data("z", 0, vec![]),
+            1 => set(rng, &Kind::Int),
+            _ => Term::Str("a".into()),
+        },
+        5 | 6 => data("y", 1, vec![open(rng, depth - 1)]),
+        7..=9 => data("x", 2, vec![open(rng, depth - 1), open(rng, depth - 1)]),
+        _ => data("t", 3, (0..3).map(|_| open(rng, depth - 1)).collect()),
+    }
+}
+
+/// The same term with a few parts put in the place of others, which often leaves a unifier.
+fn near(rng: &mut EditRng, t: &Term, depth: usize) -> Term {
+    if rng.below(7) == 0 {
+        return open(rng, depth.min(2));
+    }
+    match t {
+        Term::Ctor(g, args) if !args.is_empty() => {
+            let args: Vec<Term> = args.iter().map(|a| near(rng, a, depth.saturating_sub(1))).collect();
+            Term::Ctor(g.clone(), args.into())
+        }
+        t => t.clone(),
+    }
+}
+
+pub fn problems(n: u64, seed: u64) {
+    let mut out = String::new();
+    for i in 0..n {
+        let mut rng = EditRng::new(seed.wrapping_add(i).wrapping_mul(0x9e37_79b9));
+        // Several equations at once, so that a variable that one of them binds stands in the next.
+        let side = |rng: &mut EditRng| -> Vec<Term> { (0..5).map(|_| open(rng, 2)).collect() };
+        let a = side(&mut rng);
+        let other = side(&mut rng);
+        let b = a.iter().zip(other).map(|(a, b)| match rng.below(3) {
+            0 if matches!(a, Term::Var(_)) => b,
+            1 => near(&mut rng, a, 2),
+            _ => Term::Var(Var::new("X", rng.below(6) as u32)),
+        });
+        let (a, b) = (data("e", 4, a.clone()), data("e", 4, b.collect()));
+        out.push_str("unify\t");
+        show(&a, &mut out);
+        out.push(' ');
+        show(&b, &mut out);
+        out.push('\t');
+        match mgu(&a, &b) {
+            None => out.push_str("none"),
+            Some(s) => {
+                write!(out, "{}", s.0.len()).unwrap();
+                for (x, t) in &s.0 {
+                    write!(out, " x {} ", x.id).unwrap();
+                    show(t, &mut out);
+                }
+            }
+        }
+        out.push('\n');
     }
     print!("{out}");
 }
