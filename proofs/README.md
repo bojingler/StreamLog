@@ -53,7 +53,16 @@ cd proofs && lake env lean --run Run/Values.lean ../calls.tsv
 ```
 
 On 2027-01-01 there was no difference in 136,000 calls, of large sets too, and in 80,000 problems of unification, 16,542 of them with a unifier. Nine faults planted in the built-ins and three in the unification were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a smaller run with every push.
-The built-ins are the same code in both machines. The unification is that of the reference machine; the searches of the parallel runtime have their own, which this does not reach. Aggregates and searches are not compared yet: that needs programs to be read into Lean. Nothing is proven of the Rust code, of the program that writes the calls, or of the one that reads them.
+`Run/Searches.lean` does the same for whole searches. It reads programs in the [neutral form](../experiments/lowering/FORMAT.md), takes the queries that their tasks ask in a run, and compares the answers of the Rust reference machine with those of `search`, in their order:
+
+```sh
+cargo run --release -p lowering -- searches conformance .claude/skills 1200 1 > searches.jsonl
+cd proofs && lake env lean --run Run/Searches.lean ../searches.jsonl
+```
+
+On 2027-01-01 the answers were the same in 4,516 searches, 11,551 of them, for the programs of the specification, of the skills, and some 3,000 random ones, among them many with recursion, negated calls and aggregates. 354 of the searches had not ended, and were compared as far as they had come. Five faults planted in the search were all noticed.
+
+The built-ins are the same code in both machines. Unification and search are those of the reference machine; the parallel runtime has its own, which this does not reach and which is held to the reference machine by other tests. Nothing is proven of the Rust code, of the program that writes the calls and programs, or of those that read them. That the programs are well-typed and stratified, as the theorem on searches asks, is the judgement of the Rust checker.
 
 ## Conventions of the development
 

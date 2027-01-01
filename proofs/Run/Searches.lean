@@ -163,5 +163,5 @@ def main (args : List String) : IO UInt32 := do
       for w in wrong do IO.println s!"{id}: {w}"
       c := { c with programs := c.programs + 1, ended := c.ended + ended, open' := c.open' + still,
                     answers := c.answers + answers, wrong := c.wrong + wrong.length }
-  IO.println s!"{c.programs} programs: {c.ended} searches to their end and {c.open'} begun, {c.answers} answers, all the same and in the same order; {c.wrong} different; {c.unread} lines not read"
+  IO.println s!"{c.programs} programs: {c.ended} searches to their end and {c.open'} begun, {c.answers} answers the same and in the same order; {c.wrong} searches different; {c.unread} lines not read"
   return if c.wrong = 0 ∧ c.unread = 0 ∧ c.programs > 0 then 0 else 1
