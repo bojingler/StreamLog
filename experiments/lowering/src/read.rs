@@ -1,7 +1,7 @@
 //! Programs in the neutral form read back, so that our checker can judge programs that our front ends would never write.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use streamlog_core::*;
 
@@ -396,7 +396,10 @@ fn received(names: &[&str], ids: &[u32]) -> (Var, Vec<Var>) {
 
 /// The program that the text stands for, or why it is none that our data structures can hold.
 pub fn program(text: &str) -> R<Program> {
-    let j = &Text8(text.as_bytes(), 0).value()?;
+    of_json(&Text8(text.as_bytes(), 0).value()?)
+}
+
+fn of_json(j: &Json) -> R<Program> {
     let mut p = Program::empty();
     for d in j.each("data", |d| {
         Ok(DataDecl {
@@ -422,7 +425,7 @@ pub fn program(text: &str) -> R<Program> {
     let vars =
         |names: &[&str], ids: &[u32]| names.iter().zip(ids).map(|(x, id)| Var::new(base(x), *id)).collect();
     // A name declared twice is refused by the front end, which has both declarations before it.
-    let mut declared = std::collections::BTreeSet::new();
+    let mut declared = BTreeSet::new();
     let mut once = |n: &Symbol| {
         if declared.insert(n.clone()) { Ok(()) } else { Err(format!("`{n}` is declared twice")) }
     };
@@ -480,4 +483,74 @@ pub fn program(text: &str) -> R<Program> {
     p.main = names.process(j.get("main")?)?;
     p.next_id = 1_000_000;
     Ok(p)
+}
+
+/// A program with what the environment gives it, and for a program of somebody else the unit of the specification that it is about, and what is expected of it.
+pub struct Case {
+    pub unit: String,
+    pub program: Program,
+    pub inputs: Vec<(Symbol, Term)>,
+    pub expect: Expect,
+}
+
+/// What is expected of a program.
+pub enum Expect {
+    /// Nothing is said, or that it is accepted.
+    Accept,
+    Reject,
+    /// These traces and no others.
+    Traces(BTreeSet<Vec<String>>),
+    Some {
+        possible: BTreeSet<Vec<String>>,
+        impossible: BTreeSet<Vec<String>>,
+    },
+}
+
+impl std::fmt::Display for Expect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Expect::Accept => f.write_str("accept"),
+            Expect::Reject => f.write_str("reject"),
+            Expect::Traces(t) => write!(f, "exactly {t:?}"),
+            Expect::Some { possible, impossible } => {
+                write!(f, "possible {possible:?}, impossible {impossible:?}")
+            }
+        }
+    }
+}
+
+fn trace_set(j: &Json, key: &str) -> R<BTreeSet<Vec<String>>> {
+    let labels = |t: &Json| match t {
+        Json::List(labels) => labels.iter().map(|l| l.itself().map(str::to_string)).collect(),
+        _ => Err("a trace is a list of labels".into()),
+    };
+    if j.get(key).is_err() { Ok(BTreeSet::new()) } else { Ok(j.each(key, labels)?.into_iter().collect()) }
+}
+
+/// A case: `program`, and if they are there `inputs`, `unit` and `expect`.
+pub fn case(text: &str) -> R<Case> {
+    let j = &Text8(text.as_bytes(), 0).value()?;
+    let body = j.get("program")?;
+    let program = of_json(body)?;
+    let places = program
+        .datas
+        .iter()
+        .flat_map(|d| d.alts.iter().zip(0..).map(|((c, _), i)| (c.to_string(), i)))
+        .collect();
+    let names = Names { places, ext: Vec::new(), scope: RefCell::default(), next: Cell::new(0) };
+    let inputs = match j.get("inputs") {
+        Ok(_) => j.each("inputs", |i| Ok((Symbol::new(i.str("channel")?), names.term(i.get("value")?)?)))?,
+        Err(_) => Vec::new(),
+    };
+    let expect = match j.get("expect") {
+        Err(_) => Expect::Accept,
+        Ok(Json::Str(s)) if s == "accept" => Expect::Accept,
+        Ok(Json::Str(s)) if s == "reject" => Expect::Reject,
+        Ok(e) if e.get("traces").is_ok() => Expect::Traces(trace_set(e, "traces")?),
+        Ok(e) if e.get("possible").is_ok() || e.get("impossible").is_ok() => {
+            Expect::Some { possible: trace_set(e, "possible")?, impossible: trace_set(e, "impossible")? }
+        }
+        Ok(_) => return Err("`expect` is none of the forms of the task".into()),
+    };
+    Ok(Case { unit: j.str("unit").unwrap_or_default().to_string(), program, inputs, expect })
 }

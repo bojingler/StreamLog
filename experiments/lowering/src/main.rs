@@ -2,8 +2,11 @@
 //!
 //! usage: lowering <conformance directory> <skills directory> <output directory> <number of hidden programs> [<first seed>]
 //!        lowering judge <directory>: our verdict on each program in the neutral form, as it is and after it was written and read again in the formal syntax
+//!        lowering runs <conformance directory> <skills directory> <output directory> <number of hidden programs> <first seed>: programs with every trace that they may show
+//!        lowering traces <directory>: every trace of each case of it; lowering probe <directory>: whether programs of somebody else do what their writer expects
 
 mod read;
+mod runs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -307,6 +310,16 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args[1] == "judge" {
         return judge(Path::new(&args[2]));
+    }
+    if args[1] == "traces" {
+        return runs::traces(Path::new(&args[2]));
+    }
+    if args[1] == "probe" {
+        return runs::probe(Path::new(&args[2]));
+    }
+    if args[1] == "runs" {
+        let n = |i: usize| args[i].parse::<u64>().unwrap();
+        return runs::set(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), n(5) as usize, n(6));
     }
     let (cases, skills, out, count) =
         (&args[1], &args[2], Path::new(&args[3]), args[4].parse::<usize>().unwrap());

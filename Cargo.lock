@@ -86,6 +86,7 @@ dependencies = [
  "streamlog-check",
  "streamlog-core",
  "streamlog-gen",
+ "streamlog-psi",
  "streamlog-syntax",
 ]
 
