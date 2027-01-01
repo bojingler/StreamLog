@@ -2,7 +2,7 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.24, specification v0.13.12
+The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.24, specification v0.13.13
 
 *The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
@@ -40,9 +40,9 @@ StreamLog takes up this line. From our point of view the project left four thing
 - **A language design** that combines encapsulated search, concurrent tasks, linear promises that can travel in messages, groups that report failure as a value, and Datalog with stratified
   negation and aggregates. Each of these exists elsewhere, and some languages join several: Flix has Datalog, channels and structured concurrency [40, 58], and the Verse calculus has the first and all
   answers of a search as expressions [57]. We know of none that has them all.
-- **A specification**, closed at v0.13.12, with typing rules, an operational semantics, theorems with proof sketches, and test cases whose verdicts were derived by hand.
+- **A specification**, v0.13.13, with typing rules, an operational semantics, theorems with proof sketches, and test cases whose verdicts were derived by hand.
 - **A mechanization in Lean 4** of the specification's theorems, with a list of what each result assumes and how each rule was read (Section 4). The proofs, the checker and the machines found nine errors
-  in the specification.
+  in the specification, and independent readers a tenth.
 - **An implementation** with a reference machine that is slow and literal, and a parallel runtime and a bulk engine that are neither (Section 5).
 - **A chain of tests** that holds the second kind to the first (Section 6), with what each link does not show.
 - **Measurements** on three machines, with conditions (Section 7).
@@ -345,7 +345,7 @@ A mechanized theorem is about its definitions. These were written from the text 
 
 ### 4.4 What proofs and machines found
 
-Nine errors of the specification are [on record](../spec/ERRATA.md), and all were corrected by its author. Four of them (E1, E7, E8, E9) made a lemma or theorem false as it was written. The others were a missing premise, wrong or inconsistent test cases, and a disagreement between two sections.
+Ten errors of the specification are [on record](../spec/ERRATA.md), and all were corrected by its author. Five of them (E1, E7, E8, E9, E10) made a lemma or theorem false as it was written. The others were a missing premise, wrong or inconsistent test cases, and a disagreement between two sections.
 
 | Found by | Errata | Example |
 | --- | --- | --- |
@@ -353,6 +353,7 @@ Nine errors of the specification are [on record](../spec/ERRATA.md), and all wer
 | Writing the checker, and its cases | E2, E3, E4 | E2: the rule for aggregates admitted a counted variable that the atom does not bind, so the set to be counted could be infinite |
 | Reference machine | E5 | A test fixture declared a reserved name |
 | Parallel runtime | E6 | Two sections disagreed on a send to an abandoned channel |
+| Three type checkers, written from the specification alone | E10 | The call of a group was missing among the uses of a procedure, so that by the letter a program could have infinitely many instances. The lemma that excludes this is proved in Lean, where the uses are given as data; the gap was in the step before |
 
 *Table 2. Errata by the tool that found them.*
 
@@ -479,7 +480,7 @@ No proof reaches the code. Instead there is a chain, in which each part is compa
 
 | Method | What is compared | Its limits |
 | --- | --- | --- |
-| **Required cases** | 385 cases on the runtime and each device, 375 on the reference machine: the examples and cases of the specification, with verdicts and traces derived by hand, and cases of our own | They show the cases that somebody thought of |
+| **Required cases** | 387 cases on the runtime and each device, 377 on the reference machine: the examples and cases of the specification, with verdicts and traces derived by hand, and cases of our own | They show the cases that somebody thought of |
 | **State validation** | On the reference machine, `Δ ⊢ S` after every transition, for cases and generated programs. The validator itself is tested with states that it must reject | Validator and machine were written from the same reading |
 | **Exhaustive exploration** | Every interleaving of the concurrent cases and of small programs | Small programs only |
 | **Runs as executions** | Generated well-typed programs run on the parallel runtime; the reference machine must find an execution with the same events and end | Programs that the generators do not make; schedules that did not occur |
@@ -500,7 +501,7 @@ program did not have, if a group failed. Releases 0.3.0, 0.4.0 and 0.4.7 crashed
 say that every run was explored. And from 0.3.0 to 1.0.0-beta.11 the workspace server `streamlog mcp` read tables from outside the directory to which it is confined. The first of these errors is exactly what Theorem 4(b) and Lemma 7 exclude for the language, while 4(a), that the two forms agree, held all the time.
 It shows how far a theorem about the language is from one about the code.
 
-**A promise over time.** The language is closed. A program that is accepted stays accepted and keeps its meaning, with one exception: a program that was accepted by mistake, against the specification. Version 1.0.0 is to follow six months after the language was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. That day has not come yet.
+**A promise over time.** The specification was closed on 24 December 2026 and reopened on 1 January 2027 to correct E10; the promise does not depend on that. A program that is accepted stays accepted and keeps its meaning, with one exception: a program that was accepted by mistake, against the specification. Version 1.0.0 is to follow six months after the language was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. That day has not come yet.
 
 ## 7. Evaluation
 
@@ -605,8 +606,8 @@ Motik et al. [38]. DBSP [39] is a general theory, which we do not use.
 
 **Of the proofs.** They are about definitions that were transcribed by hand from the specification. If a rule was misread in the same way in Lean and in Rust, neither would tell.
 
-**Of the process.** The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents on the author's decisions, and some passages of the specification were taken from its proposals. So reference machine, runtime, tests, planted faults and proofs share one origin, which had a part in the specification, too, and errors in them may be correlated. The remedies are partial: verdicts derived by hand in the specification, a proof checker that does not trust its author, and evaluators written apart
-from each other. We know of no review by an outside expert.
+**Of the process.** The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents on the author's decisions, and some passages of the specification were taken from its proposals. So reference machine, runtime, tests, planted faults and proofs share one origin, which had a part in the specification, too, and errors in them may be correlated. The remedies are partial: verdicts derived by hand in the specification, a proof checker that does not trust its author, evaluators written apart
+from each other, and, for the type checker, three more that were written from the specification alone and agree with ours on almost 26,000 different programs ([experiment](../experiments/lowering/RESULTS.md)). These, too, were written by a model of the same family. We know of no review by an outside expert.
 
 **Of age and use.** The first commit is of 8 December 2026. There is one implementation. We know of no use outside the project. The usability of the language has been tried only with assistants of the same model, which is no user study.
 
@@ -691,7 +692,7 @@ Commands are run in a clone of the [repository](https://github.com/bojingler/Str
 | The theorems in Lean, no `sorry`, no further axiom | `lake build` in `proofs/`; statements in `StreamLog/Standing13.lean` and `StreamLog/Theorems45v13.lean`; each name with its assumptions in [`proofs/README.md`](../proofs/README.md) |
 | The hypotheses can be met | `standing` in `proofs/StreamLog/RegressionExt.lean` |
 | Errata | [`spec/ERRATA.md`](../spec/ERRATA.md) |
-| 385 and 375 required cases | `streamlog conform conformance`; the same with `--machine psi` |
+| 387 and 377 required cases | `streamlog conform conformance`; the same with `--machine psi` |
 | Generated programs, validation, differential tests | `cargo test`; `STREAMLOG_PROPERTY_RUNS=2000` for longer runs ([building.md](implementation/building.md)) |
 | Model checking | `RUSTFLAGS="--cfg loom" cargo test --release -p streamlog-pim --lib model` |
 | Device conformance | `streamlog devices`; `streamlog device check <name>`; `streamlog conform --device <name>` |

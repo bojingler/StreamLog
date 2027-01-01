@@ -26,10 +26,11 @@ several possible outcomes may show another one each time; `streamlog ref explore
 
 ## What can change
 
-- **The language is closed** since `1.0.0-beta.1`: a program that a version accepts is accepted by every later one and means
+- **The language is settled** since `1.0.0-beta.1`: a program that a version accepts is accepted by every later one and means
   the same. So extensions of the language wait until after `1.0.0`. Ideas for them are welcome now.
-- **The specification** is its author's text. A place where it is wrong or can be read in two ways is worth an issue: it is
-  recorded in [`spec/ERRATA.md`](spec/ERRATA.md).
+- **The specification** is its author's text, and open for corrections again since 2027-01-01. A place where it is wrong or can be read in two
+  ways is worth an issue: it is recorded in [`spec/ERRATA.md`](spec/ERRATA.md). You need not know the program to find one, and it is better not to:
+  three readers who had only the text found [the last one](experiments/lowering/RESULTS.md).
 - **`streamlog-host`** may change until `1.0.0`. The other crates are the inside and change at any time.
 
 ## Code
@@ -76,6 +77,7 @@ specification doesn't have. What a sentence means, only a reader sees. So look a
 | `tools` | `docs/integrations/souffle.md`, `public-data/souffle/README.md` |
 | `proofs/StreamLog` | `proofs/README.md`, `docs/verification/README.md` |
 | `conformance` | `conformance/README.md`, `docs/verification/README.md` |
+| `experiments` | `docs/verification/README.md` |
 | `.github/workflows` | `docs/implementation/building.md` |
 
 `README.md`, `docs/README.md` and `CHANGELOG.md` belong to every change that somebody can notice.

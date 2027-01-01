@@ -123,11 +123,12 @@ The measurements, their conditions and what they do not show are in [`docs/perfo
 
 ## Status
 
-Version `1.0.0-beta.24`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
+Version `1.0.0-beta.25`, a beta, and young (the last release is `1.0.0-beta.24`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is
 not meant for production.
 
-**The language is closed.** Its [specification](spec/foundation_specification.md), v0.13.12, was closed on 2026-12-24, and a program that this version
-accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification. [What is
+**The language is settled.** Its [specification](spec/foundation_specification.md), now v0.13.13, was closed on 2026-12-24 and reopened on 2027-01-01 to
+correct an omission in its text. The promise stands: a program that this version accepts is accepted by every later one and keeps its meaning, unless it was
+accepted by mistake, against the specification. [What is
 promised](docs/reference/compatibility.md) is written down, and a test holds every version to it with the 588 programs of the [compatibility
 corpus](corpus/README.md). `1.0.0` follows six months after StreamLog was first used by somebody outside this project, if the last six months brought no
 erratum and no change of meaning ([`ROADMAP.md`](ROADMAP.md)). **If you use it for something of your own, however small, please [tell

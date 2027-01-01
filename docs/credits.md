@@ -86,5 +86,9 @@ When a set changes by a few elements, what was computed for the one before is co
 - **The comparison with Soufflé** (`public-data/souffle`) uses two of these programs, `hmmer` and `lubm`, the latter ported by A. Potter from the
   [Lehigh University Benchmark](http://swat.cse.lehigh.edu/projects/lubm/), and rules and facts from the [artifact](https://github.com/flowlog-rs/vldb26-artifact) (Apache-2.0) of H. Zhao, Z. Yu, S. Rao, S. Frisk, Z. Fan and P. Koutris,
   [FlowLog: Efficient and Extensible Datalog via Incrementality](https://doi.org/10.14778/3778092.3778098) (PVLDB 19, 2025).
+- **Three more type checkers** (`experiments/lowering`): the experiment repeats, with agents and for a type checker, the question of J. Knight and N. Leveson,
+  [An Experimental Evaluation of the Assumption of Independence in Multiversion Programming](https://doi.org/10.1109/TSE.1986.6312924) (IEEE TSE 12, 1986), and counts errors together as they do. Inspired by: J. Ron, B. Baudry and M. Monperrus,
+  [N-Version Programming with Coding Agents](https://arxiv.org/abs/2606.20158) (2026), who did it for the original program; and O. Grynets, D. Kostetskyi and V. Lyashkevych,
+  [Measuring What a Specification Determines](https://arxiv.org/abs/2608.19475) (2026), for the control without a specification.
 - **The proofs** are written in [Lean 4](https://lean-lang.org/).
 - **The wake protocol** is checked with [loom](https://github.com/tokio-rs/loom), which explores the interleavings of threads.

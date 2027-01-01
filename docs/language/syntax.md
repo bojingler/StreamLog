@@ -764,6 +764,11 @@ main :- (out ! 1 | out ! 2), out ! 3.
   set `{1, 2}`. Their elements must be values: a set with a variable or a name in it is not
   a term, because sets are never unified element by element. Build such a set with `all`
   or with the set built-ins (`set::insert(x, {}, s)`).
+- **A data type has at least one constructor or constant.** The grammar of §1.2 gives no lower bound; this syntax does.
+- **The constants in the rows of a table have no ascription**: `{(2)}` and not `{((2 : rat))}`. The types of the columns
+  stand beside them, and `2` is a number of a column of type `rat` as it is.
+- **Where a channel or a future stands, a name or a variable stands** (§1.5), without an ascription: `out⟨1⟩`, and not
+  `(out : ch(int))⟨1⟩`.
 - **Exactly one initial process.**
 - **Nesting.** A program nests at most 10,000 levels: each argument of a term, each type inside
   a type, each action of a sequence, each binder, each branch of an `if` and each parallel

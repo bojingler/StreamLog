@@ -34,7 +34,7 @@ In a file `reach.kl1`:
 | `streamlog devices` | lists the devices for bulk queries on this machine |
 | `streamlog mcp` | serves a workspace to an assistant over the Model Context Protocol |
 
-This is a beta. The language is closed: a program that this version accepts is accepted by every later one, and means
+This is a beta. The language is settled: a program that this version accepts is accepted by every later one, and means
 the same, unless it was accepted by mistake, against the specification.
 
 Something wrong, missing or unclear? Please

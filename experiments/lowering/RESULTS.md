@@ -1,6 +1,6 @@
 # Results
 
-1 January 2027. The rules are in [RULES.md](RULES.md); they were sealed before the first implementation existed, and the controls were added before any result was looked at. The five programs and the notes of their writers are in `programs/`, as they were handed in.
+1 January 2027. The rules are in [RULES.md](RULES.md); they were sealed before the first implementation existed, and the controls were added before any result was looked at. The set of programs is made again at commit `d448b00`, the one that sealed the rules; with a later state of the conformance suite it is another one. The five programs and the notes of their writers are in `programs/`, as they were handed in.
 
 | Program | Specification | Lines | Time | SHA-256 of `check.py` |
 | --- | --- | ---: | ---: | --- |
@@ -52,7 +52,7 @@ So our front end refuses four things that the text allows or leaves open. No acc
 
 ## What it found in the specification
 
-- **§1.9, *No polymorphic recursion*: the list of uses leaves out the call in `group w q(ē)`.** By the letter a procedure could call itself at ever larger types through `group`, and Lemma 10(c), finitely many instances, would be false. A, B, C and our checker all count it as a use. All three reported the gap.
+- **§1.9, *No polymorphic recursion*: the list of uses leaves out the call in `group w q(ē)`.** By the letter a procedure could call itself at ever larger types through `group`, and Lemma 10(c), finitely many instances, would be false. A, B, C and our checker all count it as a use. All three reported the gap. It is erratum E10 (`spec/ERRATA.md`), corrected by the author in v0.13.13 on the same day; the three checkers and ours agree on the new case N71 and on its control.
 - Appendix C, *Operator notation*, still says that a `+` parameter makes a predicate ineligible, which §3.6 has allowed for relations since v0.12. Appendix C is not normative.
 
 ## Rule 1

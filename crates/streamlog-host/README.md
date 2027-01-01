@@ -44,7 +44,7 @@ It needs Rust 1.85 and nothing but the other crates of StreamLog, which are its 
 
 ## This is a beta
 
-The language is closed: a program that this version accepts is accepted by every later one, and means the same, unless it was accepted by mistake, against
+The language is settled: a program that this version accepts is accepted by every later one, and means the same, unless it was accepted by mistake, against
 the specification. The
 interface of this crate may still change until `1.0.0`, and the
 [changelog](https://github.com/bojingler/StreamLog/blob/main/CHANGELOG.md) says so when it does; `=` in front of the

@@ -6,7 +6,7 @@ connects the code with the language is tests.
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-    spec["<b>Specification</b> v0.13.12<br/>rules, theorems, required cases"]
+    spec["<b>Specification</b> v0.13.13<br/>rules, theorems, required cases"]
     lean["<b>Lean 4</b><br/>the rules as definitions,<br/>the theorems proved"]
     psi["<b>Reference machine</b> (Rust)<br/>one function for each rule"]
     pim["<b>Parallel runtime</b> (Rust)"]
@@ -18,6 +18,11 @@ flowchart TB
     spec -- "required cases, run as tests" --> delta
     psi -- "every run must be one of its executions:<br/>cases and generated programs" --> pim
     psi -- "the same answers:<br/>cases and generated programs" --> delta
+    check["<b>Checker</b> (Rust)"]
+    others["<b>Three more checkers</b> (Python)<br/>each written from the text alone"]
+    spec -- "written down again by hand" --> check
+    spec -- "read again by somebody who knew nothing else" --> others
+    others -- "the same verdicts:<br/>cases and generated programs" --> check
     lean -. "no proof about the code" .- psi
 ```
 
@@ -27,6 +32,7 @@ flowchart TB
 | Specification to the reference machine | One function for each rule. After every step the state is checked for the typing that Theorem 1 speaks of. The [cases of the specification](../../conformance/README.md) pass, small ones under every interleaving | That no rule is misread in a way that no case shows |
 | Reference machine to the parallel runtime | The same cases on 1 to 16 workers. Runs of generated programs are followed on the reference machine, each step an allowed one. The protocol by which tasks sleep and wake is model-checked with loom, on tiny programs and with at most three preemptions in most tests | Programs of a kind that the generators don't make, and schedules that didn't come up |
 | Reference machine to the bulk engine | The same cases on every device, and generated programs whose relations must be those of the definition. Each primitive of a GPU gives bit for bit what the reference device gives | The same, and devices that we don't have |
+| Specification to the checker | The cases of §2.6. And **three more checkers, each written from the specification alone** by an agent that had seen nothing of this one: they give the same verdict on almost 26,000 different generated programs ([experiment](../../experiments/lowering/RESULTS.md)) | That the four are not wrong together: all were written by models of one family, and the programs come from our generators |
 | One version to the next | The [compatibility corpus](../../corpus/README.md): 588 programs with the traces that they may show | What none of them uses |
 
 A test that never fails proves little. So we put mistakes into the code on purpose, such as a lost wake-up, a wrong order or a dropped row, and see whether the tests find them. The
@@ -34,7 +40,28 @@ changelog says for each version how many there were and which were not found.
 
 The [white paper](../white-paper.md) has all this in more detail, with the errors that escaped (Section 6), and what the proofs assume (Section 4).
 
-Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): nine so far, all corrected in the text by its author.
+Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): ten so far, all corrected in the text by its author.
+
+## Errors that code and tests share
+
+Code, tests, proofs and most of these documents were written by one AI model. So a misunderstanding may stand on both sides of a comparison, and then everything is green. This is the weakest point of all that is
+described here. Of thirteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
+else, a comparison of a document with the program, or a run under other conditions.
+
+What works against it is **somebody who reads the specification without knowing the program**. On 1 January 2027 three agents in fresh sessions did that for the type checker, by rules written down before, with two more that
+did *not* get the specification as a control:
+
+| | 1,000 hidden programs | 29,028 further ones, by no rule fixed before |
+| --- | ---: | ---: |
+| the three, and our checker | the same verdict on all | the same verdict on all |
+| the first control | 89.1 % | 80.6 % |
+| the second control | 97.1 % | 90.5 % |
+
+The controls were often wrong at the same programs, 2,379 times where chance would give 532: what a model takes for granted, another session of it takes for granted, too. With the specification there was nothing left
+to share. The three also noticed what nobody had who knew the program, erratum E10. And where programs were altered so that no front end of ours would write them, it showed three rules of our concrete syntax that no page had named. The programs, the rules and the limits are in
+[`experiments/lowering`](../../experiments/lowering/RESULTS.md).
+
+For the reference machine and the runtime nobody has done this yet. It is [next](../../ROADMAP.md#the-beta-period).
 
 ## Evaluations of the skills
 

@@ -8,7 +8,7 @@ done.
 
 The versions, the order of the releases and the decisions listed under *Decided* are
 agreed. The language is defined by the specification, which its author closed at v0.13.12 on
-2026-12-24. The implementation does not edit it: what comes after 1.0 names what a later version of
+2026-12-24 and reopened on 2027-01-01 for corrections; v0.13.13 is in force. The implementation does not edit it: what comes after 1.0 names what a later version of
 the specification would have to take up, and its text is for its author to write. Where the implementation disagrees with a verdict of the specification,
 the finding goes to `spec/ERRATA.md`.
 
@@ -351,13 +351,13 @@ through the control room and the laboratory.
 
 ## Versions
 
-- **Beta, `1.0.0-beta.N`**, since 2026-12-24. The language is closed and sound: a program that is
+- **Beta, `1.0.0-beta.N`**, since 2026-12-24. The language is settled and sound: a program that is
   accepted keeps its meaning from then on. Its meaning is the set of its visible traces,
   outcomes included (§3.7, §4): a later version may produce fewer of them, with a stricter
   scheduler say, but never another one. `docs/reference/compatibility.md` (*What is normative, and what is promised*) says what else stays. `N` counts the pushes to the main branch; those that are
   released say so.
 - **`1.0.0`**: six months after StreamLog was first used by somebody outside the project, if the last six
-  months brought no erratum and no change of meaning (*Decided*, items 44 and 50). So it has no date yet.
+  months brought no erratum and no change of meaning (*Decided*, items 44 and 50). So it has no date yet. The last erratum is E10, of 2027-01-01.
 - **Alpha, `0.x.y`**, until then. An alpha release was `0.x.0`, and between two releases `y` counted
   the pushes. It promised that what the tools accept is sound as far as we know and that a build
   can be named, and not that the language stays as it is.
@@ -366,7 +366,7 @@ The alpha releases were `0.1.0`, `0.2.0`, `0.3.0` and `0.4.0`, and within the la
 with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. A `0.5.0` was
 planned for closing the language; its work went into the pushes `0.4.11` to `0.4.23`.
 
-The specification has versions of its own and is closed at v0.13.12 (2026-12-24, v0.13 of 2026-12-17
+The specification has versions of its own and stands at v0.13.13 (2027-01-01: erratum E10 corrected in v0.13.12 of 2026-12-24, which was v0.13 of 2026-12-17
 with errata E5 to E9 corrected, depth-first search fixed as the meaning of the forms that search, a
 rule for what a later version may take from a program, one for library modules and their open types,
 and one written form for every value). v0.13 brought channels that close, promises carried by
@@ -536,9 +536,10 @@ What 0.4 leaves:
 *Opens:* the language to everyone who must keep what they wrote.
 
 The owner closed the specification at v0.13.12 on 2026-12-24 (*Decided*, items 42 and 43). What
-could not be changed afterwards was decided and written down before. Beta rests on five things:
+could not be changed afterwards was decided and written down before. On 2027-01-01 the specification was reopened to correct an omission, and Beta's promise to programs did not
+change (item 51). Beta rests on five things:
 
-1. **The specification is closed.** No erratum is open: E1 to E9 are corrected in it
+1. **The specification is settled.** No erratum is open: E1 to E10 are corrected in it
    (`spec/ERRATA.md`). `docs/language/syntax.md` is normative for what the specification leaves open: both
    grammars, the notation, the library, the host interface, the exit statuses and the limits.
 2. **The programs of 0.2, 0.3 and 0.4 run.** The promise that a program keeps its meaning is worth
@@ -589,6 +590,20 @@ None of this changes the language. In this order:
 3. **Engines that scale**, the optimizations for each platform, below; most are in `1.0.0-beta.7`.
 4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
    with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it. It is on crates.io since `1.0.0-beta.11` (*Decided*, item 46).
+
+5. **Readers who do not know the program.** The specification was lowered a second, third and fourth time: three agents wrote type checkers from its text
+   alone, and agreed with ours on almost 26,000 different programs, while two controls without the text did not ([results](experiments/lowering/RESULTS.md),
+   *Decided*, item 52). It is the best means that we have found against errors that code and tests share, and it found an erratum besides. What follows from it:
+   - *The same for the machines.* A reference machine written from §3 alone, compared with ours on small programs over every order of events. There a shared
+     misreading would weigh most: the runtime, the devices and the corpus are all held to this one machine.
+   - *The same for a part of the bulk layer*, §3.6: an evaluator of eligible predicates from the text alone, on numbers and sets of every size, since the longest-lived fault of a
+     release was there.
+   - *By others.* A model of another family, and best of all people. Nothing that one family of models writes can show what it takes for granted.
+   - *Always with a control* that does not get the text. Without one, agreement says little.
+   - *The three checkers stay*, as further judges of generated programs before a release that changes the checker or the specification.
+   - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
+     and the graph of Lemma 10(c) to be made from a program in Lean.
+   - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
@@ -1013,6 +1028,10 @@ user and, where it reached the language, by specification v0.11:
     that somebody who has no part in the project wrote a program of their own with it, or built it into one, and that this can be seen: in an issue,
     in a discussion, in a repository. Downloads do not count, since machines make them, too, and StreamLog itself reports nothing to anybody.
     The day of the first use will be written down here. So far we know of none.
+51. **The specification is reopened**, by its author on 2027-01-01, for corrections. v0.13.13 corrects erratum E10 in the wording that the implementation suggested: the call of a
+    group counts as a use of the procedure (§1.9). No rule and no required trace changed, and no program that was accepted is refused, since the checker had always counted it. What Beta
+    promises to programs stands. The six quiet months that `1.0.0` asks for begin anew with this day.
+52. **What the experiment with independent type checkers showed goes into the plan and the documents**, asked for by the owner on 2027-01-01 (*The beta period*, item 5).
 
 ## Standing work
 

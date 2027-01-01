@@ -260,4 +260,7 @@ groups (0.3.7), and refuses the program, as the three implementations do.
 **Suggested correction.** "… as a spawned call, *as the call of a `group`*, or as the predicate of a
 query form."
 
-**Status.** To be reported to the author.
+**Status.** Reported to the author on 2027-01-01, and **corrected in v0.13.13** the same day (Appendix A,
+*Correction in v0.13.13*): the call of a group is a use (§1.9), and §2.5, §2.7 and the sketch of
+Lemma 10 name (group) beside (proc) and (spawn). The regression case is N71 (§2.6). The specification,
+closed on 2026-12-24, was reopened for it.

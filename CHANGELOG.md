@@ -16,6 +16,28 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.25`
+
+**The specification is v0.13.13, and the type checker has been written three more times, by readers who had only its text.** No program changes its meaning, none that was accepted is refused, and the runtime is that of `1.0.0-beta.24`.
+
+#### Changed
+
+- **Specification v0.13.13.** Its author reopened it to correct erratum E10: the call in `group w q(…)` counts as a use of the procedure `q`, like a spawned call (§1.9). By the letter of v0.13.12 a procedure could call itself through a group at ever larger types, and a program
+  could have infinitely many instances. The checker had always refused that, so nothing changes for programs. New are the case N71 and its control.
+- **The documents say that the language is settled, and no longer that it is closed.** What is promised to programs [stands as it was](docs/reference/compatibility.md).
+
+#### Added
+
+- **An experiment on errors that code and tests share** ([`experiments/lowering`](experiments/lowering/RESULTS.md)). Three agents in fresh sessions wrote type checkers from the specification alone, by rules that were committed before they began. They and ours give the same verdict on
+  all of 1,000 programs that they had not seen, and on all of 29,028 further ones (almost 26,000 different ones in all). Two controls that did not get the specification reached 81 to 97 %, and were wrong together four to six times as often as chance would have it. The three noticed E10.
+  [What it shows and what it doesn't](docs/verification/README.md#errors-that-code-and-tests-share), and [what follows](ROADMAP.md#the-beta-period).
+- Three rules of the concrete syntax are [written down](docs/language/syntax.md#restrictions-of-the-concrete-syntax) that were kept and not named: a data type has at least one constructor or constant, and there is no ascription in the rows of a table and none where a channel stands.
+
+#### Verified
+
+- 904 tests on an Apple M4 Max, and the required cases, 387 with N71 and its control, on the runtime with `cores`, `rows`, `host`, `metal`, `opencl`, `ane` and `xpu`, and 377 on the reference machine.
+- The Lean development was checked again under Linux, from a fresh copy, by all the kernels that Lean 4.36.0 bundles; each accepts it ([`proofs/README.md`](proofs/README.md)).
+
 ## [1.0.0-beta.24] - 2027-01-01
 
 The eighteenth published beta. **Large recursions that find most rows many times take less time, on a graphics card a fraction of it.** Nothing changed in the language, and no answer changed.

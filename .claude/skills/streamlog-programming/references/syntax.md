@@ -2,7 +2,7 @@
 
 Both syntaxes are read into the same core program, and all checking is done on the
 core. A file ending in `.kl1` is KL1-flavoured; any other file is formal. The reference is
-`docs/language/syntax.md` of the repository. The language is closed since `1.0.0-beta.1`: a program that is
+`docs/language/syntax.md` of the repository. The language is settled since `1.0.0-beta.1`: a program that is
 accepted keeps its meaning in every later version, and that document says what else is promised.
 
 ## Contents
