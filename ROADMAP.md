@@ -614,22 +614,23 @@ None of this changes the language. In this order:
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
-7. **A proven reference machine.** Today no theorem reaches a program that runs: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
-   one reference machine that is itself only tested. A machine written *in Lean*, as a function that computes, can be proven to take exactly the steps that the rules allow (*Decided*, item 53). Then
-   the judge is proven, and what it judges is tested against it. In Lean the rules are relations now, which say what is a step and do not find one. In this order, each part of use by itself:
-   - *The values.* The order `≺`, unification, and the complete table of the built-ins of §1.8 as functions, with the proof that they meet the conditions (B1) to (B4). So far these conditions are
+7. **Something proven that runs.** Today no theorem reaches a program that runs: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
+   one reference machine that is itself only tested. This is to change in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice:
+   - *The values.* The order `≺`, unification, and the complete table of the built-ins of §1.8 as functions in Lean, with the proof that they meet the conditions (B1) to (B4). So far these conditions are
      assumed of the table as a whole.
    - *The search* (§3.4). A function that takes the next step of a traversal, and the proof that it takes this one and no other; on it rests Lemma 6, that there is only one. Negated calls and aggregates
      by traversals of the levels below. A search may never end, so it gets a number of steps, and says so if they were not enough.
-   - *The extension* `ext(p)` (§3.6), computed in rounds. That finitely many rounds reach it is proven (Lemma 7(a)); that it is *computable* would be, then.
-   - *The tasks* (§3.3). For each state the list of all steps that are possible, with the proof that each of them is one by the rules (*sound*) and that none is missing (*complete*), up to the
-     names of new channels and futures. Settling, which is no function that computes in Lean today, becomes one.
-   - *The door.* Programs come in the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven. Out come the traces.
-   - *Its use.* The required cases; every order of events of small programs, its traces against those of the Rust reference machine, both ways; and runs of the parallel runtime, followed step by step.
+   - *A checker of runs.* The parallel runtime can record a run, and `streamlog replay` finds the steps between what was recorded. That search may stay unproven, if it hands over every step, and a small checker in Lean follows them:
+     **if it accepts, the run is one that the rules allow**, for every program. Each rule becomes a function that says whether *this* step is right, which is the first half of the next but one. Two places need more: that a run ended in `δ`
+     means that *no* step was possible, which is to be checked for every task; and bulk answers, for which the next step is there.
+   - *Certificates for bulk answers* (§3.6). That every row of an answer is derived, and that the answer is closed under the rules, level by level, so that none is missing. That finitely many rounds reach the extension is proven (Lemma 7(a)).
+   - *The whole machine.* For each state the list of *all* steps that are possible, with the proof that none is missing, up to the names of new channels and futures. Settling, which is no function that computes in Lean today, becomes one. Then
+     every order of events of small programs can be held against the Rust reference machine, both ways.
 
-   **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 6; the program that reads the neutral form; Lean's own compiler
-   and everything below it; and anything about the Rust code, which is tested against a better judge and not proven. The machine will be slow, and replaces none that we have.
+   Programs come in through the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven.
 
+   **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 6; that a record shows everything that a run did outside; that every run of the runtime is right, since only those that are checked are,
+   or that a run goes on when it should; the program that reads the neutral form; and Lean's own compiler and everything below it. The Rust code is tested against a better judge and not proven.
 8. **What an assessment suggested.** On 1 January 2027 an AI agent that had been told nothing of the project judged the repository, as another had before `1.0.0-beta.14` (*Decided*, item 55). Its corrections to the
    README, the measurements and the [credits](docs/credits.md) are made. These suggestions of it are taken into the plan, in the order of their value as we see it:
    - *`streamlog query` for relations.* It searches as Prolog does, so a rule that calls itself first goes round for ever, also where `tabled all` and `explain` answer at once. It should say so, or compute the relation when asked to.
@@ -1072,6 +1073,7 @@ user and, where it reached the language, by specification v0.11:
 54. **Conformance to the specification is measured, and comes first**, decided by the owner on 2027-01-01 on their own question whether the checks cover it (*The beta period*, item 5), together with a package by
     which another model can check StreamLog.
 55. **The README follows an independent assessment, and the credits stand in three groups**, *built on*, *inspired by* and *earlier work*, for the release after `1.0.0-beta.25`; the owner left it to the implementer on 2027-01-01 whether to keep this (*The beta period*, item 8), and it is kept for the errors that it found.
+56. **A checker of recorded runs, proven in Lean, comes before the whole proven machine.** The owner proposed it on 2027-01-01 and left the order to the implementer, so that it is reasonable and avoids additional work (*The beta period*, item 7).
 
 ## Standing work
 
