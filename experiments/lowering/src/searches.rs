@@ -6,7 +6,7 @@
 
 use super::runs::accepted;
 use super::schedules::together;
-use super::{judged, list, q, query, read, term};
+use super::{list, lowered, q, query, read, term};
 use std::collections::BTreeSet;
 use std::path::Path;
 use streamlog_core::*;
@@ -72,8 +72,8 @@ fn searched(p: &Program, c: &Query) -> Option<String> {
 
 /// The line of a program, if it is accepted and asks something.
 fn line(text: &str, syntax: Syntax, id: &str) -> Option<String> {
-    let (form, why) = judged(text, syntax)?;
-    if why.is_some() || form.len() > 60_000 {
+    let form = lowered(streamlog_syntax::load(text, syntax).ok()?)?;
+    if form.len() > 60_000 {
         return None;
     }
     let p = accepted(read::program(&form).ok()?).ok()?;

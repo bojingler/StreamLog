@@ -6,6 +6,7 @@
 //!        lowering builtins <number for each> <seed>: calls of every built-in and 20 times as many problems of unification, for what is proven in Lean
 //!        lowering searches <conformance directory> <skills directory> <number of random programs> <seed>: queries of programs with their answers, for the search that is proven in Lean
 //!        lowering schedules <conformance directory> <skills directory> <number of random programs> <seed>: runs with their steps, for the checker of traces that is proven in Lean
+//!        lowering record <program> <record>: a run of the parallel runtime that `streamlog run --record` wrote down, for the same checker
 //!        lowering traces <directory>: every trace of each case of it; lowering probe <directory>: whether programs of somebody else do what their writer expects
 
 mod built;
@@ -232,9 +233,12 @@ fn mode(m: Mode) -> &'static str {
 
 /// The program, if it uses nothing beyond Section 1: no operator notation, no included file, no table from a file.
 fn program(p: &Program) -> Option<String> {
-    if p.has_notation() || !p.sources.includes.is_empty() || !p.table_files.is_empty() {
-        return None;
-    }
+    let beyond = p.has_notation() || !p.sources.includes.is_empty() || !p.table_files.is_empty();
+    (!beyond).then(|| core(p))
+}
+
+/// The program in the neutral form: as it is written, or, once the checker has gone over it, with operator notation expanded and what it includes in its place.
+fn core(p: &Program) -> String {
     let p = p.as_written();
     let datas = list(p.datas.iter().filter(|d| !d.is_prelude()), |d| {
         let params =
@@ -268,10 +272,16 @@ fn program(p: &Program) -> Option<String> {
         });
         format!(r#"{{"name":{},"signature":{params},"clauses":{clauses}}}"#, q(n.as_str()))
     });
-    Some(format!(
+    format!(
         "{{\n\"data\":{datas},\n\"ext\":{ext},\n\"predicates\":{preds},\n\"tables\":{tables},\n\"procedures\":{procs},\n\"main\":{}\n}}\n",
         process(&p.main)
-    ))
+    )
+}
+
+/// The program of a text in the neutral form, if the checker accepts it: whatever notation it uses.
+fn lowered(mut p: Program) -> Option<String> {
+    streamlog_check::elaborate(&mut p).ok()?;
+    Some(core(&p))
 }
 
 /// The program in the neutral form, and why our checker refuses it, if it does.
@@ -325,6 +335,12 @@ fn main() {
         let n = |i: usize| args[i].parse::<u64>().unwrap();
         let set = if args[1] == "searches" { searches::set } else { schedules::set };
         return set(Path::new(&args[2]), Path::new(&args[3]), n(4), n(5));
+    }
+    if args[1] == "record" {
+        return println!(
+            "{}",
+            schedules::own(Path::new(&args[2]), Path::new(&args[3])).unwrap_or_else(|why| panic!("{why}"))
+        );
     }
     if args[1] == "traces" {
         return runs::traces(Path::new(&args[2]));

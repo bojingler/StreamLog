@@ -5,12 +5,12 @@
 //! the checker gives to the tasks: 0 for the first, and each new one the next above all that are there.
 
 use super::runs::accepted;
-use super::{judged, list, q, read, term};
+use super::{list, lowered, q, read, term};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use streamlog_core::*;
 use streamlog_gen::edits::{EditRng, edit};
 use streamlog_gen::sources::{Source, conformance, fenced};
@@ -23,7 +23,7 @@ use streamlog_syntax::{Syntax, parse_value, split_input};
 
 /// So many steps may a run have, those within searches apart; with them as many as its program is given. A search within a search that never ends costs more with
 /// every step, so random programs are given few.
-const STEPS: usize = 400;
+const STEPS: usize = 1_000;
 
 type Inputs = Vec<(Symbol, Term)>;
 
@@ -188,6 +188,7 @@ fn walked(
     machine: &Machine,
     given: &Inputs,
     most: usize,
+    left: &mut usize,
     mut order: Order,
 ) -> Option<(Vec<String>, Vec<String>, Outcome)> {
     let mut s = machine.initial();
@@ -199,7 +200,8 @@ fn walked(
             return Some((steps, trace, outcome));
         }
         total += 1;
-        if steps.len() > STEPS || total > most {
+        *left = left.saturating_sub(1);
+        if matches!(order, Order::Chance(_)) && steps.len() > STEPS || total > most {
             return None;
         }
         let (id, rule, input) = match &mut order {
@@ -291,23 +293,37 @@ struct Effort {
     steps: usize,
 }
 
+/// How many programs were left out for a bulk query.
+static BULK: AtomicUsize = AtomicUsize::new(0);
+
 /// The line of a program, if it is accepted and has runs that end: of the reference machine one for each trace, and those of the parallel runtime that differ in a
 /// step; at most eight of each.
 fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Option<String> {
-    let (form, why) = judged(text, syntax)?;
-    if why.is_some() || form.len() > 60_000 {
+    line_of(streamlog_syntax::load(text, syntax).ok()?, text, id, effort, seed)
+}
+
+/// As [`line`], for a program that is loaded; the inputs are those that its `text` names.
+fn line_of(p: Program, text: &str, id: &str, effort: Effort, seed: u64) -> Option<String> {
+    let form = lowered(p)?;
+    if form.len() > 60_000 {
+        return None;
+    }
+    // The checker of traces does not compute them yet, and the reference machine takes its time for them.
+    if form.contains(r#""form":"tabled all""#) || form.contains(r#""form":"@gpu all""#) {
+        BULK.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     let p = accepted(read::program(&form).ok()?).ok()?;
     let given = inputs(&p, text);
+    let mut left = 6 * effort.steps;
     let machine = Machine::new(&p).ok()?.with_sub_steps(20);
     let (mut seen, mut runs) = (BTreeSet::new(), vec![]);
     for n in 0..effort.reference {
-        if runs.len() >= 8 {
+        if runs.len() >= 8 || left == 0 {
             break;
         }
         let mut rng = Rng::new(seed.wrapping_mul(1_000).wrapping_add(n));
-        match walked(&machine, &given, effort.steps, Order::Chance(&mut rng)) {
+        match walked(&machine, &given, effort.steps, &mut left, Order::Chance(&mut rng)) {
             Some((steps, trace, outcome)) => {
                 if seen.insert(written("", &[], &trace, outcome)) {
                     runs.push(written("reference", &steps, &trace, outcome));
@@ -325,7 +341,7 @@ fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Opti
     let input = |v: &str| parse_value(&p, v).map_err(|d| d.to_string());
     let most = runs.len() + 8;
     for n in 0..effort.parallel {
-        if runs.len() >= most {
+        if runs.len() >= most || left == 0 {
             break;
         }
         let Some((trace, outcome, record)) = recorded(&code, &given, seed.wrapping_add(n)) else { continue };
@@ -337,7 +353,9 @@ fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Opti
             ),
         };
         // The steps are those of the record; what was shown, and the end, are told by the runtime itself.
-        let Some((steps, ..)) = walked(&machine, &given, usize::MAX, Order::Told(told.into_iter())) else {
+        left = left.saturating_sub(told.len());
+        let Some((steps, ..)) = walked(&machine, &given, usize::MAX, &mut 0, Order::Told(told.into_iter()))
+        else {
             continue;
         };
         let trace: Vec<String> = trace.iter().filter_map(label).collect();
@@ -346,7 +364,27 @@ fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Opti
             runs.push(run);
         }
     }
-    Some(format!(r#"{{"id":{},"program":{},"runs":[{}]}}"#, q(id), form.replace('\n', ""), runs.join(",")))
+    Some(whole(id, &form, &runs))
+}
+
+fn whole(id: &str, form: &str, runs: &[String]) -> String {
+    format!(r#"{{"id":{},"program":{},"runs":[{}]}}"#, q(id), form.replace('\n', ""), runs.join(","))
+}
+
+/// The line of one run of a program in a file, from the record that `streamlog run --record` wrote.
+pub fn own(file: &Path, record: &Path) -> Result<String, String> {
+    let (p, _) = streamlog_syntax::load_file(file).map_err(|d| d[0].to_string())?;
+    let form = lowered(p).ok_or("the checker refuses the program")?;
+    let p = accepted(read::program(&form)?)?;
+    let record = std::fs::read_to_string(record).map_err(|e| e.to_string())?;
+    let input = |v: &str| parse_value(&p, v).map_err(|d| d.to_string());
+    let steps = streamlog_psi::replay::steps(&p, &record, 1_000_000, &input)?;
+    let machine = Machine::new(&p)?;
+    // The replay has held what the steps show against the record.
+    let (steps, trace, outcome) =
+        walked(&machine, &vec![], usize::MAX, &mut 0, Order::Told(steps.into_iter()))
+            .ok_or("the run has not come to its end")?;
+    Ok(whole(&file.to_string_lossy(), &form, &[written("parallel", &steps, &trace, outcome)]))
 }
 
 /// The lines of the numbers below `count`, in their order, made by eight threads: each program stands for itself.
@@ -359,7 +397,13 @@ pub fn together(count: usize, line: impl Fn(usize) -> Option<String> + Sync) {
             if n >= count {
                 return;
             }
-            if let Some(l) = line(n) {
+            let from = Instant::now();
+            let made = line(n);
+            if from.elapsed().as_secs() >= 5 {
+                let id = made.as_ref().map_or("nothing", |l| l.split(',').next().unwrap_or(l));
+                eprintln!("note: program {n}, {id}, took {} s", from.elapsed().as_secs());
+            }
+            if let Some(l) = made {
                 lines.lock().unwrap().insert(n, l);
             }
         }
@@ -381,8 +425,22 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
     sources.extend(fenced(skills));
     let syntax = |s: &Source| if s.kl1 { Syntax::Kl1 } else { Syntax::Formal };
     let corpus: Vec<_> = sources.iter().filter(|s| !s.includes_files() && !s.is_rejection()).collect();
+    // The programs of `examples/`, beside the suite.
+    let mut files: Vec<_> = std::fs::read_dir(cases.join("../examples"))
+        .into_iter()
+        .flatten()
+        .map(|f| f.unwrap().path())
+        .collect();
+    files.retain(|f| f.extension().is_some_and(|e| e == "kl1" || e == "sl"));
+    files.sort();
     let given = OWN.len() + corpus.len();
-    together(given + count as usize, |i| {
+    together(given + count as usize + files.len(), |i| {
+        if let Some(f) = (i >= given + count as usize).then(|| &files[i - given - count as usize]) {
+            let (p, _) = streamlog_syntax::load_file(f).unwrap_or_else(|d| panic!("{}: {d:?}", f.display()));
+            let text = std::fs::read_to_string(f).unwrap();
+            let name = format!("examples/{}", f.file_name().unwrap().to_string_lossy());
+            return line_of(p, &text, &name, Effort { reference: 2, parallel: 4, steps: 2_000 }, seed);
+        }
         if let Some((name, text)) = OWN.get(i) {
             let made =
                 line(text, Syntax::Kl1, name, Effort { reference: 200, parallel: 24, steps: 3_000 }, seed);
@@ -422,4 +480,5 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
         };
         line(&text, syntax, &format!("random {n}"), Effort { reference: 12, parallel: 4, steps: 600 }, n)
     });
+    eprintln!("note: {} programs with a bulk query are left out", BULK.load(Ordering::Relaxed));
 }
