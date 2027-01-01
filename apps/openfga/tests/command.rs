@@ -1,12 +1,17 @@
 //! The command line: what the README shows is what it prints, and the status tells yes, no and no answer apart. And whatever a file holds, it is read or refused, and nothing else happens.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use streamlog_fga::model::Model;
 use streamlog_fga::yaml;
 
 fn folder() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// A file of this folder. Git may have given it the line breaks of Windows.
+fn text_of(path: &str) -> String {
+    std::fs::read_to_string(folder().join(path)).unwrap().replace("\r\n", "\n")
 }
 
 /// What is printed, and the status.
@@ -19,7 +24,7 @@ fn run(arguments: &[&str]) -> (String, i32) {
 
 #[test]
 fn the_readme_shows_what_is_printed() {
-    let readme = std::fs::read_to_string(folder().join("README.md")).unwrap();
+    let readme = text_of("README.md");
     let mut shown = 0;
     for block in readme.split("```text\n").skip(1).map(|rest| rest.split("```").next().unwrap()) {
         let Some((command, expected)) = block.strip_prefix("$ fga ").and_then(|rest| rest.split_once('\n'))
@@ -79,7 +84,7 @@ fn the_status_tells_yes_from_no() {
 /// Files with characters changed, lines taken out and others doubled: they are read or refused.
 #[test]
 fn broken_files_are_refused_and_nothing_else() {
-    let text = std::fs::read_to_string(Path::new(&folder()).join("example/files.fga.yaml")).unwrap();
+    let text = text_of("example/files.fga.yaml");
     let model = text.split("model: |\n").nth(1).unwrap().split("\ntuples:").next().unwrap();
     let mut seed = 7_u64;
     let mut below = move |n: usize| {
