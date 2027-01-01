@@ -16,21 +16,8 @@ namespace StreamLog
 
 /-! ### Finite maps -/
 
-/-- The list with `a` for `n`. -/
-def setL {α : Type} (l : List (Nat × α)) (n : Nat) (a : α) : List (Nat × α) := (n, a) :: l
-
 /-- The list without `n`. -/
 def dropL {α : Type} (l : List (Nat × α)) (n : Nat) : List (Nat × α) := l.filter (fun p => p.1 ≠ n)
-
-theorem lookup_setL {α : Type} (l : List (Nat × α)) (n : Nat) (a : α) :
-    (fun k => (setL l n a).lookup k) = setAt (fun k => l.lookup k) n (some a) := by
-  funext k
-  unfold setL setAt
-  rw [List.lookup_cons]
-  by_cases h : k = n
-  · subst h; simp
-  · have : (k == n) = false := by simpa using h
-    simp [this, h]
 
 theorem lookup_dropL {α : Type} (l : List (Nat × α)) (n : Nat) :
     (fun k => (dropL l n).lookup k) = setAt (fun k => l.lookup k) n none := by
@@ -54,6 +41,23 @@ theorem lookup_dropL {α : Type} (l : List (Nat × α)) (n : Nat) :
       · have : (k == m) = false := by simpa using hkm
         simp only [this]
         exact ih
+
+/-- The list with `a` for `n`. -/
+def setL {α : Type} (l : List (Nat × α)) (n : Nat) (a : α) : List (Nat × α) := (n, a) :: dropL l n
+
+theorem lookup_setL {α : Type} (l : List (Nat × α)) (n : Nat) (a : α) :
+    (fun k => (setL l n a).lookup k) = setAt (fun k => l.lookup k) n (some a) := by
+  funext k
+  have hd := congrFun (lookup_dropL l n) k
+  unfold setL
+  rw [List.lookup_cons]
+  by_cases h : k = n
+  · subst h; simp [setAt]
+  · have : (k == n) = false := by simpa using h
+    rw [this]
+    show (dropL l n).lookup k = _
+    rw [hd]
+    simp [setAt, h]
 
 theorem key_of_lookup {α : Type} {l : List (Nat × α)} {n : Nat} {a : α} (h : l.lookup n = some a) :
     n ∈ l.map Prod.fst := by

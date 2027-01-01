@@ -337,4 +337,23 @@ theorem trace_checked {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ
     IsTrace (P.spec cls ℓ) P₀ trace e :=
   checkTrace_sound hP (standard_ok hP hlt hin fuel depth) ht hc hv h
 
+/-- Inputs on channels of a base type: whether the value is one of the type. -/
+def okBase (ext : NCtx) (c : Name) (v : Term) : Bool :=
+  match ext c, v with
+  | some (.ch (.base .int)), .const (.int _) => true
+  | some (.ch (.base .rat)), .const (.int _) => true
+  | some (.ch (.base .rat)), .const (.rat q) => decide (q.den ≠ 1)
+  | some (.ch (.base .string)), .const (.str _) => true
+  | _, _ => false
+
+theorem okBase_ok (P : Program) : InOk P (okBase P.D.ext) := by
+  intro c v h
+  unfold okBase at h
+  split at h
+  · rename_i he; exact ⟨_, he, .const .int⟩
+  · rename_i he; exact ⟨_, he, .const .intRat⟩
+  · rename_i he; exact ⟨_, he, .const (.rat (by simpa using h))⟩
+  · rename_i he; exact ⟨_, he, .const .str⟩
+  · cases h
+
 end StreamLog
