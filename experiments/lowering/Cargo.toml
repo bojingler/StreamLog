@@ -1,0 +1,17 @@
+[package]
+name = "lowering"
+description = "The experiment of the paper: the same specification, implemented several times independently"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+streamlog-core.workspace = true
+streamlog-syntax.workspace = true
+streamlog-check.workspace = true
+streamlog-gen = { path = "../../crates/streamlog-gen" }

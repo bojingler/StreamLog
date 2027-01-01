@@ -15,6 +15,7 @@ members = [
     "crates/streamlog-host",
     "crates/streamlog",
     "crates/streamlog-web",
+    "experiments/lowering",
 ]
 
 [workspace.package]
