@@ -198,11 +198,17 @@ variable {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Na
 /-- The functions read the declarations, the completions and the aggregates of a program, and nothing else. So they compute the same
 for `P` and for the program of the specification, which has the same. -/
 theorem stepF_spec (σ : Setting) (S : FState) (ch : Choice) :
-    stepF (P.spec cls ℓ) σ S ch = stepF P σ S ch := rfl
+    stepF (P.spec cls ℓ) σ S ch = stepF P σ S ch := by
+  have h : ∀ u p ū, bulkF (P.spec cls ℓ) σ.rank σ.cls σ.neg σ.col σ.fuel u p ū =
+      bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū := fun u p ū => bulkF_congr (P := P) (Q := P.spec cls ℓ) rfl rfl rfl _ _ _ _ _ u p ū
+  unfold stepF ruleF localF bulkStepF bulkErrF
+  simp only [h]
+  rfl
 
 /-- The tasks of a well-typed state are as `stepF_sound` asks. -/
-theorem taskOk_of_typed (hP : P.Core13 cls ℓ) {Δ : NCtx} {S : State13} (h : WTS13 (P.spec cls ℓ) Δ S) {i : Ident}
+theorem taskOk_of_typed (hP : P.Standing13 cls ℓ) {Δ : NCtx} {S : State13} (h : WTS13 (P.spec cls ℓ) Δ S) {i : Ident}
     {t : Task} (ht : S.T i = some t) : TaskOk (P.spec cls ℓ) Δ t := by
+  have hwt := h.typed.wt
   obtain ⟨Pis, hw, _, _⟩ := h.typed
   have hty := hw.tasks i t ht
   have hval := h.instances i t ht
@@ -220,9 +226,20 @@ theorem taskOk_of_typed (hP : P.Core13 cls ℓ) {Δ : NCtx} {S : State13} (h : W
     obtain ⟨sig, _, hroot⟩ := lemma5_a hr
     have := (Trav.inv' hP.wf.ok.ok hroot htr).1 b (by rw [he]; exact List.mem_cons_self)
     exact ⟨_, _, this⟩
+  · intro kd d u p ū Q hkd e
+    subst e
+    have he : P.D.gpuEligible p.sym := by
+      cases hT with | all _ _ _ _ _ hel _ => exact hel hkd
+    have hS : S.des i kd d u p ū Q = S := by
+      unfold State13.des State13.put
+      rw [← ht, setAt_of_eq]
+    have hwt' : WT13 (P.spec cls ℓ) Δ (S.des i kd d u p ū Q) := by rw [hS]; exact hwt
+    obtain ⟨Γ', Γ₁, hU', hq'⟩ := des_query hwt'
+    obtain ⟨sig, _, hroot⟩ := lemma5_a (D := P.D) ⟨Γ', Γ₁, hU', hq'⟩
+    exact ⟨des_collects (hP.bulk he) hwt', _, hroot⟩
 
 /-- **The runs that `runsF` computes are executions by the rules**, and stay well-typed. -/
-theorem runsF_sound (hP : P.Core13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok (P.spec cls ℓ) Δ) :
+theorem runsF_sound (hP : P.Standing13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok (P.spec cls ℓ) Δ) :
     ∀ (chs : List Choice) (S : FState) (ls : List Label13) (S' : FState) (Δ : NCtx),
       WTS13 (P.spec cls ℓ) Δ S.den → runsF P σ S chs = some (ls, S') → Steps13 (P.spec cls ℓ) S.den ls S'.den
   | [], S, ls, S', _, _, h => by cases h; exact .nil
@@ -233,11 +250,11 @@ theorem runsF_sound (hP : P.Core13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok 
       obtain ⟨⟨ls₁, S₂⟩, hr, e⟩ := of_map h
       cases e
       rw [← stepF_spec (cls := cls) (ℓ := ℓ)] at hs
-      have hstep := stepF_sound (hσ Δ) (fun i t ht => taskOk_of_typed hP hw ht) hs
+      have hstep := stepF_sound hP.wf.ok.ok (hσ Δ) (fun i t ht => taskOk_of_typed hP hw ht) hs
       have htyped : ∃ Δ', WTS13 (P.spec cls ℓ) Δ' S₁.den := by
         cases hstep with
         | task hts =>
-          obtain ⟨Δ', _, hw'⟩ := theorem1_v13 hP hw hts
+          obtain ⟨Δ', _, hw'⟩ := theorem1_v13 hP.toCore13 hw hts
           exact ⟨Δ', hw'⟩
       obtain ⟨Δ', hw'⟩ := htyped
       exact .cons hstep (runsF_sound hP hσ chs S₁ ls₁ _ Δ' hw' hr)
@@ -245,7 +262,7 @@ theorem runsF_sound (hP : P.Core13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok 
 
 /-- **A trace that the checker accepts is one that the rules allow.** `P₀` is a well-typed initial process of the program, and the
 program satisfies the standing hypotheses of §4. Who chose the steps does not matter. -/
-theorem checkTrace_sound (hP : P.Core13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok (P.spec cls ℓ) Δ) {P₀ : Proc}
+theorem checkTrace_sound (hP : P.Standing13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok (P.spec cls ℓ) Δ) {P₀ : Proc}
     (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
     {chs : List Choice} {trace : List Label13} {e : End} (h : checkTrace P σ P₀ chs trace e = true) :
     IsTrace (P.spec cls ℓ) P₀ trace e := by
@@ -255,7 +272,7 @@ theorem checkTrace_sound (hP : P.Core13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, �
     rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq] at h
     have hw : WTS13 (P.spec cls ℓ) P.D.ext (FState.initial P₀).den := by
       rw [FState.initial_den]
-      exact initial_v13 hP ht hc hv 0
+      exact initial_v13 hP.toCore13 ht hc hv 0
     have hs := runsF_sound hP hσ chs _ _ _ _ hw hr
     rw [FState.initial_den] at hs
     exact ⟨ls, S.den, hs, FState.endsF_sound h.2, h.1⟩
@@ -273,20 +290,8 @@ def standard (P : Program) (rank : Sym → Nat) (cls : Sym → List (List Var ×
   neg := (outs P cls fuel depth).1
   col := (outs P cls fuel depth).2
   okIn := okIn
+  fuel := fuel
   low := low
-
-/-- Searches read the same of a program as `next` does. -/
-theorem next_congr {P Q : Program} (hD : Q.D = P.D) (hc : Q.completions = P.completions) (ha : Q.aggregate = P.aggregate)
-    (cls : Sym → List (List Var × Goal)) (neg : PredSym → List Term → Option NegOutcome)
-    (col : PredSym → List Term → Nat → Option AggOutcome) (Ξ : Stack) : next Q cls neg col Ξ = next P cls neg col Ξ := by
-  cases Ξ with
-  | nil => rfl
-  | cons b Ξ =>
-    obtain ⟨r, G⟩ := b
-    cases G with
-    | call p ū G => cases p <;> simp only [next, hD, hc]
-    | agg _ _ _ _ _ _ => simp only [next, ha]
-    | _ => rfl
 
 theorem walk_congr {P Q : Program} (hD : Q.D = P.D) (hc : Q.completions = P.completions) (ha : Q.aggregate = P.aggregate)
     (cls : Sym → List (List Var × Goal)) (neg : PredSym → List Term → Option NegOutcome)
@@ -334,12 +339,12 @@ theorem standard_ok {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ :
 /-- **The theorem in one piece.** For a program that satisfies the standing hypotheses of §4, with the order of §1.2, and a well-typed
 initial process: if the checker accepts a trace, for whatever choices and bounds, the trace is one that the specification allows. -/
 theorem trace_checked {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {rank : Sym → Nat}
-    (hP : P.Core13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
+    (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
     {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
     {fuel depth low : Nat} {chs : List Choice} {trace : List Label13} {e : End}
     (h : checkTrace P (standard P rank cls fuel depth okIn low) P₀ chs trace e = true) :
     IsTrace (P.spec cls ℓ) P₀ trace e :=
-  checkTrace_sound hP (standard_ok hP hlt hin fuel depth low) ht hc hv h
+  checkTrace_sound hP (standard_ok hP.toCore13 hlt hin fuel depth low) ht hc hv h
 
 /-! ### Values that may come in -/
 

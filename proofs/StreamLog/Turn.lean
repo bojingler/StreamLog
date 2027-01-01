@@ -3,9 +3,10 @@ StreamLog v0.13.14, §3.3: **one step of a state, as a function that computes**.
 
 A step is a rule taken by one task, followed by settling. `stepF` is told which task, and the little that the rules leave open
 (`Choice`); everything else it computes. If it gives a label and a state, the rules of §3.3 allow this step (`stepF_sound`). It gives
-nothing where no rule applies, and where it cannot decide: at a bulk query, or if the steps for a search below are not enough.
+nothing where no rule applies, and where it cannot decide: if the steps for a search below are not enough, or at a bulk query whose search does
+not end in time (`bulkF`).
 -/
-import StreamLog.Local
+import StreamLog.Gather
 
 namespace StreamLog
 
@@ -24,6 +25,8 @@ structure Setting where
   neg : PredSym → List Term → Option NegOutcome
   col : PredSym → List Term → Nat → Option AggOutcome
   okIn : Name → Term → Bool
+  /-- So many steps may the search for a bulk query take. -/
+  fuel : Nat := 0
   /-- New names are at least this; above every name of the program, they meet none of it. -/
   low : Nat := 0
 
@@ -167,10 +170,45 @@ theorem raisesF_sound {rank : Sym → Nat} (hlt : ∀ v w, P.lt v w ↔ Term.Pre
 
 end Raise
 
+/-! ### Bulk queries -/
+
+/-- The task stands at `d = tabled all(t : p(ū))`, or at `@gpu all`. -/
+def bulkOf (t : Task) : Option (Term × Term × Ref × List Term × Proc) :=
+  match t.st, t.proc with
+  | .run, .act (.all .tabled d t (.user p) ū) Q => some (d, t, p, ū, Q)
+  | .run, .act (.all .gpu d t (.user p) ū) Q => some (d, t, p, ū, Q)
+  | _, _ => none
+
+theorem bulkOf_some {t : Task} {d u : Term} {p : Ref} {ū : List Term} {Q : Proc} (h : bulkOf t = some (d, u, p, ū, Q)) :
+    ∃ kd, kd ≠ .dfs ∧ t = ⟨.act (.all kd d u (.user p) ū) Q, .run⟩ := by
+  obtain ⟨Q₀, s⟩ := t
+  unfold bulkOf at h
+  split at h
+  · rename_i h₁ h₂; cases h; dsimp only at h₁ h₂; subst h₁; subst h₂; exact ⟨.tabled, by simp, rfl⟩
+  · rename_i h₁ h₂; cases h; dsimp only at h₁ h₂; subst h₁; subst h₂; exact ⟨.gpu, by simp, rfl⟩
+  · cases h
+
+/-- R-GPU-ALL and R-TAB-ALL. -/
+def bulkStepF (P : Program) (σ : Setting) (S : FState) (t : Task) : Option Out :=
+  match bulkOf t with
+  | some (d, u, p, ū, Q) =>
+    (bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū).bind (fun ws =>
+      (unify [d] [.setv ws]).map (fun θ => (.tau, S.Φ, S.M, ⟨Q.subst θ, .run⟩)))
+  | none => none
+
+/-- R-GPU-FAIL and R-TAB-FAIL. -/
+def bulkErrF (P : Program) (σ : Setting) (t : Task) : Option Err :=
+  match bulkOf t with
+  | some (d, u, p, ū, _) =>
+    (bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū).bind (fun ws =>
+      match unify [d] [.setv ws] with | none => some .fail | some _ => none)
+  | none => none
+
 /-! ### The step -/
 
 /-- The step of a task by itself. -/
 def localF (P : Program) (σ : Setting) (S : FState) (R : List Name) (ch : Choice) (t : Task) : Option Out :=
+  if (bulkOf t).isSome then bulkStepF P σ S t else
   match t.st with
   | .run => runF P S R ch.task σ.okIn ch.input
       (max σ.low <| above (S.Φ.map Prod.fst ++ S.M.map Prod.fst ++ S.occursF ++ S.T.flatMap (fun p => p.2.proc.bn) ++
@@ -218,7 +256,7 @@ def ruleF (P : Program) (σ : Setting) (S : FState) (ch : Choice) : Option (Labe
       | t =>
         match localF P σ S R ch t with
         | some (ℓ, Φ', M', t') => some (ℓ, { S with Φ := Φ', M := M', T := setL S.T i t' })
-        | none => (raisesF σ.rank S R t).bind (errorF S i t)
+        | none => ((raisesF σ.rank S R t).or (bulkErrF P σ t)).bind (errorF S i t)
   | _, _ => none
 
 /-- **One step**: the rule, and settling. -/
@@ -237,19 +275,53 @@ structure Setting.Ok (P : Program) (Δ : NCtx) (σ : Setting) : Prop where
   knows : Knows P Δ σ.neg σ.col
   input : InOk P σ.okIn
 
-/-- What a task of a well-typed state is: its calls stand at instances, and its search is well-moded. -/
+/-- What a task of a well-typed state is: its calls stand at instances, its search is well-moded, and a search for its bulk query that
+ends finds the bulk answers (Theorem 4(b)). -/
 structure TaskOk (P : Program) (Δ : NCtx) (t : Task) : Prop where
   call : CallOk P t.proc
   search : ∀ Ξ A, t.st = .srch Ξ A → HeadOk P Δ Ξ
+  bulk : ∀ kd d u p ū Q, kd ≠ .dfs → t = ⟨.act (.all kd d u (.user p) ū) Q, .run⟩ →
+    CollectsBulk P d u p ū Q ∧ RootOk P Δ (.user p) ū
 
 section Sound
 
 variable {P : Program} {σ : Setting} {S : FState} {Δ : NCtx}
 
-theorem localF_sound (hσ : σ.Ok P Δ) {R : List Name} (hR : S.reachF = some R) {ch : Choice} {t : Task} {o : Out}
+theorem bulkStepF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {i : Ident} {t : Task} {o : Out} (ht : TaskOk P Δ t)
+    (h : bulkStepF P σ S t = some o) : Right P S i t o := by
+  unfold bulkStepF at h
+  split at h
+  · rename_i d u p ū Q hb
+    obtain ⟨kd, hkd, e⟩ := bulkOf_some hb
+    obtain ⟨hc, hr⟩ := ht.bulk kd d u p ū Q hkd e
+    obtain ⟨ws, hws, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨θ, hθ, rfl⟩ := of_map h
+    subst e
+    exact .bulkAll hkd (bulkF_sound hP hσ.lt hσ.clauses hσ.knows hr hc hws) (unify_some hθ)
+  · cases h
+
+theorem bulkErrF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {t : Task} {e : Err} (ht : TaskOk P Δ t)
+    (h : bulkErrF P σ t = some e) : Raises13 P S.den t e := by
+  unfold bulkErrF at h
+  split at h
+  · rename_i d u p ū Q hb
+    obtain ⟨kd, hkd, e'⟩ := bulkOf_some hb
+    obtain ⟨hc, hr⟩ := ht.bulk kd d u p ū Q hkd e'
+    obtain ⟨ws, hws, h⟩ := Option.bind_eq_some_iff.mp h
+    split at h
+    · rename_i hu
+      cases h
+      subst e'
+      exact .bulkFail hkd (bulkF_sound hP hσ.lt hσ.clauses hσ.knows hr hc hws) (unify_none hu)
+    · cases h
+  · cases h
+
+theorem localF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {R : List Name} (hR : S.reachF = some R) {ch : Choice} {t : Task} {o : Out}
     (ht : TaskOk P Δ t) (h : localF P σ S R ch t = some o) : Right P S ch.task t o := by
-  obtain ⟨Q₀, s⟩ := t
   unfold localF at h
+  split at h
+  · exact bulkStepF_sound hP hσ ht h
+  obtain ⟨Q₀, s⟩ := t
   dsimp only at h
   split at h
   · exact runF_sound hR hσ.procs hσ.input ht.call h
@@ -299,7 +371,7 @@ theorem raise_sound (hσ : σ.Ok P Δ) {R : List Name} (hR : S.reachF = some R) 
   exact errorF_sound ht hd (raisesF_sound hσ.lt hR he) h
 
 /-- **What `ruleF` computes is a rule of §3.3.** -/
-theorem ruleF_sound (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}
+theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}
     {S' : FState} (h : ruleF P σ S ch = some (ℓ, S')) : Rule13 P S.den ℓ ch.task S'.den := by
   unfold ruleF at h
   split at h
@@ -432,25 +504,28 @@ theorem ruleF_sound (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → Tas
         · split at h
           · rename_i ℓ' Φ' M' t' hl
             cases h
-            have hr := localF_sound hσ hR (hS _ _ ht) hl
+            have hr := localF_sound hP hσ hR (hS _ _ ht) hl
             have e₁ : FState.den { S with Φ := Φ', M := M', T := setL S.T ch.task t' } =
                 { S.den with Φ := fun φ => Φ'.lookup φ, M := fun c => M'.lookup c,
                              T := setAt S.den.T ch.task (some t') } :=
               State13.eq_of rfl rfl (den_T_set S _ _) rfl rfl
             rw [e₁]
             exact .local ht hd' hr
-          · exact raise_sound hσ hR ht hd' h
+          · obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
+            rcases Option.or_eq_some_iff.mp he with he | ⟨_, he⟩
+            · exact errorF_sound ht hd' (raisesF_sound hσ.lt hR he) h
+            · exact errorF_sound ht hd' (bulkErrF_sound hP hσ (hS _ _ ht) he) h
   · cases h
 
 /-- **What `stepF` computes is a step of §3.3.** -/
-theorem stepF_sound (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}
+theorem stepF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}
     {S' : FState} (h : stepF P σ S ch = some (ℓ, S')) : Step13 P S.den ℓ (some S'.den) := by
   unfold stepF at h
   split at h
   · rename_i ℓ₁ S₁ hr
     obtain ⟨S₂, hs, e⟩ := of_map h
     cases e
-    exact .task ⟨S₁.den, ruleF_sound hσ hS hr, FState.settleF_den hs⟩
+    exact .task ⟨S₁.den, ruleF_sound hP hσ hS hr, FState.settleF_den hs⟩
   · cases h
 
 end Sound
