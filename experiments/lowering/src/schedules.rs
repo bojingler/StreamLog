@@ -478,13 +478,10 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
         let n = seed.wrapping_add((i - given) as u64);
         let mut rng = Rng::new(n);
         let (text, syntax) = match n % 6 {
-            0 => {
-                let e = eligible(&mut rng);
-                (e.program(&e.queries[0], "all"), Syntax::Formal)
-            }
-            1 => {
-                let e = eligible_v012(&mut rng);
-                (e.program(&e.queries[0], "all"), Syntax::Formal)
+            k @ (0 | 1) => {
+                let e = if k == 0 { eligible(&mut rng) } else { eligible_v012(&mut rng) };
+                let form = ["tabled all", "@gpu all", "all"][(n / 6 % 3) as usize];
+                (e.program(&e.queries[rng.below(e.queries.len())], form), Syntax::Formal)
             }
             2 => (concurrent_program(&mut rng, 4), Syntax::Formal),
             3 | 4 => (concurrent_v013(&mut rng, 4), Syntax::Formal),
