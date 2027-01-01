@@ -25,7 +25,7 @@ the commit message and in this file as it stood at that commit.
 - **The canonical order, all 34 built-ins and unification as functions in Lean**, with the proof that each is what the specification defines, and that the table of the built-ins satisfies the conditions (B1) to (B4) that the theorems ask for ([what runs](proofs/README.md#what-runs)). Until now
   that was shown for six rows, two of them in a simpler form, and assumed for the others.
 - **The search of §3.4 as a function in Lean**, with negated calls and aggregates, and the proof that its answers are those of the specification, in the same order; if it may not take enough steps, it says so.
-- **The Rust code is held against them**: 136,000 random calls of the built-ins, 80,000 problems of unification and 4,516 searches, without a difference. Seventeen planted faults were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a part of it with every push.
+- **The Rust code is held against them**: 136,000 random calls of the built-ins, 80,000 problems of unification and 3,604 searches, without a difference. Seventeen planted faults were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a part of it with every push.
 
 ### `1.0.0-beta.26`
 
