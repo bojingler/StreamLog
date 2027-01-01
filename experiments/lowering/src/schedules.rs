@@ -23,6 +23,74 @@ const STEPS: usize = 400;
 
 type Inputs = Vec<(Symbol, Term)>;
 
+/// Programs for the rules that the suite and the generators hardly reach, in the KL1-flavoured syntax.
+const OWN: [(&str, &str); 11] = [
+    (
+        "a group within a group is aborted from above",
+        ":- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc outer(prom(std::outcome)).\nouter(V) :- group V inner(0), 1 = 2.\n\
+         :- proc inner(+int).\ninner(N) :- out ! 1, out ! 2, out ! 3.\n\
+         main :- new W : fut(std::outcome), new V : fut(std::outcome), group W! outer(V!), wait(W, X), end ! X, wait(V, Y), end ! Y.",
+    ),
+    (
+        "three groups, the middle one fails",
+        ":- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc one(+int).\none(N) :- new W : fut(std::outcome), group W! two(0), wait(W, X), end ! X, out ! 1.\n\
+         :- proc two(+int).\ntwo(N) :- new W : fut(std::outcome), group W! three(0), 1 = 2, wait(W, X), end ! X.\n\
+         :- proc three(+int).\nthree(N) :- out ! 3, out ! 4.\nmain :- new W : fut(std::outcome), group W! one(0), wait(W, X), end ! X.",
+    ),
+    (
+        "a blocked sender whose reader goes away",
+        ":- ext out : ch(int).\n:- proc prod(+snd(int)).\nprod(C) :- C ! 1, C ! 2, C ! 3, out ! 9.\n\
+         main :- new C : ch(int, 1), spawn prod(C⁺), C⁻ ? X, out ! X.",
+    ),
+    (
+        "blocked senders and a reader that takes its time",
+        ":- ext out : ch(int).\n:- proc prod(+snd(int), +int).\nprod(C, N) :- C ! N, C ! N, out ! N.\n:- proc eat(+rcv(int)).\n\
+         eat(C) :- on C ? X then out ! X, eat(C) else out ! 0.\n\
+         main :- new C : ch(int, 1), spawn prod(C⁺, 1), spawn prod(C⁺, 2), eat(C⁻).",
+    ),
+    (
+        "the end of a marked stream, with `on` and without",
+        ":- ext out : ch(int).\n:- proc prod(+snd(int), +int).\nprod(C, N) :- C ! N, N = 1, out ! N.\n:- proc eat(+rcv(int)).\n\
+         eat(C) :- on C ? X then out ! X, eat(C) else out ! 0.\n:- proc take(+rcv(int)).\ntake(C) :- C ? X, out ! X, C ? Y, out ! Y.\n\
+         main :- new C : ch(int, 2), new E : ch(int, 2), spawn prod(C⁺, 1), spawn prod(C⁺, 2), spawn prod(E⁺, 2), spawn take(E⁻), eat(C⁻).",
+    ),
+    (
+        "promises in messages that nobody takes",
+        ":- ext out : ch(int).\n:- proc ask(+snd(int; prom(int)), +int).\nask(C, N) :- new F : fut(int), C ! (N; F!), wait(F, X), out ! X.\n\
+         main :- new C : ch(int; prom(int), 2), spawn ask(C⁺, 1), spawn ask(C⁺, 2), C⁻ ? (N; P), P := N.",
+    ),
+    (
+        "members that wait when their group fails",
+        ":- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc g(+int).\n\
+         g(N) :- new F : fut(int), new C : ch(int, 1), spawn waits(F), spawn reads(C⁻), spawn sends(C⁺), 1 = 2, F! := 1.\n\
+         :- proc waits(+fut(int)).\nwaits(F) :- wait(F, X), out ! X.\n:- proc reads(+rcv(int)).\nreads(C) :- C ? X, out ! X, C ? Y, out ! Y.\n\
+         :- proc sends(+snd(int)).\nsends(C) :- C ! 1, C ! 2, C ! 3.\nmain :- new W : fut(std::outcome), group W! g(0), wait(W, X), end ! X.",
+    ),
+    (
+        "two inputs for a group and one beside it",
+        ":- ext inp : ch(int).\n:- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc g(+int).\ng(N) :- inp ? X, X = 2, out ! X.\n\
+         main :- new W : fut(std::outcome), group W! g(0), inp ? Y, out ! Y, wait(W, X), end ! X.",
+    ),
+    (
+        "a future that fails with its owner",
+        ":- ext out : ch(int).\n:- proc own(prom(int), +int).\nown(P, N) :- N = 1, P := N.\n\
+         main :- new F : fut(int), new G : fut(int), spawn own(F!, 1), spawn own(G!, 2), (wait(F, X), out ! X | wait(G, Y), out ! Y).",
+    ),
+    (
+        "searches beside one another",
+        ":- ext out : ch(int).\n:- ext found : ch(set(int)).\n:- table t(-int, -int) = {(1, 2), (1, 3), (2, 3), (3, 3)}.\n:- pred p(+int, -int).\n\
+         p(X, Y) :- t(X, Y).\np(X, Y) :- t(X, Z), t(Z, Y).\n:- proc ask(+int).\n\
+         ask(N) :- exists S : set(int), S = all(Y : p(N, Y)), found ! S, if t(N, 2) then once p(N, Z), out ! Z else out ! 0.\n\
+         main :- spawn ask(1), spawn ask(2), spawn ask(4), ask(3).",
+    ),
+    (
+        "what a removed member owned is read outside its group",
+        ":- ext out : ch(int).\n:- proc g(prom(int), +snd(int)).\ng(P, C) :- spawn keeps(P, C), 1 = 2.\n:- proc keeps(prom(int), +snd(int)).\n\
+         keeps(P, C) :- out ! 1, C ! 2, out ! 3, P := 4.\n\
+         main :- new W : fut(std::outcome), new F : fut(int), new C : ch(int, 1), group W! g(F!, C⁺), (wait(F, X), out ! X | on C⁻ ? Y then out ! Y else out ! 0).",
+    ),
+];
+
 /// A value of the type, in writing: another one for another `n`.
 fn value(p: &Program, t: &Ty, n: usize) -> Option<String> {
     Some(match t {
@@ -113,7 +181,8 @@ fn run(machine: &Machine, given: &Inputs, most: usize, rng: &mut Rng) -> Option<
                     ways.extend(machine.alternatives(&s, &id).into_iter().map(|r| (id.clone(), Some(r))))
                 }
                 Enabled::Input(c) if given.get(&c).is_some_and(|v| !v.is_empty()) => ways.push((id, None)),
-                Enabled::Stuck(_) => return None,
+                // No task of a well-typed state is ever stuck (Theorem 2).
+                Enabled::Stuck(why) => panic!("task {id} is stuck: {why}"),
                 _ => {}
             }
         }
@@ -211,11 +280,16 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
     sources.extend(fenced(skills));
     let syntax = |s: &Source| if s.kl1 { Syntax::Kl1 } else { Syntax::Formal };
     let corpus: Vec<_> = sources.iter().filter(|s| !s.includes_files() && !s.is_rejection()).collect();
-    together(corpus.len() + count as usize, |i| {
-        if let Some(s) = corpus.get(i) {
+    let given = OWN.len() + corpus.len();
+    together(given + count as usize, |i| {
+        if let Some((name, text)) = OWN.get(i) {
+            let made = line(text, Syntax::Kl1, name, (200, 3_000), seed);
+            return Some(made.unwrap_or_else(|| panic!("no run of a program of our own: {name}")));
+        }
+        if let Some(s) = corpus.get(i - OWN.len()) {
             return line(&s.text, syntax(s), &s.name, (40, 3_000), seed);
         }
-        let n = seed.wrapping_add((i - corpus.len()) as u64);
+        let n = seed.wrapping_add((i - given) as u64);
         let mut rng = Rng::new(n);
         let (text, syntax) = match n % 6 {
             0 => {
@@ -230,8 +304,12 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
             3 | 4 => (concurrent_v013(&mut rng, 4), Syntax::Formal),
             _ => {
                 let mut rng = EditRng::new(n);
-                let s = corpus[rng.below(corpus.len())];
-                (edit(&s.text, &mut rng).0, syntax(s))
+                let at = rng.below(given + OWN.len());
+                // Ours twice as often as others, since they have the rare rules.
+                match corpus.get(at) {
+                    Some(s) => (edit(&s.text, &mut rng).0, syntax(s)),
+                    None => (edit(OWN[(at - corpus.len()) % OWN.len()].1, &mut rng).0, Syntax::Kl1),
+                }
             }
         };
         line(&text, syntax, &format!("random {n}"), (12, 600), n)
