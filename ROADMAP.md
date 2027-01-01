@@ -1071,7 +1071,7 @@ user and, where it reached the language, by specification v0.11:
     the processor.
 54. **Conformance to the specification is measured, and comes first**, decided by the owner on 2027-01-01 on their own question whether the checks cover it (*The beta period*, item 5), together with a package by
     which another model can check StreamLog.
-55. **The README follows an independent assessment, and the credits stand in three groups**, *built on*, *inspired by* and *earlier work*; asked for by the owner on 2027-01-01 for the release after `1.0.0-beta.25` (*The beta period*, item 8).
+55. **The README follows an independent assessment, and the credits stand in three groups**, *built on*, *inspired by* and *earlier work*, for the release after `1.0.0-beta.25`; the owner left it to the implementer on 2027-01-01 whether to keep this (*The beta period*, item 8), and it is kept for the errors that it found.
 
 ## Standing work
 
