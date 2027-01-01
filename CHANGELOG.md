@@ -16,24 +16,24 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.25`
+## [1.0.0-beta.25] - 2027-01-01
 
-**The specification is v0.13.13, and the type checker has been written three more times, by readers who had only its text.** No program changes its meaning, none that was accepted is refused, and the runtime is that of `1.0.0-beta.24`.
+The nineteenth published beta. **The specification is v0.13.13, and the type checker has been written three more times, by readers who had only its text.** No program changes its meaning, none that was accepted is refused, and the runtime is that of `1.0.0-beta.24`.
 
-#### Changed
+### Changed
 
 - **Specification v0.13.13.** Its author reopened it to correct erratum E10: the call in `group w q(…)` counts as a use of the procedure `q`, like a spawned call (§1.9). By the letter of v0.13.12 a procedure could call itself through a group at ever larger types, and a program
   could have infinitely many instances. The checker had always refused that, so nothing changes for programs. New are the case N71 and its control.
 - **The documents say that the language is settled, and no longer that it is closed.** What is promised to programs [stands as it was](docs/reference/compatibility.md).
 
-#### Added
+### Added
 
 - **An experiment on errors that code and tests share** ([`experiments/lowering`](experiments/lowering/RESULTS.md)). Three agents in fresh sessions wrote type checkers from the specification alone, by rules that were committed before they began. They and ours give the same verdict on
   all of 1,000 programs that they had not seen, and on all of 29,028 further ones (almost 26,000 different ones in all). Two controls that did not get the specification reached 81 to 97 %, and were wrong together four to six times as often as chance would have it. The three noticed E10.
   [What it shows and what it doesn't](docs/verification/README.md#errors-that-code-and-tests-share), and [what follows](ROADMAP.md#the-beta-period).
 - Three rules of the concrete syntax are [written down](docs/language/syntax.md#restrictions-of-the-concrete-syntax) that were kept and not named: a data type has at least one constructor or constant, and there is no ascription in the rows of a table and none where a channel stands.
 
-#### Verified
+### Verified
 
 - 904 tests on an Apple M4 Max, and the required cases, 387 with N71 and its control, on the runtime with `cores`, `rows`, `host`, `metal`, `opencl`, `ane` and `xpu`, and 377 on the reference machine.
 - The Lean development was checked again under Linux, from a fresh copy, by all the kernels that Lean 4.36.0 bundles; each accepts it ([`proofs/README.md`](proofs/README.md)).
@@ -42,30 +42,11 @@ the commit message and in this file as it stood at that commit.
 
 The eighteenth published beta. **Large recursions that find most rows many times take less time, on a graphics card a fraction of it.** Nothing changed in the language, and no answer changed.
 
-On Linux with an RTX 4090 the points-to analysis of httpd, 325 million rows, takes 2.6 s with `cuda` instead of 9.7, that of PostgreSQL 3.6 instead of 9.1, and a medical ontology 2.4 instead of 4.2; with the processor's 128 threads the analysis of Linux takes 2.8 s instead of 3.8 and the packages of Ubuntu 0.58 instead of 0.92
-([figures](docs/performance/measurements.md)). It has its price: with `cuda` the computer's own memory holds more, 22 to 75 % in the four largest questions, and small recursions over a large table take some hundredths of a second longer. On an M4 Max the analysis of httpd takes 2.0 s with `metal` instead of 9.4, and the packages 0.33 s with `cores` instead of 0.67.
+In short: a join with many pairs asks a sample first and is left where most pairs lead to rows that others have found; the evaluation row by row makes its lists by all threads and cuts its rounds by their work; and the evaluation by indices orders the atoms of a rule anew as soon as one predicate has grown. On Linux with an RTX 4090 the points-to analysis of httpd went from 9.7 to 2.6 s with `cuda`, for 22 to 75 % more of the computer's own memory in the largest questions, and on an M4 Max from 9.4 to 2.0 s with `metal`.
 
-### Changed
-
-- **A recursion leaves the joins before a round that would find most rows many times**, as the second round of a points-to analysis does. Until now the engine knew that only when the round was over. A join with many pairs now asks a sample first, which takes a few
-  milliseconds: the same round for some rows of the head ([how](docs/implementation/device-contract.md)). And the lists that the evaluation row by row begins with are made by all threads, where one had done most of it.
-- **The evaluation row by row cuts its rounds by the work in them.** Where few constants in the first place have most of the rows and lie side by side, one thread did nearly all. And a constant with very many rows keeps the marks of them from round to round, so that
-  rounds that add little take little time.
-- **The evaluation by indices orders the atoms of a rule anew as soon as one predicate has four times as many rows**, and not only when all of them together have. Beside a large predicate the growth of a small one went unseen, and single rounds looked at hundreds of rows
-  for each that they found.
-- **The comparison with Soufflé has StreamLog's figures of this version** ([`public-data/souffle`](public-data/souffle/README.md)): faster in all questions but one, 2.5 to 12 times outside of dense graphs, with 1.2 to 3.6 times the memory; with `1.0.0-beta.21` it was two to eight times.
-
-### Fixed
-
-- `streamlog --version` names the right commit also in a program built in a worktree of git. It kept the commit of the first build there. Packages and programs from crates.io were not concerned.
-
-### Verified
-
-On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
-
-- 904 tests on macOS and 902 on Linux, the 385 conformance cases on every device of the two machines, and every device check. On Linux the tests of the bulk engine ran once more with all limits so small that every small program goes the ways of a large one.
-- 28 faults planted in the new code: 24 are caught by a test, and the other four cost only time or memory.
-- Twenty questions with this version and with `1.0.0-beta.23`, the same answers each time: all of them on the Linux machine with `cores`, and seventeen with `cuda`; twelve of them on an M4 Max with `cores`, and nine with `metal`.
+It passed with 904 tests on macOS and 902 on Linux, and 385 conformance cases on the runtime and every
+device, under Windows with CUDA, too. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.24`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.24/CHANGELOG.md).
 
 ## [1.0.0-beta.23] - 2027-01-01
 
