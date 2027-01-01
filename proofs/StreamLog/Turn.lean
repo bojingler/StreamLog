@@ -24,6 +24,8 @@ structure Setting where
   neg : PredSym → List Term → Option NegOutcome
   col : PredSym → List Term → Nat → Option AggOutcome
   okIn : Name → Term → Bool
+  /-- New names are at least this; above every name of the program, they meet none of it. -/
+  low : Nat := 0
 
 /-! ### Errors -/
 
@@ -171,7 +173,7 @@ end Raise
 def localF (P : Program) (σ : Setting) (S : FState) (R : List Name) (ch : Choice) (t : Task) : Option Out :=
   match t.st with
   | .run => runF P S R ch.task σ.okIn ch.input
-      (above (S.Φ.map Prod.fst ++ S.M.map Prod.fst ++ S.occursF ++ S.T.flatMap (fun p => p.2.proc.bn) ++
+      (max σ.low <| above (S.Φ.map Prod.fst ++ S.M.map Prod.fst ++ S.occursF ++ S.T.flatMap (fun p => p.2.proc.bn) ++
         S.M.flatMap (fun p => match p.2.ends with | some (cp, cm) => [cp, cm] | none => []))) t.proc
   | .srch Ξ A => searchF P S σ.rank σ.cls σ.neg σ.col t.proc Ξ A
   | s => wakeF S R t.proc s

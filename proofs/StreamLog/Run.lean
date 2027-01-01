@@ -264,12 +264,13 @@ end Sound
 
 /-- Searches below at most `depth` deep and with `fuel` steps each, and the inputs that `okIn` lets in. -/
 def standard (P : Program) (rank : Sym → Nat) (cls : Sym → List (List Var × Goal)) (fuel depth : Nat)
-    (okIn : Name → Term → Bool) : Setting where
+    (okIn : Name → Term → Bool) (low : Nat := 0) : Setting where
   rank := rank
   cls := cls
   neg := (outs P cls fuel depth).1
   col := (outs P cls fuel depth).2
   okIn := okIn
+  low := low
 
 /-- Searches read the same of a program as `next` does. -/
 theorem next_congr {P Q : Program} (hD : Q.D = P.D) (hc : Q.completions = P.completions) (ha : Q.aggregate = P.aggregate)
@@ -312,7 +313,7 @@ theorem outs_congr {P Q : Program} (hD : Q.D = P.D) (hc : Q.completions = P.comp
 inputs that it lets in are values of their channels. -/
 theorem standard_ok {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {rank : Sym → Nat}
     (hP : P.Core13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
-    (fuel depth : Nat) (Δ : NCtx) : (standard P rank cls fuel depth okIn).Ok (P.spec cls ℓ) Δ where
+    (fuel depth low : Nat) (Δ : NCtx) : (standard P rank cls fuel depth okIn low).Ok (P.spec cls ℓ) Δ where
   lt := hlt
   clauses := hP.preds
   procs := hP.procs
@@ -332,28 +333,144 @@ initial process: if the checker accepts a trace, for whatever choices and bounds
 theorem trace_checked {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {rank : Sym → Nat}
     (hP : P.Core13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
     {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
-    {fuel depth : Nat} {chs : List Choice} {trace : List Label13} {e : End}
-    (h : checkTrace P (standard P rank cls fuel depth okIn) P₀ chs trace e = true) :
+    {fuel depth low : Nat} {chs : List Choice} {trace : List Label13} {e : End}
+    (h : checkTrace P (standard P rank cls fuel depth okIn low) P₀ chs trace e = true) :
     IsTrace (P.spec cls ℓ) P₀ trace e :=
-  checkTrace_sound hP (standard_ok hP hlt hin fuel depth) ht hc hv h
+  checkTrace_sound hP (standard_ok hP hlt hin fuel depth low) ht hc hv h
 
-/-- Inputs on channels of a base type: whether the value is one of the type. -/
-def okBase (ext : NCtx) (c : Name) (v : Term) : Bool :=
-  match ext c, v with
-  | some (.ch (.base .int)), .const (.int _) => true
-  | some (.ch (.base .rat)), .const (.int _) => true
-  | some (.ch (.base .rat)), .const (.rat q) => decide (q.den ≠ 1)
-  | some (.ch (.base .string)), .const (.str _) => true
+/-! ### Values that may come in -/
+
+/-- A base type, in which no name occurs. -/
+def Ty.isBase : Ty → Bool
+  | .base _ => true
+  | _ => false
+
+theorem Ty.NameFree.of_isBase {D : Decls} {τ : Ty} (h : τ.isBase = true) : τ.NameFree D := by
+  cases τ <;> first | (cases h; done) | (intro hn; cases hn)
+
+theorem instOf_base {D : Decls} : ∀ (πs : List TParam) (τs : List Ty), (∀ τ, τ ∈ τs → τ.isBase = true) →
+    InstSubst D (instOf πs τs)
+  | [], _, _ => fun π h => Ty.NameFree.param D h
+  | _ :: _, [], _ => fun π h => Ty.NameFree.param D h
+  | π' :: πs, τ :: τs, h => fun π hπ => by
+    unfold instOf
+    split
+    · exact .of_isBase (h τ List.mem_cons_self)
+    · exact instOf_base πs τs (fun t ht => h t (List.mem_cons_of_mem _ ht)) π hπ
+
+mutual
+
+/-- Whether the term is a value of the type: of a base type, of a data type at base types, or a set of a base type. -/
+def valueTy (D : Decls) : Term → Ty → Bool
+  | .const (.int _), .base .int => true
+  | .const (.int _), .base .rat => true
+  | .const (.rat q), .base .rat => decide (q.den ≠ 1)
+  | .const (.str _), .base .string => true
+  | .const (.sym a), .data δ targs =>
+    decide (D.constOf a = some δ) && targs.all Ty.isBase &&
+      (match D.dataParams δ with | some πs => decide (targs.length = πs.length) | none => false)
+  | .con g args, .data δ targs =>
+    targs.all Ty.isBase &&
+      (match D.conSig g, D.dataParams δ with
+       | some (τs, δ'), some πs =>
+         decide (δ' = δ ∧ targs.length = πs.length ∧ args.length = τs.length) &&
+           valueTyL D args (τs.map (Ty.isubst (instOf πs targs)))
+       | _, _ => false)
+  | .setv vs, .set τ => τ.isBase && valueTyA D vs τ
   | _, _ => false
 
-theorem okBase_ok (P : Program) : InOk P (okBase P.D.ext) := by
+def valueTyL (D : Decls) : List Term → List Ty → Bool
+  | t :: ts, τ :: τs => valueTy D t τ && valueTyL D ts τs
+  | [], _ => true
+  | _ :: _, [] => false
+
+def valueTyA (D : Decls) : List Term → Ty → Bool
+  | [], _ => true
+  | t :: ts, τ => valueTy D t τ && valueTyA D ts τ
+
+end
+
+mutual
+
+theorem valueTy_sound {D : Decls} {Γ : Ctx} : ∀ (t : Term) (τ : Ty), valueTy D t τ = true →
+    HasTy D NCtx.empty Γ t τ
+  | .const c, τ, h => by
+    unfold valueTy at h
+    split at h
+    · rename_i e; cases e; exact .const .int
+    · rename_i e; cases e; exact .const .intRat
+    · rename_i e; cases e; exact .const (.rat (by simpa using h))
+    · rename_i e; cases e; exact .const .str
+    · rename_i a δ targs e
+      cases e
+      simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+      obtain ⟨⟨h₁, h₂⟩, h₃⟩ := h
+      split at h₃
+      · rename_i πs hπ
+        exact .const (.sym h₁ hπ (by simpa using h₃) (instOf_base πs targs h₂))
+      · cases h₃
+    · rename_i e; cases e
+    · rename_i e; cases e
+    · cases h
+  | .con g args, τ, h => by
+    unfold valueTy at h
+    split at h <;> rename_i e <;> try (cases e; done)
+    · rename_i δ targs
+      cases e
+      simp only [Bool.and_eq_true, List.all_eq_true] at h
+      obtain ⟨h₂, h₃⟩ := h
+      split at h₃
+      · rename_i τs δ' πs hs hπ
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h₃
+        obtain ⟨⟨rfl, h₄, h₅⟩, h₆⟩ := h₃
+        exact .con ⟨τs, πs, hs, hπ, h₄, instOf_base πs targs h₂, rfl⟩ (by simpa using h₅) (valueTyL_sound args _ h₆)
+      · cases h₃
+    · cases h
+  | .setv vs, τ, h => by
+    unfold valueTy at h
+    split at h <;> rename_i e <;> try (cases e; done)
+    · rename_i σ
+      cases e
+      rw [Bool.and_eq_true] at h
+      exact .set (valueTyA_sound vs σ h.2) (.of_isBase h.1)
+    · cases h
+  | .var _, _, h => by unfold valueTy at h; cases h
+  | .name _, _, h => by unfold valueTy at h; cases h
+
+theorem valueTyL_sound {D : Decls} {Γ : Ctx} : ∀ (ts : List Term) (τs : List Ty), valueTyL D ts τs = true →
+    ∀ p, p ∈ ts.zip τs → HasTy D NCtx.empty Γ p.1 p.2
+  | [], _, _ => fun p hp => by simp at hp
+  | _ :: _, [], h => by cases h
+  | t :: ts, τ :: τs, h => fun p hp => by
+    unfold valueTyL at h
+    rw [Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hp with hp | hp
+    · rw [hp]; exact valueTy_sound t τ h.1
+    · exact valueTyL_sound ts τs h.2 p hp
+
+theorem valueTyA_sound {D : Decls} {Γ : Ctx} : ∀ (ts : List Term) (τ : Ty), valueTyA D ts τ = true →
+    ∀ v, v ∈ ts → HasTy D NCtx.empty Γ v τ
+  | [], _, _ => fun v hv => by cases hv
+  | t :: ts, τ, h => fun v hv => by
+    unfold valueTyA at h
+    rw [Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hv with hv | hv
+    · rw [hv]; exact valueTy_sound t τ h.1
+    · exact valueTyA_sound ts τ h.2 v hv
+
+end
+
+/-- What may come in on a channel of the environment. -/
+def okValue (D : Decls) (c : Name) (v : Term) : Bool :=
+  match D.ext c with
+  | some (.ch τ) => valueTy D v τ
+  | _ => false
+
+theorem okValue_ok (P : Program) : InOk P (okValue P.D) := by
   intro c v h
-  unfold okBase at h
+  unfold okValue at h
   split at h
-  · rename_i he; exact ⟨_, he, .const .int⟩
-  · rename_i he; exact ⟨_, he, .const .intRat⟩
-  · rename_i he; exact ⟨_, he, .const (.rat (by simpa using h))⟩
-  · rename_i he; exact ⟨_, he, .const .str⟩
+  · rename_i τ he; exact ⟨τ, he, valueTy_sound v τ h⟩
   · cases h
 
 end StreamLog
