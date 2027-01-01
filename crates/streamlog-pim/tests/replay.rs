@@ -396,7 +396,15 @@ fn a_failure_comes_before_the_end_of_an_inner_group_or_after_it() {
         let mut ends = BTreeSet::new();
         // With an end of the inner group and one of the group above it that are two steps, one run in
         // some 270 of the second program does not replay (measured with such a runtime).
-        for seed in first()..first() + 8 * runs() {
+        // Which runs come up is up to the machine: on a busy one the failure may come late in all of
+        // them, so there are up to 20 times as many until one with a removal was there.
+        let removed = |ends: &BTreeSet<Vec<String>>| {
+            ends.iter().any(|t| t.iter().any(|l: &String| l.contains("std::aborted")))
+        };
+        for seed in first()..first() + 160 * runs() {
+            if seed >= first() + 8 * runs() && removed(&ends) {
+                break;
+            }
             let workers = 2 + seed as usize % 3;
             let config = Config { workers, quantum: 1, jitter: Some(seed), ..Config::traced() };
             let record = record(&code, config, &[]);
@@ -415,7 +423,7 @@ fn a_failure_comes_before_the_end_of_an_inner_group_or_after_it() {
             assert_eq!(shown, events.map(|(_, l)| l.to_string()).collect::<Vec<_>>(), "seed {seed}");
             ends.insert(shown);
         }
-        // Without runs of both kinds the test would show nothing.
-        assert!(ends.iter().any(|t| t.iter().any(|l| l.contains("std::aborted"))), "{ends:?}");
+        // Without such a run the test would show nothing.
+        assert!(removed(&ends), "{ends:?}");
     }
 }
