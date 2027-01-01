@@ -4,3 +4,8 @@ defaultTargets = ["StreamLog"]
 
 [[lean_lib]]
 name = "StreamLog"
+
+# Reads programs and runs in the neutral form for the programs of `Run/`. Not proven, and not built by default.
+[[lean_lib]]
+name = "Reader"
+srcDir = "Run"

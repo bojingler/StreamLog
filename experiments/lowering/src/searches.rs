@@ -5,6 +5,7 @@
 //! traversal has ended, and how many steps it took.
 
 use super::runs::accepted;
+use super::schedules::together;
 use super::{judged, list, q, query, read, term};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -95,13 +96,11 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
     sources.extend(fenced(skills));
     let syntax = |s: &Source| if s.kl1 { Syntax::Kl1 } else { Syntax::Formal };
     let corpus: Vec<_> = sources.iter().filter(|s| !s.includes_files() && !s.is_rejection()).collect();
-    for s in &corpus {
-        if let Some(l) = line(&s.text, syntax(s), &s.name) {
-            println!("{l}");
+    together(corpus.len() + count as usize, |i| {
+        if let Some(s) = corpus.get(i) {
+            return line(&s.text, syntax(s), &s.name);
         }
-    }
-    for i in 0..count {
-        let n = seed.wrapping_add(i);
+        let n = seed.wrapping_add((i - corpus.len()) as u64);
         let mut rng = Rng::new(n);
         let (text, syntax) = match n % 6 {
             0 => {
@@ -120,8 +119,6 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
                 (edit(&s.text, &mut rng).0, syntax(s))
             }
         };
-        if let Some(l) = line(&text, syntax, &format!("random {n}")) {
-            println!("{l}");
-        }
-    }
+        line(&text, syntax, &format!("random {n}"))
+    });
 }
