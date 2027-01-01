@@ -528,7 +528,8 @@ GPUlog is not the fastest published engine here: SRDatalog [32] reports 3.23 s f
 
 **This is no race on equal terms, and it does not show that StreamLog is a faster Datalog engine.** The machines differ. We did not run the other engines on these graphs, and we found no statement in that paper on whether loading is included. Above all the methods differ. Those engines join tables. Here the same
 generation is computed as products of bit matrices, and reachability so or value by value. The graphs were chosen because their nodes, at most 65,536, fit such matrices. Bit matrices for exactly these two questions were used by RecStep before [30]. On rules with many joins, as program analysis has them, for which Soufflé, GPUlog, SRDatalog [32] and FlowLog
-[33] are built, we have no comparison at all.
+[33] are built, there is a [comparison](../public-data/souffle/README.md) with Soufflé on one machine: StreamLog took 1.76 to 2.68 s for three points-to analyses and a medical ontology, and Soufflé 2.5 took 6.63 to 25.22 s. SRDatalog reports 0.73, 0.96 and 0.28 s for
+three of these four on a GPU, without loading the facts, and is ahead there.
 
 ### 7.2 Rows that are derived many times
 

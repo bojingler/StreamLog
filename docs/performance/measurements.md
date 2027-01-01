@@ -43,7 +43,8 @@ the matrices.
 **What others have.** Bit matrices for exactly these two questions are not new: [RecStep](https://arxiv.org/abs/1812.03975) (2018) evaluates them so, on the
 cores of one machine. Among engines that join, [SRDatalog](https://arxiv.org/abs/2604.20073) (April 2026) is newer than GPUlog, and reports 3.23 s for the same
 generation of `fe_body` and 1.04 s for that of `fe_sphere` on an NVIDIA RTX 6000 Ada. Its aim, as FlowLog's and Soufflé's, are rules with many joins, as
-program analysis has them. We have not measured ourselves on such rules, so nothing here says how StreamLog does there.
+program analysis has them. For three of its questions of that kind it reports 0.73 s (`cspa`, httpd), 0.96 s (`cspa`, postgresql) and 0.28 s (`galen`), without loading the facts. StreamLog took 1.76, 2.68 and 2.10 s from start to end, on
+the processor of another machine ([comparison with Soufflé](../../public-data/souffle/README.md)): SRDatalog is ahead there.
 
 **Closures as bit matrices.** A recursion over a binary relation of 64 to 65,536 constants goes over from joins to
 products of bit matrices as soon as that is less work (`streamlog plan` says `dense, n = …`, and after which round). For the

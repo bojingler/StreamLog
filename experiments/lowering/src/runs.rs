@@ -22,7 +22,8 @@ pub struct Found {
 
 /// Every trace of a program that was accepted, each input given when the run waits.
 pub fn explored(p: &Program, inputs: &Inputs, max_states: usize) -> Result<Found, String> {
-    let machine = Machine::new(p)?;
+    // A search within a search may have no end: a few of its steps at a time, so that the bounds are looked at between them.
+    let machine = Machine::new(p)?.with_sub_steps(500);
     // Only programs for a set have to be quick: the bound of time never changes what is found, it only leaves a program out.
     let deadline = Some(
         std::time::Instant::now() + std::time::Duration::from_secs(if max_states > 100_000 { 60 } else { 2 }),
@@ -40,7 +41,15 @@ pub fn explored(p: &Program, inputs: &Inputs, max_states: usize) -> Result<Found
 }
 
 /// The program of a neutral text as the checker leaves it, or why it is refused.
-pub fn accepted(mut p: Program) -> Result<Program, String> {
+pub fn accepted(p: Program) -> Result<Program, String> {
+    // As the front end does it: what runs has no ascriptions, since `(t : τ)` is the term `t` (§1.3), and the checker sees the program as it was written.
+    let mut p = match p.stripped() {
+        Some(mut stripped) => {
+            stripped.annotated = Some(Box::new(p));
+            stripped
+        }
+        None => p,
+    };
     streamlog_check::elaborate(&mut p).map_err(|e| e[0].to_string())?;
     Ok(p)
 }
@@ -165,6 +174,7 @@ fn pruned(p: &Program) -> Program {
 fn rules(p: &Program) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let Ok(machine) = Machine::new(p) else { return seen };
+    let machine = machine.with_sub_steps(500);
     for schedule in std::iter::once(Schedule::RoundRobin).chain((0..6).map(Schedule::Random)) {
         let mut observe = |_: &streamlog_psi::State, fired: &Fired| {
             seen.insert(fired.rule.to_string());
@@ -266,6 +276,15 @@ pub fn set(cases: &Path, skills: &Path, out: &Path, count: usize, first: u64) {
         let required = ["controls/", "spawn/", "bulk/"].iter().any(|d| s.name.starts_with(d));
         let Some((_, case)) = s.name.split_once(", case ") else { continue };
         if let (true, Some(m)) = (required, made(&s.text, syntax(s), false, 20_000)) {
+            // What we say of a required case has to be what the specification says: one trace, if its script is one.
+            if let Some(script) =
+                s.script.as_ref().filter(|s| s.ends_with(" ✓") || s.ends_with(" δ") || *s == "δ" || *s == "✓")
+            {
+                let ours: Vec<String> = m.traces.iter().map(|t| t.join(" ")).collect();
+                if !script.contains([';', '{', '?', '|']) && ours != [script.clone()] {
+                    println!("{case}: the specification says {script}, and we say {ours:?}");
+                }
+            }
             given.insert(case.replace([' ', '@'], "-"), m);
         }
     }

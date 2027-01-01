@@ -165,7 +165,7 @@ each `y` would be a search for each, and mostly they come by the same nodes. One
 - the recursive rules pass the value on from one atom of `p` and read it nowhere else.
 
 That is one search, however many values are asked for, and it is chosen as such. An argument that is only asked to be there can be left out of a recursion: that is from Ramakrishnan, Beeri and
-Krishnamurthy (1988, [*Whose work this rests on*](../credits.md#bulk-queries)).
+Krishnamurthy (1988, [*Whose work this rests on*](../credits.md#built-on)).
 
 Whatever part of a body is taken, it has every value for which the whole body holds, so no row is missing. A negated atom, and the group of an aggregate, are
 asked only for values that the atoms before them bind; the variables of an aggregate's tuple range over all rows, and restrict nothing. If several arguments are
@@ -186,7 +186,7 @@ What a program asked about the last sets it mostly asks about the next (since `1
 about as many facts, half as many to twice as many, begins with it. It is then counted what is asked of it, and if parts would have done, the one after it begins with parts again.
 
 **From one set to the next** (since `1.0.0-beta.14`, `follow.rs`, `live.rs`). The algorithms are those of Gupta, Mumick and
-Subrahmanian (1993), chosen after Motik, Nenov, Piro and Horrocks (2019); [*Whose work this rests on*](../credits.md#relations-that-follow-their-facts) has the references. Knowledge that a program adds to or takes from is one set value after the other, and each is mostly the
+Subrahmanian (1993), chosen after Motik, Nenov, Piro and Horrocks (2019); [*Whose work this rests on*](../credits.md#built-on) has the references. Knowledge that a program adds to or takes from is one set value after the other, and each is mostly the
 last one but for a few elements. From the fifth such set in a row on, the engine does not compute the instance: it holds the relations of the last set and corrects them.
 This is done on the host, whatever the device is, and a batch whose requests are all answered so does not reach the device.
 
