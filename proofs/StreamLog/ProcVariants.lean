@@ -425,18 +425,24 @@ theorem NCtx.ren_of_fix {Δ : NCtx} {ν : Ren} (h : ∀ n, Δ n ≠ none → ν.
 /-! ### Fresh variants of the procedure clauses -/
 
 /-- The variants that R-PROC takes for `q` (§1.7, §3.3): the clause `q(ȳ) :- B` with its
-variables renamed by a bijection and its names by one that leaves the names of `Ext` alone, at
-the instance recorded at the call, which is an instance substitution into value types. -/
+variables renamed by a bijection and its names by one that leaves each name of `Ext` alone, at
+the instance recorded at the call, which is an instance substitution into value types.
+
+Until 1.0.0-beta.28 this said `D.ext.ren ν = D.ext`, which is weaker: a renaming that exchanges
+two channels of `Ext` of one type satisfies it, so a clause that sends on the one had a variant
+that sends on the other (`RegressionVariants.lean`). -/
 def procVariants (D : Decls) (q : Ref) (ys : List Var) (B : Proc) : Prop :=
   InstSubst D q.inst ∧ q.inst.NoMsg ∧
-    ∃ ys₀ B₀, D.procClause q.sym = some (ys₀, B₀) ∧ ∃ ρ ν : Ren, D.ext.ren ν = D.ext ∧
+    ∃ ys₀ B₀, D.procClause q.sym = some (ys₀, B₀) ∧ ∃ ρ ν : Ren, (∀ n, D.ext n ≠ none → ν.f n = n) ∧
       ys = ys₀.map ρ.f ∧ B = (B₀.ren ρ ν).tsubst q.inst
 
 /-- A program whose rules take the variants of §1.7 satisfies `Program.VariantsOf`. -/
 theorem variantsOf_of_clauses {P : Program} {cls : Sym → List (List Var × Goal)}
     (h : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
     (h' : ∀ q ys B, P.procVariant q ys B ↔ procVariants P.D q ys B) : P.VariantsOf cls :=
-  ⟨clauseVariants_of h, fun q ys B hq => (h' q ys B).mp hq⟩
+  ⟨clauseVariants_of h, fun q ys B hq => by
+    obtain ⟨hi, hm, ys₀, B₀, hc, ρ, ν, hν, e⟩ := (h' q ys B).mp hq
+    exact ⟨hi, hm, ys₀, B₀, hc, ρ, ν, NCtx.ren_of_fix hν, e⟩⟩
 
 /-- R-PROC has a variant of the clause of every declared procedure, at every instance of value
 types, whose variables avoid a given finite set and whose bound names avoid another. -/
@@ -471,8 +477,8 @@ theorem procVariantsAt_of_clauses {P : Program} {cls : Sym → List (List Var ×
       have := (List.mem_filter.mp hcl').2
       simp only [ne_eq, decide_not, Bool.not_eq_true', decide_eq_false_iff_not] at this
       exact this (hok.typed.bn_fresh c hcb))
-  have hext : P.D.ext.ren ν = P.D.ext := NCtx.ren_of_fix (fun n hn =>
-    hfix n (List.mem_filter.mpr ⟨hl n hn, by simpa using hn⟩))
+  have hext : ∀ n, P.D.ext n ≠ none → ν.f n = n := fun n hn =>
+    hfix n (List.mem_filter.mpr ⟨hl n hn, by simpa using hn⟩)
   refine ⟨ys₀.map ρ.f, (B₀.ren ρ ν).tsubst q.inst,
     (h _ _ _).mpr ⟨hi, hm, ys₀, B₀, hc, ρ, ν, hext, rfl, rfl⟩, ?_, ?_⟩
   · intro z hz

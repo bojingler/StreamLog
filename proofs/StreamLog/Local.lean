@@ -105,32 +105,20 @@ def freshen (ext : NCtx) : List Name → Nat → Option Ren
   | a :: as, k =>
     if (ext a).isNone && (ext k).isNone then (freshen ext as (k + 1)).map (Ren.swap a k).comp else none
 
-theorem ren_swap_fix {ext : NCtx} {a b : Name} (ha : ext a = none) (hb : ext b = none) :
-    ext.ren (Ren.swap a b) = ext := by
-  funext n
-  show ext ((Ren.swap a b).g n) = ext n
-  show ext (if n = a then b else if n = b then a else n) = ext n
-  split
-  · rename_i e; rw [e, ha, hb]
-  · split
-    · rename_i e; rw [e, ha, hb]
-    · rfl
-
 theorem freshen_fix {ext : NCtx} : ∀ {as : List Name} {k : Nat} {ν : Ren}, freshen ext as k = some ν →
-    ext.ren ν = ext
-  | [], _, _, h => by cases h; rfl
-  | a :: as, k, ν, h => by
+    ∀ n, ext n ≠ none → ν.f n = n
+  | [], _, _, h, _, _ => by cases h; rfl
+  | a :: as, k, ν, h, n, hn => by
     unfold freshen at h
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
       obtain ⟨ν', hν, rfl⟩ := of_map h
-      have ih := freshen_fix hν
-      have hs := ren_swap_fix hc.1 hc.2
-      funext n
-      have h₁ : ext (ν'.g n) = ext n := congrFun ih n
-      have h₂ : ext ((Ren.swap a k).g (ν'.g n)) = ext (ν'.g n) := congrFun hs (ν'.g n)
-      exact h₂.trans h₁
+      show ν'.f ((Ren.swap a k).f n) = n
+      have h₁ : n ≠ a := fun e => hn (by rw [e]; exact hc.1)
+      have h₂ : n ≠ k := fun e => hn (by rw [e]; exact hc.2)
+      rw [Ren.swap_other h₁ h₂]
+      exact freshen_fix hν n hn
     · cases h
 
 /-- The clause of `q` with new variables and names, for a call in the process `Q₀`; the names from `k` on. -/
