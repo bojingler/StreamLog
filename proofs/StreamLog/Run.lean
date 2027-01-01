@@ -201,9 +201,39 @@ theorem stepF_spec (σ : Setting) (S : FState) (ch : Choice) :
     stepF (P.spec cls ℓ) σ S ch = stepF P σ S ch := by
   have h : ∀ u p ū, bulkF (P.spec cls ℓ) σ.rank σ.cls σ.neg σ.col σ.fuel u p ū =
       bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū := fun u p ū => bulkF_congr (P := P) (Q := P.spec cls ℓ) rfl rfl rfl _ _ _ _ _ u p ū
-  unfold stepF ruleF localF bulkStepF bulkErrF
+  unfold stepF ruleF localF bulkStepF bulkErrF bulkSet
   simp only [h]
   rfl
+
+/-- The relation arguments of a query for an eligible predicate are values of their types. -/
+theorem relArgs_typed (hP : P.Standing13 cls ℓ) {p : Ref} (he : P.D.gpuEligible p.sym) {Δ : NCtx} {Γ Γ₁ : Ctx} (hU : Γ.AllU)
+    {ū : List Term} (hq : Query P.D Δ Γ (.user p) ū Γ₁) : RInst.Typed P.D (p.sym, P.D.relArgs p.sym ū) := by
+  obtain ⟨sig, hs, ha, _⟩ := hq
+  have hn := (hP.bulk he).inputs sig hs
+  obtain ⟨sig₀, h₀, _, rfl⟩ := hs
+  obtain ⟨ρ, F⟩ := hP.flat _ he
+  obtain ⟨sig₁, h₁, hcl⟩ := F.sig _ .refl
+  rw [h₀] at h₁; cases h₁
+  rw [Schema.inst_of_closed hcl] at ha hn
+  refine ⟨sig₀, h₀, ?_⟩
+  rw [Decls.relArgs_eq h₀]
+  have key : ∀ {sig : List (IO × Ty)} {ū : List Term}, QArgs P.D Δ Γ sig ū →
+      (∀ e, e ∈ sig → e.1 = .inp → e.2.NameFree P.D) →
+      TyL P.D NCtx.empty Ctx.empty (pick .inp (sig.map Prod.fst) ū) (pick .inp (sig.map Prod.fst) (sig.map Prod.snd)) := by
+    intro sig ū ha
+    induction ha with
+    | nil => intro _; exact .nil
+    | @cons m τ sig u ū hty hgr _ ih =>
+      intro hn
+      have ih := ih (fun e he => hn e (List.mem_cons_of_mem _ he))
+      simp only [List.map_cons, pick]
+      split
+      · rename_i hm
+        have hv : ∀ x, x ∉ u.vars := fun x hx => by
+          rw [hU.gr_closed (hgr hm)] at hx; exact absurd hx List.not_mem_nil
+        exact .cons (hty.to_empty_world hv (hn _ List.mem_cons_self hm)) ih
+      · exact ih
+  exact key ha hn
 
 /-- The tasks of a well-typed state are as `stepF_sound` asks. -/
 theorem taskOk_of_typed (hP : P.Standing13 cls ℓ) {Δ : NCtx} {S : State13} (h : WTS13 (P.spec cls ℓ) Δ S) {i : Ident}
@@ -236,7 +266,7 @@ theorem taskOk_of_typed (hP : P.Standing13 cls ℓ) {Δ : NCtx} {S : State13} (h
     have hwt' : WT13 (P.spec cls ℓ) Δ (S.des i kd d u p ū Q) := by rw [hS]; exact hwt
     obtain ⟨Γ', Γ₁, hU', hq'⟩ := des_query hwt'
     obtain ⟨sig, _, hroot⟩ := lemma5_a (D := P.D) ⟨Γ', Γ₁, hU', hq'⟩
-    exact ⟨des_collects (hP.bulk he) hwt', _, hroot⟩
+    exact ⟨des_collects (hP.bulk he) hwt', ⟨_, hroot⟩, he, relArgs_typed hP he hU' hq'⟩
 
 /-- **The runs that `runsF` computes are executions by the rules**, and stay well-typed. -/
 theorem runsF_sound (hP : P.Standing13 cls ℓ) {σ : Setting} (hσ : ∀ Δ, σ.Ok (P.spec cls ℓ) Δ) :
@@ -284,12 +314,13 @@ end Sound
 
 /-- Searches below at most `depth` deep and with `fuel` steps each, and the inputs that `okIn` lets in. -/
 def standard (P : Program) (rank : Sym → Nat) (cls : Sym → List (List Var × Goal)) (fuel depth : Nat)
-    (okIn : Name → Term → Bool) (low : Nat := 0) : Setting where
+    (okIn : Name → Term → Bool) (lev : Sym → Nat := fun _ => 0) (low : Nat := 0) : Setting where
   rank := rank
   cls := cls
   neg := (outs P cls fuel depth).1
   col := (outs P cls fuel depth).2
   okIn := okIn
+  rounds := byRoundsF P cls lev fuel
   fuel := fuel
   low := low
 
@@ -317,15 +348,16 @@ theorem outs_congr {P Q : Program} (hD : Q.D = P.D) (hc : Q.completions = P.comp
   | zero => rfl
   | succ d ih => simp only [outs, ih, walk_congr hD hc ha]
 
-/-- **The standard setting is right for every program that satisfies the standing hypotheses**, if its order is that of `rank` and the
-inputs that it lets in are values of their channels. -/
+/-- **The standard setting is right for every program that satisfies the standing hypotheses**, if its order is that of `rank`, its levels
+those of the stratification, and the inputs that it lets in are values of their channels. -/
 theorem standard_ok {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {rank : Sym → Nat}
-    (hP : P.Core13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
-    (fuel depth low : Nat) (Δ : NCtx) : (standard P rank cls fuel depth okIn low).Ok (P.spec cls ℓ) Δ where
+    (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
+    (fuel depth low : Nat) (Δ : NCtx) : (standard P rank cls fuel depth okIn ℓ low).Ok (P.spec cls ℓ) Δ where
   lt := hlt
   clauses := hP.preds
   procs := hP.procs
   input := hin
+  rounds := fun _ _ _ _ he hV h => byRoundsF_iff hP he hV h
   knows := by
     have hW := hP.wf
     have hV : ((P.withExt (P.ExtOf cls ℓ)).withOutcomes (fun _ _ => .infinite) (fun _ _ _ => .infinite)).VariantsOf cls :=
@@ -342,9 +374,9 @@ theorem trace_checked {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ
     (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
     {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
     {fuel depth low : Nat} {chs : List Choice} {trace : List Label13} {e : End}
-    (h : checkTrace P (standard P rank cls fuel depth okIn low) P₀ chs trace e = true) :
+    (h : checkTrace P (standard P rank cls fuel depth okIn ℓ low) P₀ chs trace e = true) :
     IsTrace (P.spec cls ℓ) P₀ trace e :=
-  checkTrace_sound hP (standard_ok hP.toCore13 hlt hin fuel depth low) ht hc hv h
+  checkTrace_sound hP (standard_ok hP hlt hin fuel depth low) ht hc hv h
 
 /-! ### Values that may come in -/
 

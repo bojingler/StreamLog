@@ -4,9 +4,9 @@ StreamLog v0.13.14, §3.3: **one step of a state, as a function that computes**.
 A step is a rule taken by one task, followed by settling. `stepF` is told which task, and the little that the rules leave open
 (`Choice`); everything else it computes. If it gives a label and a state, the rules of §3.3 allow this step (`stepF_sound`). It gives
 nothing where no rule applies, and where it cannot decide: if the steps for a search below are not enough, or at a bulk query whose search does
-not end in time (`bulkF`).
+not end in time and whose rounds do not (`bulkSet`).
 -/
-import StreamLog.Gather
+import StreamLog.Fixpoint
 
 namespace StreamLog
 
@@ -25,6 +25,8 @@ structure Setting where
   neg : PredSym → List Term → Option NegOutcome
   col : PredSym → List Term → Nat → Option AggOutcome
   okIn : Name → Term → Bool
+  /-- The bulk answers by rounds (`byRoundsF`), where they are found. -/
+  rounds : Term → Ref → List Term → Option (List Term) := fun _ _ _ => none
   /-- So many steps may the search for a bulk query take. -/
   fuel : Nat := 0
   /-- New names are at least this; above every name of the program, they meet none of it. -/
@@ -188,11 +190,17 @@ theorem bulkOf_some {t : Task} {d u : Term} {p : Ref} {ū : List Term} {Q : Proc
   · rename_i h₁ h₂; cases h; dsimp only at h₁ h₂; subst h₁; subst h₂; exact ⟨.gpu, by simp, rfl⟩
   · cases h
 
+/-- The set that the query gives: by rounds, or else by its search. -/
+def bulkSet (P : Program) (σ : Setting) (u : Term) (p : Ref) (ū : List Term) : Option (List Term) :=
+  match σ.rounds u p ū with
+  | some A => setOf σ.rank A
+  | none => bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū
+
 /-- R-GPU-ALL and R-TAB-ALL. -/
 def bulkStepF (P : Program) (σ : Setting) (S : FState) (t : Task) : Option Out :=
   match bulkOf t with
   | some (d, u, p, ū, Q) =>
-    (bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū).bind (fun ws =>
+    (bulkSet P σ u p ū).bind (fun ws =>
       (unify [d] [.setv ws]).map (fun θ => (.tau, S.Φ, S.M, ⟨Q.subst θ, .run⟩)))
   | none => none
 
@@ -200,7 +208,7 @@ def bulkStepF (P : Program) (σ : Setting) (S : FState) (t : Task) : Option Out 
 def bulkErrF (P : Program) (σ : Setting) (t : Task) : Option Err :=
   match bulkOf t with
   | some (d, u, p, ū, _) =>
-    (bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū).bind (fun ws =>
+    (bulkSet P σ u p ū).bind (fun ws =>
       match unify [d] [.setv ws] with | none => some .fail | some _ => none)
   | none => none
 
@@ -274,6 +282,8 @@ structure Setting.Ok (P : Program) (Δ : NCtx) (σ : Setting) : Prop where
   procs : ∀ q ys B, P.procVariant q ys B ↔ procVariants P.D q ys B
   knows : Knows P Δ σ.neg σ.col
   input : InOk P σ.okIn
+  rounds : ∀ u p ū A, P.D.gpuEligible p.sym → RInst.Typed P.D (p.sym, P.D.relArgs p.sym ū) → σ.rounds u p ū = some A →
+    ∀ v, v ∈ A ↔ BulkAns P u p.sym ū v
 
 /-- What a task of a well-typed state is: its calls stand at instances, its search is well-moded, and a search for its bulk query that
 ends finds the bulk answers (Theorem 4(b)). -/
@@ -281,11 +291,23 @@ structure TaskOk (P : Program) (Δ : NCtx) (t : Task) : Prop where
   call : CallOk P t.proc
   search : ∀ Ξ A, t.st = .srch Ξ A → HeadOk P Δ Ξ
   bulk : ∀ kd d u p ū Q, kd ≠ .dfs → t = ⟨.act (.all kd d u (.user p) ū) Q, .run⟩ →
-    CollectsBulk P d u p ū Q ∧ RootOk P Δ (.user p) ū
+    CollectsBulk P d u p ū Q ∧ RootOk P Δ (.user p) ū ∧ P.D.gpuEligible p.sym ∧
+      RInst.Typed P.D (p.sym, P.D.relArgs p.sym ū)
 
 section Sound
 
 variable {P : Program} {σ : Setting} {S : FState} {Δ : NCtx}
+
+theorem bulkSet_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {kd : AllKind} {d u : Term} {p : Ref} {ū : List Term} {Q : Proc} (hkd : kd ≠ .dfs)
+    (ht : TaskOk P Δ ⟨.act (.all kd d u (.user p) ū) Q, .run⟩) {ws : List Term} (h : bulkSet P σ u p ū = some ws) :
+    SetOf P (BulkAns P u p.sym ū) (.setv ws) := by
+  obtain ⟨hc, hr, he, hty⟩ := ht.bulk kd d u p ū Q hkd rfl
+  unfold bulkSet at h
+  split at h
+  · rename_i A hA
+    obtain ⟨h₁, h₂⟩ := setOf_iff.mp h
+    exact ⟨ws, rfl, h₁.imp (hσ.lt _ _).mpr, fun v => (h₂ v).trans (hσ.rounds u p ū A he hty hA v)⟩
+  · exact bulkF_sound hP hσ.lt hσ.clauses hσ.knows hr hc h
 
 theorem bulkStepF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {i : Ident} {t : Task} {o : Out} (ht : TaskOk P Δ t)
     (h : bulkStepF P σ S t = some o) : Right P S i t o := by
@@ -293,11 +315,10 @@ theorem bulkStepF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {i : Ident} {t : Task} {o
   split at h
   · rename_i d u p ū Q hb
     obtain ⟨kd, hkd, e⟩ := bulkOf_some hb
-    obtain ⟨hc, hr⟩ := ht.bulk kd d u p ū Q hkd e
     obtain ⟨ws, hws, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨θ, hθ, rfl⟩ := of_map h
     subst e
-    exact .bulkAll hkd (bulkF_sound hP hσ.lt hσ.clauses hσ.knows hr hc hws) (unify_some hθ)
+    exact .bulkAll hkd (bulkSet_sound hP hσ hkd ht hws) (unify_some hθ)
   · cases h
 
 theorem bulkErrF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {t : Task} {e : Err} (ht : TaskOk P Δ t)
@@ -306,13 +327,12 @@ theorem bulkErrF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) {t : Task} {e : Err} (ht :
   split at h
   · rename_i d u p ū Q hb
     obtain ⟨kd, hkd, e'⟩ := bulkOf_some hb
-    obtain ⟨hc, hr⟩ := ht.bulk kd d u p ū Q hkd e'
     obtain ⟨ws, hws, h⟩ := Option.bind_eq_some_iff.mp h
     split at h
     · rename_i hu
       cases h
       subst e'
-      exact .bulkFail hkd (bulkF_sound hP hσ.lt hσ.clauses hσ.knows hr hc hws) (unify_none hu)
+      exact .bulkFail hkd (bulkSet_sound hP hσ hkd ht hws) (unify_none hu)
     · cases h
   · cases h
 
