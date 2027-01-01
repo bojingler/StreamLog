@@ -10,6 +10,7 @@ finds holds (`_sound`), and nothing that holds is missing (`_complete`).
 import StreamLog.Values
 import StreamLog.Evaluation13
 import StreamLog.Theorem5Levels
+import StreamLog.Gather
 
 namespace StreamLog
 
@@ -89,7 +90,10 @@ def matchT : Term → Term → Env → Option Env
     | _ => none
   | .const a, v, e => if Term.const a = v then some e else none
   | .name n, v, e => if Term.name n = v then some e else none
-  | .setv us, v, e => if Term.setv us = v then some e else none
+  | .setv us, v, e =>
+    match v with
+    | .setv vs => matchL us vs e
+    | _ => none
 
 def matchL : List Term → List Term → Env → Option Env
   | [], [], e => some e
@@ -119,7 +123,7 @@ theorem matchT_sound : ∀ (t v : Term) (e e' : Env), matchT t v e = some e' →
     · rename_i hw
       cases h
       refine ⟨fun y w hy => lookup_cons_ne hw hy, fun σ hσ => hσ x v ?_⟩
-      simp [List.lookup_cons]
+      simp
   | .con g ts, v, e, e', h => by
     unfold matchT at h
     split at h
@@ -144,7 +148,9 @@ theorem matchT_sound : ∀ (t v : Term) (e e' : Env), matchT t v e = some e' →
   | .setv us, v, e, e', h => by
     unfold matchT at h
     split at h
-    · rename_i hv; cases h; exact ⟨.refl _, fun σ _ => by rw [← hv]; rfl⟩
+    · rename_i vs
+      obtain ⟨h₁, h₂⟩ := matchL_sound us vs e e' h
+      exact ⟨h₁, fun σ hσ => by rw [Term.subst, h₂ σ hσ]⟩
     · cases h
 
 theorem matchL_sound : ∀ (ts vs : List Term) (e e' : Env), matchL ts vs e = some e' →
@@ -185,7 +191,11 @@ theorem matchT_complete {σ : Subst} : ∀ (t v : Term) (e : Env), Agrees e σ �
     exact ⟨e', by unfold matchT; simpa using h₁, h₂⟩
   | .const a, v, e, ha, h => ⟨e, by unfold matchT; rw [ite_eq_left]; exact h, ha⟩
   | .name n, v, e, ha, h => ⟨e, by unfold matchT; rw [ite_eq_left]; exact h, ha⟩
-  | .setv us, v, e, ha, h => ⟨e, by unfold matchT; rw [ite_eq_left]; exact h, ha⟩
+  | .setv us, v, e, ha, h => by
+    rw [Term.subst] at h
+    subst h
+    obtain ⟨e', h₁, h₂⟩ := matchL_complete us _ e ha rfl
+    exact ⟨e', by unfold matchT; exact h₁, h₂⟩
 
 theorem matchL_complete {σ : Subst} : ∀ (ts vs : List Term) (e : Env), Agrees e σ → Term.substL σ ts = vs →
     ∃ e', matchL ts vs e = some e' ∧ Agrees e' σ
@@ -200,5 +210,131 @@ theorem matchL_complete {σ : Subst} : ∀ (ts vs : List Term) (e : Env), Agrees
     exact ⟨e₂, by unfold matchL; rw [h₁]; exact h₂, ha₂⟩
 
 end
+
+/-! ### All results of a list, or none -/
+
+/-- The results of `f` for every element, if `f` can decide each. -/
+def allOf {α β : Type} (f : α → Option (List β)) : List α → Option (List β)
+  | [] => some []
+  | a :: l =>
+    match f a, allOf f l with
+    | some bs, some cs => some (bs ++ cs)
+    | _, _ => none
+
+theorem allOf_mem {α β : Type} {f : α → Option (List β)} : ∀ {l : List α} {r : List β}, allOf f l = some r →
+    (∀ b, b ∈ r ↔ ∃ a bs, a ∈ l ∧ f a = some bs ∧ b ∈ bs) ∧ ∀ a, a ∈ l → ∃ bs, f a = some bs
+  | [], r, h => by cases h; simp
+  | a :: l, r, h => by
+    unfold allOf at h
+    split at h
+    · rename_i bs cs h₁ h₂
+      cases h
+      obtain ⟨ih₁, ih₂⟩ := allOf_mem h₂
+      constructor
+      · intro b
+        rw [List.mem_append, ih₁ b]
+        constructor
+        · rintro (hb | ⟨a', bs', ha', hf, hb⟩)
+          · exact ⟨a, bs, List.mem_cons_self, h₁, hb⟩
+          · exact ⟨a', bs', List.mem_cons_of_mem _ ha', hf, hb⟩
+        · rintro ⟨a', bs', ha', hf, hb⟩
+          rcases List.mem_cons.mp ha' with rfl | ha'
+          · rw [h₁] at hf; cases hf; exact .inl hb
+          · exact .inr ⟨a', bs', ha', hf, hb⟩
+      · intro a' ha'
+        rcases List.mem_cons.mp ha' with rfl | ha'
+        · exact ⟨bs, h₁⟩
+        · exact ih₂ a' ha'
+    · cases h
+
+/-! ### Atoms -/
+
+/-- The environments in which the atom `q(ū)` holds: for a declared predicate by the rows that are there, for a built-in by its completions,
+if its inputs are known. -/
+def atomsF (P : Program) (rows : Sym → List (List Term)) (q : PredSym) (ū : List Term) (e : Env) : Option (List Env) :=
+  match q with
+  | .user r => some ((rows r.sym).filterMap (fun vs => matchL ū vs e))
+  | .builtin b =>
+    match P.D.builtinSig b with
+    | some sch =>
+      if ū.length = sch.length then
+        (valL e (pick .inp sch.modes ū)).map (fun vin =>
+          (P.completions b vin).filterMap (fun wout => matchL (pick .out sch.modes ū) wout e))
+      else none
+    | none => none
+
+theorem substL_pick (σ : Subst) (m : IO) (ms : List IO) (ū : List Term) :
+    Term.substL σ (pick m ms ū) = pick m ms (Term.substL σ ū) := by
+  rw [Term.substL_eq_map, Term.substL_eq_map, pick_map]
+
+/-- A tuple is in `⟦b⟧` iff its outputs complete its inputs. -/
+theorem interp_iff_completes {P : Program} {b : Sym} {sch : Schema} {vs : List Term} (hl : vs.length = sch.length) :
+    P.Completes b sch (pick .inp sch.modes vs) (pick .out sch.modes vs) ↔ P.interp b vs := by
+  constructor
+  · rintro ⟨tup, hi, hl', h₁, h₂⟩
+    have hm : sch.modes.length = sch.length := List.length_map _
+    rwa [pick_inj sch.modes tup vs (by omega) (by omega) h₁ h₂] at hi
+  · exact fun h => ⟨vs, h, hl, rfl, rfl⟩
+
+section Atoms
+
+variable {P : Program} {rows : Sym → List (List Term)} {M : Interp} {q : PredSym} {ū : List Term} {e : Env}
+  {es : List Env}
+
+theorem atomsF_sound (hB : BuiltinsOk P) (hM : ∀ r vs, vs ∈ rows r.sym → M r vs) (h : atomsF P rows q ū e = some es)
+    {e' : Env} (he : e' ∈ es) : e.Ext e' ∧ ∀ σ, Agrees e' σ → P.AtomIn M q (Term.substL σ ū) := by
+  cases q with
+  | user r =>
+    cases h
+    obtain ⟨vs, hvs, hm⟩ := List.mem_filterMap.mp he
+    obtain ⟨h₁, h₂⟩ := matchL_sound _ _ _ _ hm
+    exact ⟨h₁, fun σ hσ => by rw [h₂ σ hσ]; exact hM r vs hvs⟩
+  | builtin b =>
+    unfold atomsF at h
+    dsimp only at h
+    split at h
+    · rename_i sch hsch
+      split at h
+      · rename_i hl
+        obtain ⟨vin, hvin, rfl⟩ := of_map h
+        obtain ⟨wout, hw, hm⟩ := List.mem_filterMap.mp he
+        obtain ⟨h₁, h₂⟩ := matchL_sound _ _ _ _ hm
+        refine ⟨h₁, fun σ hσ => ?_⟩
+        have hin := valL_eq (hσ.of_ext h₁) hvin
+        have hout := h₂ σ hσ
+        rw [substL_pick] at hin hout
+        have hc := ((hB b sch hsch).complete vin wout).mp hw
+        rw [← hin, ← hout] at hc
+        exact (interp_iff_completes (by rw [Term.length_substL]; exact hl)).mp hc
+      · cases h
+    · cases h
+
+theorem atomsF_complete (hB : BuiltinsOk P) (hM : ∀ r vs, M r vs → vs ∈ rows r.sym) (h : atomsF P rows q ū e = some es)
+    {σ : Subst} (ha : Agrees e σ) (hq : P.AtomIn M q (Term.substL σ ū)) : ∃ e', e' ∈ es ∧ Agrees e' σ := by
+  cases q with
+  | user r =>
+    cases h
+    obtain ⟨e', h₁, h₂⟩ := matchL_complete ū _ e ha rfl
+    exact ⟨e', List.mem_filterMap.mpr ⟨_, hM r _ hq, h₁⟩, h₂⟩
+  | builtin b =>
+    unfold atomsF at h
+    dsimp only at h
+    split at h
+    · rename_i sch hsch
+      split at h
+      · rename_i hl
+        obtain ⟨vin, hvin, rfl⟩ := of_map h
+        have hc := (interp_iff_completes (P := P) (b := b) (sch := sch)
+          (by rw [Term.length_substL]; exact hl)).mpr hq
+        have hin := valL_eq ha hvin
+        rw [substL_pick] at hin
+        rw [hin] at hc
+        have hw := ((hB b sch hsch).complete _ _).mpr hc
+        obtain ⟨e', h₁, h₂⟩ := matchL_complete (pick .out sch.modes ū) _ e ha (substL_pick _ _ _ _)
+        exact ⟨e', List.mem_filterMap.mpr ⟨_, hw, h₁⟩, h₂⟩
+      · cases h
+    · cases h
+
+end Atoms
 
 end StreamLog

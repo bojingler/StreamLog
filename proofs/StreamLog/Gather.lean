@@ -6,7 +6,7 @@ query that comes to its end has collected exactly these. `gather` is that search
 the set of what it has collected, and `bulkF_sound` says that this is the set that R-TAB-ALL and R-GPU-ALL speak of. Where the search does
 not end, as in a recursion over a cycle, `bulkF` gives nothing.
 -/
-import StreamLog.Local
+import StreamLog.ValueType
 import StreamLog.Theorems45v13
 
 namespace StreamLog

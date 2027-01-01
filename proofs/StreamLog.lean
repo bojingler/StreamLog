@@ -117,6 +117,9 @@ import StreamLog.Walk
 import StreamLog.Finite
 import StreamLog.Aside
 import StreamLog.Local
+import StreamLog.ValueType
 import StreamLog.Gather
+import StreamLog.Matching
+import StreamLog.Solve
 import StreamLog.Turn
 import StreamLog.Run
