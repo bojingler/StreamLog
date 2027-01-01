@@ -17,8 +17,9 @@ use streamlog_gen::{Rng, concurrent_program, concurrent_v013, eligible, eligible
 use streamlog_psi::{Enabled, Machine, Rule};
 use streamlog_syntax::{Syntax, parse_value, split_input};
 
-/// So many steps may a run have, those within searches apart, and so many with them.
-const STEPS: (usize, usize) = (400, 5_000);
+/// So many steps may a run have, those within searches apart; with them as many as its program is given. A search within a search that never ends costs more with
+/// every step, so random programs are given few.
+const STEPS: usize = 400;
 
 type Inputs = Vec<(Symbol, Term)>;
 
@@ -86,7 +87,7 @@ fn label(l: &Label) -> Option<String> {
 }
 
 /// One run: what it showed with its end, and the whole of it.
-fn run(machine: &Machine, given: &Inputs, rng: &mut Rng) -> Option<(String, String)> {
+fn run(machine: &Machine, given: &Inputs, most: usize, rng: &mut Rng) -> Option<(String, String)> {
     let mut s = machine.initial();
     let mut given: BTreeMap<&Symbol, VecDeque<&Term>> =
         given.iter().fold(BTreeMap::new(), |mut all, (c, v)| {
@@ -102,7 +103,7 @@ fn run(machine: &Machine, given: &Inputs, rng: &mut Rng) -> Option<(String, Stri
             return Some((shown.clone(), format!(r#"{{"steps":[{}],{shown}}}"#, steps.join(","))));
         }
         total += 1;
-        if steps.len() > STEPS.0 || total > STEPS.1 {
+        if steps.len() > STEPS || total > most {
             return None;
         }
         let mut ways: Vec<(TaskId, Option<Rule>)> = vec![];
@@ -152,23 +153,23 @@ fn run(machine: &Machine, given: &Inputs, rng: &mut Rng) -> Option<(String, Stri
 }
 
 /// The line of a program, if it is accepted and has runs that end: one for each trace that `tries` of them show, at most eight.
-fn line(text: &str, syntax: Syntax, id: &str, tries: u64, seed: u64) -> Option<String> {
+fn line(text: &str, syntax: Syntax, id: &str, (tries, most): (u64, usize), seed: u64) -> Option<String> {
     let (form, why) = judged(text, syntax)?;
     if why.is_some() || form.len() > 60_000 {
         return None;
     }
     let p = accepted(read::program(&form).ok()?).ok()?;
     let given = inputs(&p, text);
-    let machine = Machine::new(&p).ok()?.with_sub_steps(200);
+    let machine = Machine::new(&p).ok()?.with_sub_steps(20);
     let (mut seen, mut runs) = (BTreeSet::new(), vec![]);
     for n in 0..tries {
         if runs.len() >= 8 {
             break;
         }
-        match run(&machine, &given, &mut Rng::new(seed.wrapping_mul(1_000).wrapping_add(n))) {
+        match run(&machine, &given, most, &mut Rng::new(seed.wrapping_mul(1_000).wrapping_add(n))) {
             Some((shown, whole)) if seen.insert(shown.clone()) => runs.push(whole),
             // A program whose first runs do not end is left alone.
-            None if n >= 3 && runs.is_empty() => break,
+            None if n >= 1 && runs.is_empty() => break,
             _ => {}
         }
     }
@@ -212,7 +213,7 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
     let corpus: Vec<_> = sources.iter().filter(|s| !s.includes_files() && !s.is_rejection()).collect();
     together(corpus.len() + count as usize, |i| {
         if let Some(s) = corpus.get(i) {
-            return line(&s.text, syntax(s), &s.name, 40, seed);
+            return line(&s.text, syntax(s), &s.name, (40, 3_000), seed);
         }
         let n = seed.wrapping_add((i - corpus.len()) as u64);
         let mut rng = Rng::new(n);
@@ -233,6 +234,6 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
                 (edit(&s.text, &mut rng).0, syntax(s))
             }
         };
-        line(&text, syntax, &format!("random {n}"), 12, n)
+        line(&text, syntax, &format!("random {n}"), (12, 600), n)
     });
 }
