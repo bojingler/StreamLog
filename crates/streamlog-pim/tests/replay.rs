@@ -373,44 +373,53 @@ P₀ = (νc:int, 1) (νw:std::outcome) group w! crew(c⁺) . spawn bad(c⁺) . s
 /// finds lead the reference machine to the same end.
 #[test]
 fn a_failure_comes_before_the_end_of_an_inner_group_or_after_it() {
+    // The innermost member shows one, two or three outputs. So a machine that always runs the tasks in the
+    // same order, as a busy one with few processors does, still has runs in which the failure comes first.
     let sources = [
         // The outer member fails while the inner one shows its outputs and ends.
         "ext out : ch(int)\next end : ch(std::outcome)\n\
          proc outer : prom(std::outcome)\nouter(v) :- group v inner(0) . 1 = 2 . 0\n\
-         proc inner : +int\ninner(n) :- out⟨1⟩ . out⟨2⟩ . 0\n\
+         proc inner : +int\ninner(n) :- out⟨1⟩ . MORE0\n\
          main = (νw:std::outcome) (νv:std::outcome) group w! outer(v!) . wait w(x) . end⟨x⟩ .\n\
                 wait v(y) . end⟨y⟩ . 0\n",
         // Three groups: the innermost one ends, and with it the middle one, while the outer one fails.
         "ext out : ch(int)\next end : ch(std::outcome)\n\
          proc one : prom(std::outcome) × prom(std::outcome)\none(v, u) :- group v two(u) . out⟨1⟩ . 1 = 2 . 0\n\
          proc two : prom(std::outcome)\ntwo(u) :- group u three(0) . 0\n\
-         proc three : +int\nthree(n) :- out⟨3⟩ . 0\n\
+         proc three : +int\nthree(n) :- out⟨3⟩ . MORE0\n\
          main = (νw:std::outcome) (νv:std::outcome) (νu:std::outcome) group w! one(v!, u!) .\n\
                 wait w(x) . end⟨x⟩ . wait v(y) . end⟨y⟩ . wait u(z) . end⟨z⟩ . 0\n",
     ];
     for src in sources {
-        let mut prog = streamlog_syntax::load_formal(src).unwrap_or_else(|d| panic!("{d:?}\n{src}"));
-        elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
-        let code = streamlog_pim::load(&prog).unwrap();
+        let variants: Vec<(Program, Arc<Code>)> = (0..3)
+            .map(|more| {
+                let src = src.replace("MORE", &"out⟨2⟩ . ".repeat(more));
+                let mut prog = streamlog_syntax::load_formal(&src).unwrap_or_else(|d| panic!("{d:?}\n{src}"));
+                elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
+                let code = streamlog_pim::load(&prog).unwrap();
+                (prog, code)
+            })
+            .collect();
         let input = |v: &str| Err(format!("no input is expected: {v}"));
         let mut ends = BTreeSet::new();
         // With an end of the inner group and one of the group above it that are two steps, one run in
-        // some 270 of the second program does not replay (measured with such a runtime).
-        // Which runs come up is up to the machine: on a busy one the failure may come late in all of
-        // them, so there are up to 20 times as many until one with a removal was there.
+        // some 270 of the second program with one output does not replay (measured with such a runtime).
+        // Which runs come up is up to the machine, so there are up to 20 times as many until one with
+        // a removal was there.
         let removed = |ends: &BTreeSet<Vec<String>>| {
             ends.iter().any(|t| t.iter().any(|l: &String| l.contains("std::aborted")))
         };
-        for seed in first()..first() + 160 * runs() {
-            if seed >= first() + 8 * runs() && removed(&ends) {
+        for seed in first()..first() + 480 * runs() {
+            if seed >= first() + 24 * runs() && removed(&ends) {
                 break;
             }
-            let workers = 2 + seed as usize % 3;
+            let (prog, code) = &variants[seed as usize % 3];
+            let workers = 2 + (seed / 3) as usize % 3;
             let config = Config { workers, quantum: 1, jitter: Some(seed), ..Config::traced() };
-            let record = record(&code, config, &[]);
-            let steps = streamlog_psi::replay::steps(&prog, &record, 10_000, &input)
+            let record = record(code, config, &[]);
+            let steps = streamlog_psi::replay::steps(prog, &record, 10_000, &input)
                 .unwrap_or_else(|why| panic!("seed {seed}: {why}\n{record}"));
-            let machine = Machine::new(&prog).unwrap();
+            let machine = Machine::new(prog).unwrap();
             let mut s = machine.initial();
             let mut shown = Vec::new();
             for (id, rule, _) in &steps {

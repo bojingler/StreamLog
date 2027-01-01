@@ -220,6 +220,36 @@ fn findings(runs: &Runs) -> (BTreeSet<Vec<Label>>, bool, bool) {
     (runs.traces.clone(), !runs.deadlocks.is_empty(), runs.endless.is_some())
 }
 
+/// Two messages race. Which of them comes first decides whether the receive end of `C` ends up in a
+/// future that nobody can reach, or in nothing at all; in the one case the send may go through or
+/// fail, in the other it fails (§3.3, v0.13.2; §4.5, R39).
+fn held_or_gone(first: i64) -> String {
+    format!(
+        ":- ext out : ch(int).\n:- proc put(+ch(int), +int).\nput(D, N) :- D ! N.\n\
+         :- proc go(+int, +rcv(int), +rcv(int), prom(rcv(int))).\n\
+         go(X, C, E, P) :- if X = {first} then P := C else P := E.\n\
+         main :- new C : ch(int, 1), new E : ch(int, 1), new F : fut(rcv(int)), new D : ch(int, 2),\n\
+         spawn put(D, 1), spawn put(D, 2), D ? X, D ? Y, go(X, C⁻, E⁻, F!), C⁺ ! 1, out ! 1."
+    )
+}
+
+/// What nobody can reach any more still counts where it holds the receive end of a channel. Until
+/// `1.0.0-beta.28` such a state was taken for one without it, and the trace `out!1` was lost
+/// whenever the other state was seen first, with the claim that every run was explored.
+#[test]
+fn a_receive_end_that_nobody_can_reach_tells_two_states_apart() {
+    for first in [1, 2] {
+        let runs = explore(&held_or_gone(first), Syntax::Kl1, &Exploration::default());
+        assert!(runs.incomplete.is_none(), "{:?}", runs.incomplete);
+        let shown: BTreeSet<String> = runs
+            .traces
+            .iter()
+            .map(|t| t.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(shown, BTreeSet::from(["err(closed) ✓".to_string(), "out!1 ✓".to_string()]), "{first}");
+    }
+}
+
 #[test]
 fn up_to_renaming_and_as_they_are_the_answers_agree_where_both_are_complete() {
     // Every trace kept, so that the two sets compare.
@@ -243,7 +273,8 @@ fn up_to_renaming_and_as_they_are_the_answers_agree_where_both_are_complete() {
         let src = std::fs::read_to_string(&path).unwrap();
         check(&src, Syntax::of_path(path.to_str().unwrap()), &path.display().to_string());
     }
-    for src in [STOPPED_PING_PONG, STARVATION, &format!("{SPIN} main :- spin(0) | spin(0).")] {
+    let others = [format!("{SPIN} main :- spin(0) | spin(0)."), held_or_gone(1), held_or_gone(2)];
+    for src in [STOPPED_PING_PONG, STARVATION].into_iter().chain(others.iter().map(String::as_str)) {
         check(src, Syntax::Kl1, "a program of this file");
     }
     let runs: u64 = std::env::var("STREAMLOG_PROPERTY_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(150);

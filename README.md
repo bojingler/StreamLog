@@ -83,7 +83,7 @@ decisions, and some passages of the specification were taken from its proposals.
   [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows.
 - **Checks of the checks.** Faults are planted to see whether the tests notice. Three agents who had only the specification wrote type checkers of their own, which agree with ours on [almost 26,000 programs](experiments/lowering/RESULTS.md); two without it did not.
   A [table](conformance/coverage/README.md) says for each sentence of the specification what would fail if the program violated it.
-- **What got through is on record.** Fifteen faults reached a release, and none was found by a required case or a planted fault. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
+- **What got through is on record.** Sixteen faults reached a release, and none was found by a required case or a planted fault. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%

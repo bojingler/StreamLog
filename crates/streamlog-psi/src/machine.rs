@@ -96,7 +96,7 @@ pub struct State {
 pub type Occurrence = (Name, Option<Pole>);
 
 /// The names that occur in a term, ends with their pole.
-fn term_names(t: &Term, out: &mut BTreeSet<Occurrence>) {
+pub(crate) fn term_names(t: &Term, out: &mut BTreeSet<Occurrence>) {
     t.any_subterm(true, |u| {
         match u {
             Term::Name(n) => {

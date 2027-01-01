@@ -19,7 +19,7 @@ the commit message and in this file as it stood at that commit.
 ## [1.0.0-beta.29] - 2027-01-01
 
 The twentieth published beta. **A checker of runs that is proven, two applications, and a correction of what our theorems said.** With the pushes `1.0.0-beta.26` to `1.0.0-beta.29`. Nothing changed in the language: the type checker and the front ends are those of `1.0.0-beta.25`, so no program changes its meaning and none is refused that was
-accepted. One fault of the runtime is repaired, in the records of runs.
+accepted. Two faults are repaired: one of the runtime, in the records of runs, and one of `streamlog ref explore`, which could leave a trace out.
 
 ### Added
 
@@ -52,11 +52,15 @@ accepted. One fault of the runtime is repaired, in the records of runs.
 
 - **`streamlog replay` could refuse a run that the specification allows**, since groups exist (`0.4.0`). Where the last member of a group came to its end just as a failure marked this group from above, the group reported `aborted`, and the record said that the member had ended by itself, which no execution
   does in that order. The same could happen between the end of an inner group and that of the group above it. Both are one step now, as in §3.1. What programs did and showed was right; only the record was not, so records of such runs have to be made again. Repaired in `1.0.0-beta.27`; found by the first runs that the checker got.
+- **`streamlog ref explore` could leave a trace out and still say that every run was explored**, since `0.4.0`; so could `streamlog test` and the tool `explore` of `streamlog mcp`, which use the same exploration. It takes states for one that differ only in what nobody can reach any more. But if the receive end of a channel lies in a future that nobody
+  can reach, a send may still go through, where it can only fail if the end is gone (§3.3, since v0.13.2). If both states came up in one program, the one that was seen first stood for both. Such a program has to put a receive end into a future and then drop the future, in one of several orders of its steps; the cases, the corpus and the generated programs have none.
+  Running programs was never concerned. It was found while the explorer was held against a proven one, which comes with the next version.
 - **The theorems about runs spoke of more traces than the specification allows**, for two reasons. From `1.0.0-beta.1` to `1.0.0-beta.28` the definition in Lean of a variant of a clause (§1.7) allowed a renaming that exchanges two channels of the environment of the same type, so that a procedure that sends on the one could also be taken as sending on the other.
   No program ever behaved differently for it, and the checker of runs computed right: of 296 real runs in whose traces we exchanged two channels it refuses every one. All theorems hold with the right definition, and `RegressionVariants` keeps the case. It was found by the next proof, that a task has only one step up to names
   ([errors that code and tests share](docs/verification/README.md#errors-that-code-and-tests-share)).
   And in the pushes `1.0.0-beta.27` and `1.0.0-beta.28`, which were not released, the theorem on the checker of runs took a state for a deadlock if none of its tasks had a step *as it was written*, which is also so where two tasks are about to give a new channel the same name. The checker itself never accepted such an end. An end must
   now hold for every choice of names, a new theorem says that a run with the end `δ` ends with every task suspended, and `RegressionEnds` keeps the case.
+- A test of the records of groups depended on luck: it wanted to see a rare order of events, which on a machine with few processors at low priority never came. Its programs now differ in length, so that the order comes up on a single processor, too.
 
 ### Corrected
 

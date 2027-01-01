@@ -15,8 +15,11 @@
 //!   values of the futures reached so far.
 //! - **Unreachable store entries are dropped**: a mailbox or future that no task can name, by
 //!   its process, its status or its search, nor through a message or value reachable from
-//!   one. The specification never deallocates them; no transition can read them again, and
-//!   no label or outcome depends on them. The name context `world` is cut down alike.
+//!   one. The specification never deallocates them, and no transition can read them again.
+//!   One thing of them still counts (v0.13.2): a channel that is abandoned is not *plainly*
+//!   so while `c` or `c⁻` occurs in such a value, and then R-SEND applies beside
+//!   R-SEND-GONE. So for each channel that is kept it is noted whether that is the case.
+//!   The name context `world` is cut down alike.
 //! - **Variables** and the placeholders of `ν` binders not yet executed are numbered by first
 //!   occurrence: one numbering for a task's process and the types recorded for its
 //!   variables, and one for each branch of a search stack (§3.4: each branch is a copy with
@@ -29,10 +32,10 @@
 //!   identities are drawn. No rule reads them (§4.1). Of the sub-traversal that S-NOT or
 //!   S-AGG has not yet decided only the number of its sub-steps is kept, which identifies it.
 
-use crate::machine::{GroupId, State, Status, ancestry};
+use crate::machine::{GroupId, State, Status, ancestry, term_names};
 use crate::search::Branch;
-use std::collections::HashMap;
-use streamlog_core::{Cap, FutState, Mapper, Name, Proc, TaskId, Term, Ty, Var};
+use std::collections::{BTreeSet, HashMap};
+use streamlog_core::{Cap, FutState, Mapper, Name, Pole, Proc, TaskId, Term, Ty, Var};
 
 /// A task up to renaming: its process, its status, the types of the variables of its
 /// process, how far the undecided sub-traversal of S-NOT or S-AGG at the top of its search
@@ -52,6 +55,8 @@ pub struct Canonical {
     /// The reachable mailboxes: name, messages, capacity, mark.
     mailboxes: Vec<(Name, Vec<CanonicalMessage>, u32, Option<streamlog_core::ErrorValue>)>,
     futures: Vec<(Name, FutState)>,
+    /// The channels among them of which `c` or `c⁻` occurs in a value that nobody can reach.
+    held: BTreeSet<Name>,
     world: Vec<(Name, Ty)>,
     /// The groups by number: the number of the parent, the future, the mark.
     groups: Vec<(Option<usize>, Name, Option<streamlog_core::ErrorValue>)>,
@@ -214,6 +219,23 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
             mailboxes.push((n.clone(), queue, mb.capacity, mb.mark.clone()));
         }
     }
+    // What nobody can reach, and the channels that can still be received from by a name in it.
+    let mut lost = BTreeSet::new();
+    for (n, f) in &state.futures {
+        if let (FutState::Some(v), false) = (f, r.names.contains_key(n)) {
+            term_names(v, &mut lost);
+        }
+    }
+    for (n, mb) in &state.mailboxes {
+        if !matches!(n, Name::Ext(_)) && !r.names.contains_key(n) {
+            mb.queue.iter().for_each(|m| term_names(&m.value, &mut lost));
+        }
+    }
+    let held = lost
+        .iter()
+        .filter(|(_, pole)| *pole != Some(Pole::Send))
+        .filter_map(|(n, _)| r.names.get(n).cloned())
+        .collect();
     let mut world: Vec<(Name, Ty)> = state
         .world
         .iter()
@@ -230,5 +252,5 @@ pub fn canonical(state: &State, tasks: &[TaskId]) -> Canonical {
             Some((g.parent.as_ref().and_then(number), r.names.get(&g.future)?.clone(), g.mark.clone()))
         })
         .collect();
-    Canonical { tasks: out, mailboxes, futures, world, groups }
+    Canonical { tasks: out, mailboxes, futures, held, world, groups }
 }

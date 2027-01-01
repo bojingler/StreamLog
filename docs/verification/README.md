@@ -47,7 +47,7 @@ Where a proof or a machine disagreed with the specification, the case is in [`sp
 ## Errors that code and tests share
 
 Code, tests, proofs and most of these documents were written by one AI model. So a misunderstanding may stand on both sides of a comparison, and then everything is green. This is the weakest point of all that is
-described here. Of fifteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
+described here. Of sixteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
 else, a comparison of a document with the program, a run under other conditions, or the attempt to prove more.
 
 What works against it is **somebody who reads the specification without knowing the program**. On 1 January 2027 three agents in fresh sessions did that for the type checker, by rules written down before, with two more that
@@ -76,6 +76,9 @@ other direction, that a task has only *one* step up to names. All theorems hold 
 
 The second came out the same evening. In `1.0.0-beta.27` and `1.0.0-beta.28` the theorem on the checker of runs let a program end in a deadlock where there is none, if two of its tasks wrote the names of their new channels alike. The checker never accepted such an end, but its theorem did not say so. Now it does,
 and [that case is kept](../../proofs/StreamLog/RegressionEnds.lean) too. Until the other direction is proven for the whole machine, there may be more of this kind.
+
+**The work on that direction has found a fault in the explorer, too**, on which much of this page rests. Since `0.4.0` it could take two states for one that differ in something that nobody can reach any more, although a rule looks at it, and so leave a trace out. No case, no generated program and no reader had a program of this kind; the comparison with what is proven led to the
+question whether the merging is right. The explorer is repaired in `1.0.0-beta.29`, and [the program](../../crates/streamlog-psi/tests/explore.rs) is among the tests.
 
 ## Evaluations of the skills
 
