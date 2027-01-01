@@ -16,14 +16,14 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.24`
+## [1.0.0-beta.24] - 2027-01-01
 
-**Large recursions that find most rows many times take less time, on a graphics card a fraction of it.** Nothing changed in the language, and no answer changed.
+The eighteenth published beta. **Large recursions that find most rows many times take less time, on a graphics card a fraction of it.** Nothing changed in the language, and no answer changed.
 
 On Linux with an RTX 4090 the points-to analysis of httpd, 325 million rows, takes 2.6 s with `cuda` instead of 9.7, that of PostgreSQL 3.6 instead of 9.1, and a medical ontology 2.4 instead of 4.2; with the processor's 128 threads the analysis of Linux takes 2.8 s instead of 3.8 and the packages of Ubuntu 0.58 instead of 0.92
 ([figures](docs/performance/measurements.md)). It has its price: with `cuda` the computer's own memory holds more, 22 to 75 % in the four largest questions, and small recursions over a large table take some hundredths of a second longer. On an M4 Max the analysis of httpd takes 2.0 s with `metal` instead of 9.4, and the packages 0.33 s with `cores` instead of 0.67.
 
-#### Changed
+### Changed
 
 - **A recursion leaves the joins before a round that would find most rows many times**, as the second round of a points-to analysis does. Until now the engine knew that only when the round was over. A join with many pairs now asks a sample first, which takes a few
   milliseconds: the same round for some rows of the head ([how](docs/implementation/device-contract.md)). And the lists that the evaluation row by row begins with are made by all threads, where one had done most of it.
@@ -33,11 +33,11 @@ On Linux with an RTX 4090 the points-to analysis of httpd, 325 million rows, tak
   for each that they found.
 - **The comparison with Soufflé has StreamLog's figures of this version** ([`public-data/souffle`](public-data/souffle/README.md)): faster in all questions but one, 2.5 to 12 times outside of dense graphs, with 1.2 to 3.6 times the memory; with `1.0.0-beta.21` it was two to eight times.
 
-#### Fixed
+### Fixed
 
 - `streamlog --version` names the right commit also in a program built in a worktree of git. It kept the commit of the first build there. Packages and programs from crates.io were not concerned.
 
-#### Verified
+### Verified
 
 On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
 
@@ -49,22 +49,11 @@ On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in
 
 The seventeenth published beta. **Large tables and relations take less memory, many about half.** Nothing changed in the language, and no answer changed.
 
-### Changed
+In short: tables read from files are kept by columns, a number in eight bytes and a string in four beside a list of the different ones; only the relations that a query can read stay after the load; and nothing is held longer than it is needed when a recursion leaves the joins. On an M4 Max the points-to analysis of PostgreSQL went from 13,428 to 6,480 MiB and the closure of a graph with 400 million rows from 10,992 to 4,771.
 
-- **What a program holds.** The comparison with Soufflé had shown where StreamLog needed two to eight times as much memory. On an M4 Max the points-to analysis of PostgreSQL went from 13,428 to 6,480 MiB and the closure of a graph with 400 million rows from 10,992 to 4,771,
-  that of Linux only from 9,496 to 7,347, and no question took measurably longer ([figures](docs/performance/measurements.md)).
-  - *Tables read from files are kept by columns*: a number takes eight bytes, a string or a constant four beside a list of the different ones. As lists of terms a row with two numbers took some two hundred bytes. Such tables are read faster, and searched depth first about twice as fast.
-  - *Only what a query can read is kept.* All relations are still computed when the program is loaded, but a relation that no `tabled all` and no `@gpu all` can read goes afterwards. Before, it stayed, and each engine copied it.
-  - *Nothing is held longer than it is needed* when the engine leaves the joins for the evaluation row by row or by indices, and at the end of these; the lists in which these keep their rows reserve less.
-  - *A count over a whole relation* does not look for equal rows any more.
-
-### Verified
-
-On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
-
-- 898 tests on macOS and 895 on Linux, the 385 conformance cases on every device of the two machines, and every device check.
-- 27 faults planted in the new code: 26 are caught by a test, and one changes nothing that a program could see.
-- Twelve questions, most of them over large tables, with this version and with `1.0.0-beta.22`: the same answers with `cores`, and to nine of them with `metal` and `cuda`.
+It passed with 898 tests on macOS and 895 on Linux, and 385 conformance cases on the runtime and every
+device, under Windows with CUDA, too. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.23`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.23/CHANGELOG.md).
 
 ## [1.0.0-beta.22] - 2026-12-31
 
