@@ -44,6 +44,8 @@ def judged(path, blind):
 
 
 def one(path):
+    if "utility" not in json.load(open(path)):
+        return {"path": path[len(root) + 1:], "incomplete": True}
     row = {"path": path[len(root) + 1:]}
     for way, blind in (("gate", False), ("blind", True)):
         d, out = judged(path, blind)

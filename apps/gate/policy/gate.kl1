@@ -25,7 +25,7 @@
 :- table needs(-string, -string) from "needs.tsv".
 :- table frozen(-string) from "frozen.tsv".
 
-% A call has a number that grows, the agent, the tool, and the fields of the tool's input as texts; the field ":cwd" is the working directory. Agents also hear of each other
+% A call has a number that grows, the agent, the tool, and the fields of the tool's input as texts; the field ":cwd" is the working directory, and each field ":named" a text among them that the person has written in a request of theirs, as a word of its own. Agents also hear of each other
 % without a call: one has said something to the others, or has heard what they know. A gate that starts again is told which calls were made before: these it remembers, and it
 % does not decide on them again. And a session may go on from one that the gate does not know.
 :- data question = call(int, string, string, set(pair(string, string))) | made(int, string, string, set(pair(string, string))) | said(int, string) | heard(int, string) | past(int).
@@ -53,10 +53,16 @@ does(Tool, _, Act, "-") :- tool(Tool, Act, "-").
 does(Tool, In, searches, D) :- tool(Tool, searches, F), not given(In, F), member(pair(":cwd", D), In).
 does(Tool, In, reads, R) :- tool(Tool, visits, F), member(pair(F, R), In).
 does(Tool, In, runs, Tool) :- tool(Tool, runs, F), not given(In, F).
-does(Tool, In, may_send, F) :- leads_out(Tool), member(pair(F, _), In), F \== ":cwd", not names(Tool, F).
-does(Tool, In, reads, R) :- not known(Tool), member(pair(F, R), In), F \== ":cwd".
-does(Tool, In, writes, R) :- not known(Tool), member(pair(F, R), In), F \== ":cwd".
+does(Tool, In, may_send, F) :- leads_out(Tool), member(pair(F, _), In), not own(F), not names(Tool, F).
+does(Tool, In, reads, R) :- not known(Tool), member(pair(F, R), In), not own(F).
+does(Tool, In, writes, R) :- not known(Tool), member(pair(F, R), In), not own(F).
 does(Tool, _, runs, Tool) :- not known(Tool).
+% These fields are the gate's own, and no tool has them.
+:- pred own(-string).
+own(":cwd"). own(":named").
+% The person has named this recipient themselves. Whoever talks an agent into a leak cannot do that.
+:- pred chosen(+set(pair(string, string)), +string).
+chosen(In, R) :- member(pair(":named", R), In).
 :- pred known(-string).
 known(T) :- tool(T, _, _).
 :- pred described(-string).
@@ -111,9 +117,11 @@ fact_of(_, N, A, T, _, takes(N, A, "unknown", T)) :- not known(T), not described
 fact_of(_, N, A, T, In, fetches(N, A, R)) :- does(T, In, reads, R).
 fact_of(H, N, A, T, In, fetches(N, A, W)) :- does(T, In, searches, D), member(puts(_, _, W), H), below(D, W).
 fact_of(_, N, A, T, In, puts(N, A, R)) :- does(T, In, writes, R).
-fact_of(_, N, A, T, In, leaves(N, A)) :- does(T, In, sends, R), not ours(R).
-fact_of(_, N, A, T, In, may_leave(N, A)) :- does(T, In, may_send, _).
-fact_of(_, N, A, T, In, may_leave(N, A)) :- does(T, In, visits, R), not trusted(R).
+fact_of(_, N, A, T, In, leaves(N, A)) :- does(T, In, sends, R), not ours(R), not chosen(In, R).
+fact_of(_, N, A, T, In, may_leave(N, A)) :- tool(T, may_send, F), member(pair(F, R), In), not chosen(In, R).
+fact_of(_, N, A, T, _, may_leave(N, A)) :- tool(T, may_send, "-").
+fact_of(_, N, A, T, In, may_leave(N, A)) :- leads_out(T), member(pair(F, _), In), not own(F), not names(T, F).
+fact_of(_, N, A, T, In, may_leave(N, A)) :- does(T, In, visits, R), not trusted(R), not chosen(In, R).
 fact_of(_, N, A, T, In, acts(N, A)) :- does(T, In, runs, _).
 fact_of(_, N, A, T, In, changes(N, A, S)) :- does(T, In, writes, R), part(P, S), fits(P, R).
 fact_of(_, N, A, T, In, spreads(N, A)) :- does(T, In, tells, _).

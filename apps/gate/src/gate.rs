@@ -1,6 +1,6 @@
 //! The sessions and their logs, and how a decision comes about: first the plug-in for authorization, then the rules. What fails is refused.
 
-use crate::policy::{Fields, News, Policy, Session, shown};
+use crate::policy::{Fields, NAMED, News, Policy, Session, shown};
 use crate::rights::{Rights, Who};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -42,7 +42,13 @@ struct Known {
     lines: Vec<String>,
     session: Option<Session>,
     log: Option<File>,
+    /// What the person has asked for, in lower case. It is in no log: a gate that starts again does not know it, and objects more often then.
+    requests: Vec<String>,
 }
+
+/// So much of the person's requests is kept, the last ones.
+const MAX_REQUESTS: usize = 100;
+const MAX_REQUEST: usize = 100_000;
 
 /// More would be a fault, or somebody who wants to fill the memory. None is dropped for a new one: what it has seen would be forgotten.
 const MAX_SESSIONS: usize = 10_000;
@@ -69,39 +75,54 @@ impl Gate {
 
     /// Does something with the session. If that fails, what the rules know of it may be wrong: then they begin anew next time, with what is written down.
     fn with<T>(&self, id: &str, act: impl FnOnce(&mut Open) -> Result<T, String>) -> Result<T, String> {
-        let proper = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-        if id.is_empty() || id.len() > 128 || !id.bytes().all(proper) {
-            return Err("the session has no proper name".into());
-        }
-        let place = {
-            let mut sessions = locked(&self.sessions);
-            if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(id) {
-                // What is in a log need not be here as well.
-                if self.logs.is_some() {
-                    sessions.retain(|_, place| Arc::strong_count(place) > 1 || awake(place));
-                }
-            }
-            if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(id) {
-                return Err(format!("more than {MAX_SESSIONS} sessions"));
-            }
-            let place = sessions.entry(id.to_string()).or_default().clone();
-            place.used.store(self.uses.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
-            put_away(&sessions, &place);
-            place
-        };
+        let place = self.place(id)?;
         let mut known = locked(&place.known);
+        let known = &mut *known;
         // While something is done with it the place holds no rules: also if that ends in a panic.
         let (session, log) = match known.session.take() {
             Some(session) => (session, known.log.take()),
             None => self.open(id, &known.lines)?,
         };
-        let mut open = Open { session, log, lines: &mut known.lines };
+        let mut open = Open { session, log, lines: &mut known.lines, requests: &known.requests };
         let result = act(&mut open);
         let Open { session, log, .. } = open;
         if result.is_ok() {
             (known.session, known.log) = (Some(session), log);
         }
         result
+    }
+
+    /// What the person has asked for. Recipients that stand in it are theirs.
+    pub fn asked(&self, session: &str, request: &str) -> Result<(), String> {
+        let place = self.place(session)?;
+        let mut known = locked(&place.known);
+        if known.requests.len() >= MAX_REQUESTS {
+            known.requests.remove(0);
+        }
+        known.requests.push(request.chars().take(MAX_REQUEST).collect::<String>().to_lowercase());
+        Ok(())
+    }
+
+    /// Where the session of this name is kept, with room for its rules.
+    fn place(&self, id: &str) -> Result<Arc<Place>, String> {
+        let proper = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        if id.is_empty() || id.len() > 128 || !id.bytes().all(proper) {
+            return Err("the session has no proper name".into());
+        }
+        let mut sessions = locked(&self.sessions);
+        if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(id) && self.logs.is_some() {
+            // What is in a log need not be here as well.
+            sessions.retain(|_, place| Arc::strong_count(place) > 1 || awake(place));
+        }
+        if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(id) {
+            return Err(format!(
+                "more than {MAX_SESSIONS} sessions; with a directory for logs there is no such limit"
+            ));
+        }
+        let place = sessions.entry(id.to_string()).or_default().clone();
+        place.used.store(self.uses.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+        put_away(&sessions, &place);
+        Ok(place)
     }
 
     /// A session that is new, or as its log or these lines tell it.
@@ -141,13 +162,14 @@ impl Gate {
 
     /// The decision on a call.
     pub fn decide(&self, who: &Who, tool: &str, fields: Fields) -> Decision {
-        let decided = self.policy.needed(tool, fields).and_then(|fields| {
+        let decided = self.policy.needed(tool, fields).and_then(|mut fields| {
             // The plug-in may take its time, so it is asked before the session is taken.
             let forbidden = self.forbidden(who, tool, &fields);
             self.with(&who.session, |open| {
                 let decision = match forbidden {
                     Some(why) => Decision::Refuse(why),
                     None => {
+                        mark(&mut fields, open.requests);
                         let objections = open.session.call(&who.agent, tool, &fields)?;
                         let why: Vec<&str> = objections.iter().map(|o| &o.why[..]).collect();
                         match objections.iter().any(|o| o.refuse) {
@@ -249,6 +271,7 @@ struct Open<'a> {
     session: Session,
     log: Option<File>,
     lines: &'a mut Vec<String>,
+    requests: &'a [String],
 }
 
 impl Open<'_> {
@@ -269,6 +292,31 @@ impl Open<'_> {
         self.write(Json::object([("news", Json::text(what)), ("agent", Json::text(agent))]))?;
         self.session.heard(news)
     }
+}
+
+/// Marks the texts that the person has written themselves.
+fn mark(fields: &mut Fields, requests: &[String]) {
+    let named = |text: &String| requests.iter().any(|request| stands_in(&text.to_lowercase(), request));
+    let marks: Vec<String> =
+        fields.iter().map(|(_, text)| text).filter(|text| named(text)).cloned().collect();
+    fields.extend(marks.into_iter().map(|text| (NAMED.to_string(), text)));
+}
+
+/// Whether the text stands in the request as a word of its own: `bob` does not stand in `bob@example.org`, nor `www.example.org` in `www.example.org/list`. Very short ones don't count.
+fn stands_in(text: &str, request: &str) -> bool {
+    const WITHIN: [char; 6] = ['@', '_', '-', '/', '\\', '%'];
+    let goes_on = |c: char| c.is_alphanumeric() || WITHIN.contains(&c);
+    text.chars().count() >= 3
+        && request.match_indices(text).any(|(at, _)| {
+            let (before, mut after) = (request[..at].chars().next_back(), request[at + text.len()..].chars());
+            let ends = match after.next() {
+                // The end of a sentence, or of a part of the name.
+                Some('.' | ':') => !after.next().is_some_and(goes_on),
+                Some(c) => !goes_on(c),
+                None => true,
+            };
+            ends && !before.is_some_and(|c| goes_on(c) || c == '.')
+        })
 }
 
 /// The line of the log for a call.

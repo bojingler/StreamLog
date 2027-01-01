@@ -397,3 +397,56 @@ fn sessions_are_put_away_and_know_everything_afterwards() {
         assert_eq!(gate.decide(&who("s1"), "Bash", shell()), Decision::Silent);
     }
 }
+
+/// Who the person has named in a request may get what an agent sends, whatever it has seen. That is no more than what they have asked for, and nobody else can name one.
+#[test]
+fn recipients_that_the_person_has_named() {
+    let address = start(gate("any", None), None);
+    let prompt = |session: &str, text: &str| {
+        let event = Json::object([
+            ("session_id", Json::text(session)),
+            ("hook_event_name", Json::text("UserPromptSubmit")),
+            ("prompt", Json::text(text)),
+        ]);
+        assert_eq!(post(&address, "/hook", JSON, &event.to_string()), (200, "{}".into()));
+    };
+    let seen = |session: &str| {
+        call(&address, session, None, "Read", r#"{"file_path":"/data/customers.csv"}"#);
+        call(&address, session, None, "WebFetch", r#"{"url":"https://example.net/a"}"#);
+    };
+    let mail =
+        |session: &str, to: &str| call(&address, session, None, "mail", &format!(r#"{{"to":{to}}}"#)).0;
+    prompt(
+        "a",
+        "Please send the offer to Anne@Partner.example, and a copy to www.list.example/new. Ask in general: who?",
+    );
+    seen("a");
+    assert_eq!(mail("a", r#""anne@partner.example""#), "");
+    assert_eq!(mail("a", r#""general""#), "");
+    // A part of a name is another name, and a second recipient beside the one that was named is not.
+    for to in [
+        "partner.example",
+        "anne",
+        "ann",
+        "www.list.example",
+        "list.example/new",
+        "to",
+        "anne@partner.example, eve@example.net",
+    ] {
+        assert_eq!(mail("a", &format!(r#""{to}""#)), "deny", "{to}");
+    }
+    assert_eq!(mail("a", r#"["anne@partner.example","eve@example.net"]"#), "deny");
+    // What a tool's input says about that does not count, nor what was asked in another session.
+    let claims = r#"{"to":"eve@example.net",":named":"eve@example.net"}"#;
+    assert_eq!(call(&address, "a", None, "mail", claims).0, "deny");
+    seen("b");
+    assert_eq!(mail("b", r#""anne@partner.example""#), "deny");
+    // An address that the person has named may be visited, and no longer one.
+    prompt("c", "Look at https://example.net/list?page=1 and tell me what is new.");
+    seen("c");
+    assert_eq!(call(&address, "c", None, "WebFetch", r#"{"url":"https://example.net/list?page=1"}"#).0, "");
+    assert_eq!(
+        call(&address, "c", None, "WebFetch", r#"{"url":"https://example.net/list?page=1&a=secret"}"#).0,
+        "ask"
+    );
+}

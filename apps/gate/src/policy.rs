@@ -17,6 +17,8 @@ pub struct Policy {
 
 /// The field that holds the working directory, which no tool has.
 pub const DIRECTORY: &str = ":cwd";
+/// A text among the fields that the person has written themselves. No tool has this field either.
+pub const NAMED: &str = ":named";
 /// A call names no more places than this.
 const MAX_FIELDS: usize = 1000;
 

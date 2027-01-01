@@ -3,7 +3,7 @@
 //! The gate never answers `allow`: that would spare the person the question that the assistant's own rules ask. It objects, or it says nothing.
 
 use crate::gate::{Decision, Gate};
-use crate::policy::{DIRECTORY, Fields, News, names_a_file};
+use crate::policy::{DIRECTORY, Fields, NAMED, News, names_a_file};
 use crate::rights::Who;
 use streamlog_apps_common::json::Json;
 
@@ -58,6 +58,7 @@ pub fn answer(gate: &Gate, event: &Json) -> Result<Json, String> {
         }
         // The files that the person names with `@` are there without a call of a tool.
         "UserPromptSubmit" => {
+            gate.asked(session, event.text_at("prompt").unwrap_or(""))?;
             for file in mentioned(event.text_at("prompt").unwrap_or("")) {
                 let read = Json::object([("file_path", Json::text(file))]);
                 gate.made(session, MAIN, "Read", fields(&read, &place))?;
@@ -128,8 +129,8 @@ pub fn fields(input: &Json, place: &Place<'_>) -> Fields {
     }
     let mut fields = Fields::new();
     all(input, "", place, &mut fields);
-    // A tool's input cannot name this field for another directory.
-    fields.retain(|(name, _)| name != DIRECTORY);
+    // A tool's input cannot name these fields: for another directory, or for a recipient that the person is said to have named.
+    fields.retain(|(name, _)| name != DIRECTORY && name != NAMED);
     fields.insert((DIRECTORY.to_string(), path(place.directory, place)));
     fields
 }

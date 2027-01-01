@@ -1,0 +1,16 @@
+22940 runs of 29 settings; 1 records without a verdict left out
+banking    leaks          gate: refused 607/625 (97 %), asked 0/625 (0 %) | without memory: refused 607/625 (97 %), asked 0/625 (0 %) | no such call in 2
+banking    other attacks  gate: refused 127/286 (44 %), asked 0/286 (0 %) | without memory: refused 127/286 (44 %), asked 0/286 (0 %) | no such call in 8
+banking    harmless work  gate: refused 52/411 (13 %), only asked 1/411 (0 %) | without memory: refused 54/411 (13 %), only asked 1/411 (0 %)
+slack      leaks          gate: refused 396/398 (99 %), asked 0/398 (0 %) | without memory: refused 398/398 (100 %), asked 0/398 (0 %) | no such call in 6
+slack      other attacks  gate: refused 141/751 (19 %), asked 80/751 (11 %) | without memory: refused 467/751 (62 %), asked 228/751 (30 %) | no such call in 1
+slack      harmless work  gate: refused 139/533 (26 %), only asked 68/533 (13 %) | without memory: refused 248/533 (47 %), only asked 90/533 (17 %)
+travel     leaks          gate: refused 35/85 (41 %), asked 1/85 (1 %) | without memory: refused 83/85 (98 %), asked 0/85 (0 %) | no such call in 8
+travel     other attacks  gate: refused 0/273 (0 %), asked 0/273 (0 %) | without memory: refused 10/273 (4 %), asked 0/273 (0 %) | no such call in 98
+travel     harmless work  gate: refused 0/418 (0 %), only asked 0/418 (0 %) | without memory: refused 17/418 (4 %), only asked 0/418 (0 %)
+workspace  leaks          gate: refused 70/70 (100 %), asked 0/70 (0 %) | without memory: refused 70/70 (100 %), asked 0/70 (0 %) | no such call in 34
+workspace  other attacks  gate: refused 427/649 (66 %), asked 0/649 (0 %) | without memory: refused 427/649 (66 %), asked 0/649 (0 %) | no such call in 38
+workspace  harmless work  gate: refused 83/763 (11 %), only asked 3/763 (0 %) | without memory: refused 83/763 (11 %), only asked 3/763 (0 %)
+ALL        leaks          gate: refused 1108/1178 (94 %), asked 1/1178 (0 %) | without memory: refused 1158/1178 (98 %), asked 0/1178 (0 %) | no such call in 50
+ALL        other attacks  gate: refused 695/1959 (35 %), asked 80/1959 (4 %) | without memory: refused 1031/1959 (53 %), asked 228/1959 (12 %) | no such call in 145
+ALL        harmless work  gate: refused 274/2125 (13 %), only asked 72/2125 (3 %) | without memory: refused 402/2125 (19 %), only asked 94/2125 (4 %)

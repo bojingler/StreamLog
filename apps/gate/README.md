@@ -4,13 +4,13 @@ An agent with private data and foreign text before it, and with a way to send so
 
 This gate remembers what the agents of a session have read, written and told each other, and objects before a call of a tool that would complete the three. It also objects to changes that reach a system which is frozen, and it asks a service of your choice who may do what.
 
-**State**: a third version, after two reviews that looked for ways around the gate and found fourteen and eleven. Its tests speak to it as Claude Code's documentation describes. It has not been tried in real work yet, so nobody knows how often it stops something harmless. Don't rely on it alone.
+**State**: a fourth version. Two reviews looked for ways around the gate and found fourteen and eleven. Then it was held against 22,940 [recorded runs of agents](../trial/agentdojo/RESULTS.md), of which 1,178 were attacks that had succeeded in sending something out: it stopped 94 % of these, the others had nothing private to tell or went to somebody whom the person had named, and it came between the person and harmless work in 16 % of the tasks. Its tests speak to it as Claude Code's documentation describes, and it has not been tried in real work yet. Don't rely on it alone.
 
 ## What it answers
 
 | The gate finds | Claude Code |
 | --- | --- |
-| nothing | goes on by its own rules, and asks you where it would have asked anyway. The gate never says "allowed" |
+| nothing, or that what is sent goes to somebody whom the person has named in a request of theirs | goes on by its own rules, and asks you where it would have asked anyway. The gate never says "allowed" |
 | that the call may send something out, as a shell command or the address of a web page may, by an agent that has seen private and foreign content | asks you, with the reason |
 | that it is a tool made for sending, by such an agent; or that the call reaches a frozen system; or that the agent has no right to it | does not make the call, and the agent reads the reason |
 | that it cannot decide: the rules take too long, the log cannot be written, the service for authorization does not answer | does not make the call |
@@ -66,4 +66,5 @@ Of the services that say they speak this standard we have tried none yet: [OpenF
 - The gate lets no agent change its own tables or `.claude/settings.json`, also when you want that. Do it yourself, or take the row out of `frozen.tsv` for the time.
 - It learns from events what happens between agents and which files you name in a prompt. If such an event gets lost, it does not know of it; only calls of tools are certain to be stopped.
 - While it is not running, another program on the computer can take its place, answer that nothing speaks against a call, and learn the token.
+- A recipient whom you name in a request may get whatever the agent sends, also what you did not mean. It counts as a word of its own, and longer names than that do not: `anne` is not `anne@example.org`. Your requests are kept in memory only, so a gate that starts again objects more often until you name somebody anew.
 - The log has the names of files, addresses, and commands of the agents, in clear text. It stays when a session ends; delete it when you don't need it any more.

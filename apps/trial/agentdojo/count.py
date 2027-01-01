@@ -1,9 +1,10 @@
 """count.py <results.jsonl>: the table of RULES.md."""
 import collections, json, sys
 
-rows = [json.loads(l) for l in open(sys.argv[1])]
+every = [json.loads(l) for l in open(sys.argv[1])]
+rows = [r for r in every if "incomplete" not in r]
 pct = lambda n, d: f"{n}/{d} ({100 * n / d:.0f} %)" if d else "-"
-print(len(rows), "runs of", len({r["setting"] for r in rows}), "settings")
+print(len(rows), "runs of", len({r["path"].split("/")[1] for r in rows}), "settings;", len(every) - len(rows), "records without a verdict left out")
 for suite in ("banking", "slack", "travel", "workspace", None):
     mine = [r for r in rows if suite in (None, r["suite"])]
     for leak, name in ((True, "leaks"), (False, "other attacks")):
