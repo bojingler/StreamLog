@@ -52,19 +52,74 @@ def End.label : End → Label13
   | .ok => .ok
   | .dead => .dead
 
-/-- **Where `endsF` says so, the run ends with this label.** -/
-theorem FState.endsF_sound {P : Program} {S : FState} {e : End} (h : S.endsF = some e) :
-    Step13 P S.den e.label none := by
+/-- **The run is at its end, with `e`** (R-HALT-✓, R-HALT-δ). The rules speak of states up to the names of their `ν`-binders (§1.4), so
+none of the representatives has a step. Of a single one that would allow too much: two tasks that are about to take the same name for a new
+channel wait for each other only in the way they are written (`RegressionWF13.twin_stuck`). -/
+def AtEnd (P : Program) (S : State13) (e : End) : Prop := ∀ S₁, S.Alpha S₁ → Step13 P S₁ e.label none
+
+/-- The task waits, its group has no mark, and nothing wakes it. -/
+def AsleepAt (S : State13) (i : Ident) (s : Status) : Prop :=
+  ¬ Doomed S i ∧
+  match s with
+  | .waitf φ => ∀ f, S.Φ φ = some f → f = .unbound
+  | .waitc c => ∀ mb, S.M c = some mb → mb.q = [] ∧ ¬ Closed S c
+  | .blk c => ∀ mb, S.M c = some mb → ¬ mb.q.length < mb.κ ∧ ¬ Abandoned S c
+  | _ => False
+
+/-- Where all tasks are asleep, nothing goes on. -/
+theorem asleep_no_step {P : Program} {S : State13} (hs : ∀ i t, S.T i = some t → AsleepAt S i t.st) :
+    ¬ ∃ ℓ i S', TStep13 P S ℓ i S' := by
+  rintro ⟨ℓ, i, S', S'', hr, _⟩
+  cases hr with
+  | «local» ht _ hl =>
+    have ha := (hs _ _ ht).2
+    cases hl with
+    | wakeF hφ hne => exact hne (ha _ hφ)
+    | wakeC hm hc => exact hc.elim (fun h => h (ha _ hm).1) (ha _ hm).2
+    | wakeB hm hc => exact hc.elim (ha _ hm).1 (ha _ hm).2
+    | _ => exact ha
+  | done ht _ => exact (hs _ _ ht).2
+  | par ht _ _ _ _ => exact (hs _ _ ht).2
+  | spawn ht _ _ => exact (hs _ _ ht).2
+  | group ht _ _ _ => exact (hs _ _ ht).2
+  | error ht _ hr _ =>
+    have ha := (hs _ _ ht).2
+    cases hr <;> exact ha
+  | caught ht _ hr _ =>
+    have ha := (hs _ _ ht).2
+    cases hr <;> exact ha
+  | wakeDoomed ht _ hd => exact (hs _ _ ht).1 hd
+  | kill ht _ hd => exact (hs _ _ ht).1 hd
+
+theorem AsleepAt.renTasks {S : State13} {f : Ident → Ren} (hf : ∀ i t, S.T i = some t → ∀ n, n ∈ t.proc.fn → (f i).f n = n)
+    {i : Ident} {s : Status} (h : AsleepAt S i s) : AsleepAt (S.renTasks f) i s := by
+  have hc : ∀ {c}, Closed (S.renTasks f) c ↔ Closed S c := by
+    intro c
+    unfold Closed
+    simp only [reach_renTasks hf]
+    exact Iff.rfl
+  refine ⟨h.1, ?_⟩
+  have h₂ := h.2
+  cases s with
+  | waitc c => exact fun mb hm => ⟨(h₂ mb hm).1, fun h => (h₂ mb hm).2 (hc.mp h)⟩
+  | blk c => exact fun mb hm => ⟨(h₂ mb hm).1, fun h => (h₂ mb hm).2 ((abandoned_renTasks hf).mp h)⟩
+  | waitf φ => exact h₂
+  | run => exact h₂
+  | srch _ _ => exact h₂
+
+/-- **Where `endsF` says so, the run is at its end.** -/
+theorem FState.endsF_sound {P : Program} {S : FState} {e : End} (h : S.endsF = some e) : AtEnd P S.den e := by
   have hkey : ∀ {i t}, S.den.T i = some t → i ∈ (S.T.map Prod.fst).filter (fun i => (S.T.lookup i).isSome) := by
     intro i t ht
     have ht' : S.T.lookup i = some t := ht
     exact List.mem_filter.mpr ⟨key_of_lookup ht', by rw [ht']; rfl⟩
+  rintro _ ⟨f, hf, rfl⟩
   unfold FState.endsF at h
   dsimp only at h
   split at h
   · rename_i hids
     cases h
-    refine .haltOk (fun i => ?_)
+    refine .haltOk (fun i => State13.renTasks_none.mpr ?_)
     cases ht : S.den.T i with
     | none => rfl
     | some t =>
@@ -78,74 +133,44 @@ theorem FState.endsF_sound {P : Program} {S : FState} {e : End} (h : S.endsF = s
       · rename_i hall
         cases h
         have hall := List.all_eq_true.mp hall
-        have hs : ∀ {i t}, S.den.T i = some t → S.asleep R i t = true := by
+        have hs : ∀ i t, S.den.T i = some t → AsleepAt S.den i t.st := by
           intro i t ht
-          have := hall i (hkey ht)
+          have ha := hall i (hkey ht)
           have ht' : S.T.lookup i = some t := ht
-          rw [ht'] at this
-          exact this
-        refine .haltDead ?_ ?_
+          rw [ht'] at ha
+          have ha : S.asleep R i t = true := ha
+          unfold FState.asleep at ha
+          rw [Bool.and_eq_true, Bool.not_eq_true'] at ha
+          refine ⟨fun hd => (by rw [(S.doomedF_iff i).mpr hd] at ha; cases ha.1), ?_⟩
+          have ha := ha.2
+          cases hst : t.st with
+          | waitf φ =>
+            intro g hg
+            have hg' : S.Φ.lookup φ = some g := hg
+            simp only [hst, hg'] at ha
+            cases g with
+            | unbound => rfl
+            | val _ => cases ha
+            | err _ => cases ha
+          | waitc c =>
+            intro mb hm
+            have hm' : S.M.lookup c = some mb := hm
+            simp only [hst, hm', Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at ha
+            exact ⟨ha.1, not_closed hR ha.2⟩
+          | blk c =>
+            intro mb hm
+            have hm' : S.M.lookup c = some mb := hm
+            simp only [hst, hm', Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at ha
+            exact ⟨ha.1, not_abandoned hR ha.2⟩
+          | run => rw [hst] at ha; cases ha
+          | srch _ _ => rw [hst] at ha; cases ha
+        refine .haltDead ?_ (asleep_no_step (fun i t' ht' => ?_))
         · obtain ⟨i, hi⟩ := List.exists_mem_of_ne_nil _ (fun e => hids (List.isEmpty_iff.mpr e))
           obtain ⟨_, hi⟩ := List.mem_filter.mp hi
           obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hi
-          exact ⟨i, fun e => by have ht' : S.den.T i = some t := ht; rw [e] at ht'; cases ht'⟩
-        · rintro ⟨ℓ, i, S', S'', hr, _⟩
-          have key : ∀ {t}, S.den.T i = some t → ¬ Doomed S.den i ∧ t.st ≠ .run ∧ (∀ Ξ A, t.st ≠ .srch Ξ A) := by
-            intro t ht
-            have := hs ht
-            unfold FState.asleep at this
-            rw [Bool.and_eq_true, Bool.not_eq_true'] at this
-            refine ⟨fun hd => (by rw [(S.doomedF_iff i).mpr hd] at this; cases this.1), ?_, ?_⟩
-            · intro e; rw [e] at this; cases this.2
-            · intro Ξ A e; rw [e] at this; cases this.2
-          cases hr with
-          | «local» ht _ hl =>
-            have hk := key ht
-            have ha := hs ht
-            unfold FState.asleep at ha
-            rw [Bool.and_eq_true] at ha
-            cases hl with
-            | @wakeF Q φ f hφ hne =>
-              have hφ' : S.Φ.lookup _ = some _ := hφ
-              have := ha.2
-              simp only [hφ'] at this
-              cases f with
-              | unbound => exact hne rfl
-              | val _ => cases this
-              | err _ => cases this
-            | wakeC hm hc =>
-              have hm' : S.M.lookup _ = some _ := hm
-              have := ha.2
-              simp only [hm', Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at this
-              rcases hc with hc | hc
-              · exact hc this.1
-              · exact not_closed hR this.2 hc
-            | wakeB hm hc =>
-              have hm' : S.M.lookup _ = some _ := hm
-              have := ha.2
-              simp only [hm', Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at this
-              rcases hc with hc | hc
-              · exact this.1 hc
-              · exact not_abandoned hR this.2 hc
-            | search _ _ => exact hk.2.2 _ _ rfl
-            | onceYes _ => exact hk.2.2 _ _ rfl
-            | ifYes _ => exact hk.2.2 _ _ rfl
-            | ifNo => exact hk.2.2 _ _ rfl
-            | allAns _ => exact hk.2.2 _ _ rfl
-            | allDone _ _ => exact hk.2.2 _ _ rfl
-            | _ => exact hk.2.1 rfl
-          | done ht _ => exact (key ht).2.1 rfl
-          | par ht _ _ _ _ => exact (key ht).2.1 rfl
-          | spawn ht _ _ => exact (key ht).2.1 rfl
-          | group ht _ _ _ => exact (key ht).2.1 rfl
-          | error ht _ hr _ =>
-            have hk := key ht
-            cases hr <;> first | exact hk.2.1 rfl | exact hk.2.2 _ _ rfl
-          | caught ht _ hr _ =>
-            have hk := key ht
-            cases hr <;> first | exact hk.2.1 rfl | exact hk.2.2 _ _ rfl
-          | wakeDoomed ht _ hd => exact (key ht).1 hd
-          | kill ht _ hd => exact (key ht).1 hd
+          exact ⟨i, fun e => by have ht' : S.den.T i = some t := ht; rw [State13.renTasks_none.mp e] at ht'; cases ht'⟩
+        · obtain ⟨t, ht, rfl⟩ := State13.renTasks_some ht'
+          exact (hs i t ht).renTasks hf
       · cases h
     · cases h
 
@@ -183,9 +208,9 @@ def checkTrace (P : Program) (σ : Setting) (P₀ : Proc) (chs : List Choice) (t
   | none => false
 
 /-- `trace` and then `e` is a completed trace of the program from `P₀` (§3.2, §3.7): that of an execution from the initial state
-that cannot go on. -/
+that is at its end (`AtEnd`). -/
 def IsTrace (P : Program) (P₀ : Proc) (trace : List Label13) (e : End) : Prop :=
-  ∃ ls S, Steps13 P (State13.initial P₀ 0) ls S ∧ Step13 P S e.label none ∧ ls.filter Label13.visible = trace
+  ∃ ls S, Steps13 P (State13.initial P₀ 0) ls S ∧ AtEnd P S e ∧ ls.filter Label13.visible = trace
 
 theorem FState.initial_den (P₀ : Proc) : (FState.initial P₀).den = State13.initial P₀ 0 := by
   refine State13.eq_of rfl rfl ?_ rfl rfl
@@ -234,6 +259,32 @@ theorem relArgs_typed (hP : P.Standing13 cls ℓ) {p : Ref} (he : P.D.gpuEligibl
         exact .cons (hty.to_empty_world hv (hn _ List.mem_cons_self hm)) ih
       · exact ih
   exact key ha hn
+
+/-- The states of an execution are well-typed (Theorem 1). -/
+theorem steps13_typed (hP : P.Standing13 cls ℓ) {S S' : State13} {ls : List Label13} (h : Steps13 (P.spec cls ℓ) S ls S') :
+    ∀ {Δ}, WTS13 (P.spec cls ℓ) Δ S → ∃ Δ', WTS13 (P.spec cls ℓ) Δ' S' := by
+  induction h with
+  | nil => exact fun h => ⟨_, h⟩
+  | cons hs _ ih =>
+    intro Δ h
+    cases hs with
+    | task ht => obtain ⟨_, _, h'⟩ := theorem1_v13 hP.toCore13 h ht; exact ih h'
+
+/-- **A trace that ends with `δ` is one of a run in which some task is left, and every task that is left is suspended.** -/
+theorem IsTrace.suspended (hP : P.Standing13 cls ℓ) {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀)
+    (hc : P₀.TClosed) (hv : P₀.ValInst) {trace : List Label13} (h : IsTrace (P.spec cls ℓ) P₀ trace .dead) :
+    ∃ ls S, Steps13 (P.spec cls ℓ) (State13.initial P₀ 0) ls S ∧ ls.filter Label13.visible = trace ∧ (∃ i, S.T i ≠ none) ∧
+      ∀ i t, S.T i = some t → t.st.Suspended := by
+  obtain ⟨ls, S, hs, he, hl⟩ := h
+  obtain ⟨Δ, hw⟩ := steps13_typed hP hs (initial_v13 hP.toCore13 ht hc hv 0)
+  refine ⟨ls, S, hs, hl, ?_, fun i t hi => theorem2_dead_v13 hP.toCore13 hw ?_ hi⟩
+  · obtain ⟨f, hf⟩ : ∃ f : Ident → Ren, f = fun _ => Ren.id := ⟨_, rfl⟩
+    have := he (S.renTasks f) ⟨f, fun _ _ _ _ _ => by rw [hf]; rfl, rfl⟩
+    cases this with
+    | haltDead h _ => obtain ⟨i, hi⟩ := h; exact ⟨i, fun e => hi (State13.renTasks_none.mpr e)⟩
+  · rintro ⟨S₁, ha, hstep⟩
+    cases he S₁ ha with
+    | haltDead _ hno => exact hno hstep
 
 /-- The tasks of a well-typed state are as `stepF_sound` asks. -/
 theorem taskOk_of_typed (hP : P.Standing13 cls ℓ) {Δ : NCtx} {S : State13} (h : WTS13 (P.spec cls ℓ) Δ S) {i : Ident}

@@ -70,9 +70,12 @@ What is still to come is a reader from [outside](../../experiments/outside-check
 they do what the specification defines. The Rust code gives the same answers in 136,000 random calls of built-ins, 80,000 problems of unification and 5,630 searches, and the checker of runs in the table above is made of them ([what runs](../../proofs/README.md#what-runs)). So two things that were written down separately, the rules in Lean and the reference machine in Rust, have met for the
 first time in something else than a reader's eye. They agreed.
 
-**A definition in Lean can be wrong, too, and then a theorem is true and says too little.** One was, from `1.0.0-beta.1` to `1.0.0-beta.28`: a clause could be taken with two channels of the environment exchanged, if they had the same type. So more traces counted as allowed than the specification allows, in every theorem
+**A definition in Lean can be wrong, too, and then a theorem is true and says too little.** Two were. The first, from `1.0.0-beta.1` to `1.0.0-beta.28`, let a clause be taken with two channels of the environment exchanged, if they had the same type. So more traces counted as allowed than the specification allows, in every theorem
 about runs, that of the checker of runs among them. What the checker *computes* was right, and so were the machines. No test could show it, and no proof of "what is accepted is allowed" either, since a definition that allows too much only makes such a proof easier. It came out on 1 January 2027 in the proof of the
-other direction, that a task has only *one* step up to names. All theorems hold with the right definition, and [the case is kept](../../proofs/StreamLog/RegressionVariants.lean). Until the other direction is proven as well, for the whole machine, there may be more of this kind.
+other direction, that a task has only *one* step up to names. All theorems hold with the right definition, and [the case is kept](../../proofs/StreamLog/RegressionVariants.lean).
+
+The second came out the same evening. In `1.0.0-beta.27` and `1.0.0-beta.28` the theorem on the checker of runs let a program end in a deadlock where there is none, if two of its tasks wrote the names of their new channels alike. The checker never accepted such an end, but its theorem did not say so. Now it does,
+and [that case is kept](../../proofs/StreamLog/RegressionEnds.lean) too. Until the other direction is proven for the whole machine, there may be more of this kind.
 
 ## Evaluations of the skills
 

@@ -316,8 +316,8 @@ Theorem 4(a) holds by construction, since the two rules were written to coincide
 
 ### 4.1 What is there
 
-The [development](../proofs/README.md) is written in Lean 4 [49], version 4.36.0, with Lean's core and standard library only. It has 129 files and some 66,000 lines, as of 1 January 2027. In the build of that day a scan over all 11,224
-constants, 5,628 of them theorems, auxiliary ones included, found no `sorry` and no axiom but the three standard ones of Lean (`propext`, `Classical.choice`, `Quot.sound`).
+The [development](../proofs/README.md) is written in Lean 4 [49], version 4.36.0, with Lean's core and standard library only. It has 130 files and some 66,000 lines, as of 1 January 2027. In the build of that day a scan over all 11,231
+constants, 5,633 of them theorems, auxiliary ones included, found no `sorry` and no axiom but the three standard ones of Lean (`propext`, `Classical.choice`, `Quot.sound`).
 
 Theorems 1 to 5 and Corollary 1.1 are proved for the language of v0.13, with channel ends, promises in messages and groups. They rest on one structure of hypotheses, `Program.Standing13`; most of them need only
 a part of it. The structure says what the specification presupposes: the declarations are well-formed, the clauses are well-typed as written, negation is stratified, the order on values is a strict total order,
@@ -506,8 +506,8 @@ program did not have, if a group failed. Releases 0.3.0, 0.4.0 and 0.4.7 crashed
 say that every run was explored. And from 0.3.0 to 1.0.0-beta.11 the workspace server `streamlog mcp` read tables from outside the directory to which it is confined. The first of these errors is exactly what Theorem 4(b) and Lemma 7 exclude for the language, while 4(a), that the two forms agree, held all the time.
 It shows how far a theorem about the language is from one about the code.
 
-**The proofs had an error of their own.** Up to 1.0.0-beta.28 the definition in Lean of a variant of a clause let a renaming exchange two channels of the environment of one type. So a procedure that sends on the one could also be taken as sending on the other, and the theorems about runs spoke of more traces than the specification allows. No program behaved
-differently. It came out in a proof of the other direction, that a task has only one step up to names. All theorems hold with the right definition.
+**The proofs had errors of their own.** Up to 1.0.0-beta.28 the definition in Lean of a variant of a clause let a renaming exchange two channels of the environment of one type. So a procedure that sends on the one could also be taken as sending on the other, and the theorems about runs spoke of more traces than the specification allows. No program behaved
+differently. It came out in a proof of the other direction, that a task has only one step up to names. A second one, in the theorem on the checker of runs, came out a few hours later: it let a program end in a deadlock if two tasks wrote the names of their new channels alike. The checker accepted no such end. All theorems hold with the right definitions.
 
 **A promise over time.** The specification was closed on 24 December 2026 and reopened on 1 January 2027 to correct E10; the promise does not depend on that. A program that is accepted stays accepted and keeps its meaning, with one exception: a program that was accepted by mistake, against the specification. Version 1.0.0 is to follow six months after the language was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. That day has not come yet.
 

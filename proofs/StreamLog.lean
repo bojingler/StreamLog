@@ -93,6 +93,7 @@ import StreamLog.ProgressClauses13
 import StreamLog.Alpha13
 import StreamLog.Theorems13
 import StreamLog.RegressionVariants
+import StreamLog.RegressionEnds
 import StreamLog.RegressionWF13
 import StreamLog.Extension
 import StreamLog.Flat13

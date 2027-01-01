@@ -52,9 +52,11 @@ accepted. One fault of the runtime is repaired, in the records of runs.
 
 - **`streamlog replay` could refuse a run that the specification allows**, since groups exist (`0.4.0`). Where the last member of a group came to its end just as a failure marked this group from above, the group reported `aborted`, and the record said that the member had ended by itself, which no execution
   does in that order. The same could happen between the end of an inner group and that of the group above it. Both are one step now, as in §3.1. What programs did and showed was right; only the record was not, so records of such runs have to be made again. Repaired in `1.0.0-beta.27`; found by the first runs that the checker got.
-- **The theorems about runs spoke of more traces than the specification allows**, from `1.0.0-beta.1` to `1.0.0-beta.28`. The definition in Lean of a variant of a clause (§1.7) allowed a renaming that exchanges two channels of the environment of the same type, so that a procedure that sends on the one could also be taken as sending on the other.
+- **The theorems about runs spoke of more traces than the specification allows**, for two reasons. From `1.0.0-beta.1` to `1.0.0-beta.28` the definition in Lean of a variant of a clause (§1.7) allowed a renaming that exchanges two channels of the environment of the same type, so that a procedure that sends on the one could also be taken as sending on the other.
   No program ever behaved differently for it, and the checker of runs computed right: of 296 real runs in whose traces we exchanged two channels it refuses every one. All theorems hold with the right definition, and `RegressionVariants` keeps the case. It was found by the next proof, that a task has only one step up to names
   ([errors that code and tests share](docs/verification/README.md#errors-that-code-and-tests-share)).
+  And in the pushes `1.0.0-beta.27` and `1.0.0-beta.28`, which were not released, the theorem on the checker of runs took a state for a deadlock if none of its tasks had a step *as it was written*, which is also so where two tasks are about to give a new channel the same name. The checker itself never accepted such an end. An end must
+  now hold for every choice of names, a new theorem says that a run with the end `δ` ends with every task suspended, and `RegressionEnds` keeps the case.
 
 ### Corrected
 
@@ -64,7 +66,7 @@ accepted. One fault of the runtime is repaired, in the records of runs.
 ### Verified
 
 - 1,009 tests on an Apple M4 Max, and the required cases, 387 on the runtime with `cores`, `rows`, `host`, `metal`, `opencl`, `ane` and `xpu`, and 377 on the reference machine.
-- The development in Lean builds with 258 modules and the three standard axioms; its functions accepted every recorded run that they were given, and agreed with the Rust code in every call, unification and search.
+- The development in Lean builds with 260 modules and the three standard axioms; its functions accepted every recorded run that they were given, and agreed with the Rust code in every call, unification and search.
 - What ran under Linux and Windows, and on NVIDIA cards, is in the [notes of the release](https://github.com/bojingler/StreamLog/releases/tag/v1.0.0-beta.29).
 
 ## [1.0.0-beta.25] - 2027-01-01

@@ -21,10 +21,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (258 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (260 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (11224 constants, among them 5628 theorems and 4436
+with `Lean.collectAxioms` (11231 constants, among them 5633 theorems and 4438
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
@@ -52,7 +52,7 @@ Seventeen modules are functions that compute, each with the proof that it is wha
 | `Matching`, `Solve` | the instances of a flat clause body that hold (§3.6), from left to right, with values only; negated calls and aggregates from the levels below | `solve_sound`: what it finds holds; `solve_complete`: nothing that holds is missing |
 | `Fixpoint` | **`ext(p)(V̄)`**: the relation instances that a query reaches, the operator `T_C` round after round until one adds nothing, level by level | `roundF_iff`: a round is `T_C`; `extF_iff`: the result is the extension of the specification, with recursion over cycles, negation and aggregates; `byRoundsF_iff`: the answers of `tabled all` and `@gpu all` |
 | `Turn` | the step of a state: errors, new tasks, groups, bulk queries, and settling after it | `stepF_sound`: it is a step of §3.3, in every well-typed state |
-| `Run` | a whole run, compared with a trace; the ends `✓` and `δ`; whether an input is a value of its type | `endsF_sound`: where it says `δ`, no step is possible; `trace_checked`, below |
+| `Run` | a whole run, compared with a trace; the ends `✓` and `δ`; whether an input is a value of its type | `endsF_sound`: where it says `δ`, no step is possible, however the binders are named (`AtEnd`); `IsTrace.suspended`: a run that ends with `δ` ends with every task suspended; `trace_checked`, below |
 
 **`trace_checked`**, for every program that satisfies the standing hypotheses of §4 (`Program.Standing13`), with the order of §1.2, and every well-typed initial process: if `checkTrace` accepts a trace, for whatever choices, the trace is that of an execution by the rules
 that has come to its end. A *choice* says which task goes on, and the little that the rules leave open: whether a send that could do both goes through or fails, and the value of an input. Everything else the checker computes itself, the answers of bulk queries included, so whoever looks for the choices need not be trusted. **Every rule of the specification is covered.** Where it cannot
@@ -209,6 +209,7 @@ reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there 
 | `Alpha13` | States up to the names of `ν`-binders (`State13.Alpha`); every well-typed state has a well-typed representative whose binders are apart (`exists_apart13`) |
 | `Theorems13` | `Program.WF13`, `WTS13`; Theorems 1 to 3 of v0.13 for them (`theorem1_13_spec`, `theorem2_13_spec`, `theorem3_a_13_spec` to `theorem3_c_13_spec`); `OutcomesTyped` from the prelude, `ExtInhabited` from external types, `AggTyped` for the program of its own traversals (`Program.reference_okC`) |
 | `RegressionVariants` | a variant of a clause keeps each channel of the environment (§1.7): `p :- 1!7` is none of `p :- 0!7`. Until `1.0.0-beta.28` it was one, if the two channels had the same type: `procVariants` asked for a renaming `ν` with `Ext ν = Ext`, which an exchange satisfies. It now asks for `ν(n) = n` at every name of `Ext` |
+| `RegressionEnds` | a program does not end with `δ` because two of its tasks write their new channels alike (§1.4, §3.7; `twin_not_dead`). Until `1.0.0-beta.28` `IsTrace` asked only that the last state has no step as it is written; `AtEnd` asks it of every choice of names. The rule R-HALT-δ of `Step13` is still about the state as written, and Theorem 4 speaks of these steps |
 | `RegressionWF13` | a program with `WF13`; a well-typed state with two equal pending binders has no step (`twin_stuck`), and Theorem 2 up to α-conversion applies to it (`twin_progress`) |
 | `Extension` | Lemma 7(a), finiteness (`flat_finite`), with relation positions, `member`, computing built-ins, negation and aggregates, from `FlatFor`: the part of the definition of *flat* (§3.6) that finiteness needs, a numbering of the groups and no value created in a recursive group. The eligible predicates of v0.11 satisfy it (`Eligible.flat`) |
 | `Flat13` | the definition of *flat* of §3.6 as it is written (`Flat36`): row types (`Ty.IsRow`), relation positions, the seven forms of goals (`Goal.FlatBody`), row patterns (`Term.RowPattern`), and the forms that create values only outside recursive groups. It implies `FlatFor` (`Flat36.flatFor`) and holds of the eligible predicates of v0.11 (`Eligible.flat36`) |
