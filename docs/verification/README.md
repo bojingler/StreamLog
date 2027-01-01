@@ -40,7 +40,7 @@ changelog says for each version how many there were and which were not found.
 
 The [white paper](../white-paper.md) has all this in more detail, with the errors that escaped (Section 6), and what the proofs assume (Section 4).
 
-Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): ten so far, all corrected in the text by its author.
+Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): twelve so far. Ten are corrected in the text by its author, and the last two, which change no rule, are reported.
 
 ## Errors that code and tests share
 

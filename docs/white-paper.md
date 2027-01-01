@@ -345,7 +345,7 @@ A mechanized theorem is about its definitions. These were written from the text 
 
 ### 4.4 What proofs and machines found
 
-Ten errors of the specification are [on record](../spec/ERRATA.md), and all were corrected by its author. Five of them (E1, E7, E8, E9, E10) made a lemma or theorem false as it was written. The others were a missing premise, wrong or inconsistent test cases, and a disagreement between two sections.
+Twelve errors of the specification are [on record](../spec/ERRATA.md). Ten were corrected by its author, and two sentences that version 0.13 had left behind (E11, E12) are reported. Five of them (E1, E7, E8, E9, E10) made a lemma or theorem false as it was written. The others were a missing premise, wrong or inconsistent test cases, and a disagreement between two sections.
 
 | Found by | Errata | Example |
 | --- | --- | --- |
@@ -353,6 +353,7 @@ Ten errors of the specification are [on record](../spec/ERRATA.md), and all were
 | Writing the checker, and its cases | E2, E3, E4 | E2: the rule for aggregates admitted a counted variable that the atom does not bind, so the set to be counted could be infinite |
 | Reference machine | E5 | A test fixture declared a reserved name |
 | Parallel runtime | E6 | Two sections disagreed on a send to an abandoned channel |
+| A reference machine, written from the specification alone | E11, E12 | Two places of §3 did not know yet what v0.13 had added: the task of a group among the used identities, and an example that said that channels cannot be closed |
 | Three type checkers, written from the specification alone | E10 | The call of a group was missing among the uses of a procedure, so that by the letter a program could have infinitely many instances. The lemma that excludes this is proved in Lean, where the uses are given as data; the gap was in the step before |
 
 *Table 2. Errata by the tool that found them.*

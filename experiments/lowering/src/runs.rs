@@ -186,6 +186,7 @@ fn rules(p: &Program) -> BTreeSet<String> {
 }
 
 /// Programs that take inputs, which the other sources hardly have: each is edited like those.
+const ASKED: &str = ":- ext inp : ch(int).\n:- ext ask : ch(int).\n:- ext out : ch(int).\n";
 const ASKING: [&str; 9] = [
     "main :- inp ? X, out ! X, inp ? Y, out ! Y.",
     "main :- (inp ? X, out ! X | inp ? Y, once int::add(Y, 10, Z), out ! Z).",
@@ -298,6 +299,20 @@ pub fn set(cases: &Path, skills: &Path, out: &Path, count: usize, first: u64) {
     std::fs::write(out.join("cases.tsv"), key).unwrap();
     println!("{} required cases", given.len());
 
+    // Some with inputs, with their traces beside them, to show what is meant.
+    std::fs::create_dir_all(out.join("examples")).unwrap();
+    for (n, text) in ASKING.iter().take(4).enumerate() {
+        if let Some(m) = made(&format!("{ASKED}{text}\n"), Syntax::Kl1, true, 1_500) {
+            let text = m.text.trim_end();
+            let text = text.strip_suffix('}').unwrap_or(text).trim_end();
+            let text = format!("{text},\n\"traces\":{}\n}}\n", json(&m.traces));
+            std::fs::write(out.join("examples").join(format!("I{}.json", n + 1)), text).unwrap();
+        }
+    }
+    if count == 0 {
+        return;
+    }
+
     sources.extend(fenced(skills));
     sources.retain(|s| !s.includes_files() && !s.is_rejection());
     let mut texts: Vec<(Syntax, String)> = sources.iter().map(|s| (syntax(s), s.text.clone())).collect();
@@ -308,8 +323,7 @@ pub fn set(cases: &Path, skills: &Path, out: &Path, count: usize, first: u64) {
     let others = texts.len();
     while texts.len() < others + others / 4 {
         let program = ASKING[texts.len() % ASKING.len()];
-        let ext = ":- ext inp : ch(int).\n:- ext ask : ch(int).\n:- ext out : ch(int).\n";
-        texts.push((Syntax::Kl1, format!("{ext}{program}\n")));
+        texts.push((Syntax::Kl1, format!("{ASKED}{program}\n")));
     }
     let mut by_rule: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut all: Vec<Made> = Vec::new();

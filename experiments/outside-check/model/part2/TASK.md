@@ -2,7 +2,7 @@
 
 Write the program that says, for a given program of the language, **every trace that it may show** according to Section 3: over every order in which its tasks can take their steps, and every choice that a rule leaves.
 
-**You have** `../spec.md`, `../FORMAT.md`, and `cases/`: required cases of Sections 5.1 to 5.3, by their numbers; the specification says what they must show. (Some names have a form of the query in them, such as `G1-with-tabled-all`: where the specification writes `OP`.) Each file is an object with two fields: `program`, in the neutral form, and `inputs`, what the environment gives, each with its `channel` and its `value`.
+**You have** `../spec.md`, `../FORMAT.md`, and `cases/`: required cases of Sections 5.1 to 5.3, by their numbers; the specification says what they must show. (Some names have a form of the query in them, such as `G1-with-tabled-all`: where the specification writes `OP`.) Each file is an object with two fields: `program`, in the neutral form, and `inputs`, what the environment gives, each with its `channel` and its `value`, a term of the neutral form that is a value of the right type. `examples/` has four programs with inputs, and with the traces that are right for them, in the field `traces`.
 
 **You write** `machine.py`, in one file. `python3 machine.py FILE...` prints one line for each file, in their order, as JSON: `{"case": "B2", "traces": [["out!1", "✓"]]}`.
 

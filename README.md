@@ -78,7 +78,7 @@ There is a second syntax, the notation of the specification; both read into the 
 The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, wrote the code, the proofs and the documents on the author's
 decisions, and some passages of the specification were taken from its proposals. **No person has reviewed the code**, and we know of no review by an outside expert. Nobody has to take our word, then. What stands in its place:
 
-- **The specification decides.** The model may not change it. Where the two disagree, the program is wrong, or there is an [erratum](spec/ERRATA.md): ten so far, found by proofs, by programs, and by readers.
+- **The specification decides.** The model may not change it. Where the two disagree, the program is wrong, or there is an [erratum](spec/ERRATA.md): twelve so far, found by proofs, by programs, and by readers.
 - **Proofs in Lean** of the specification's theorems. **They are about the language, not about the Rust code.** What connects the two is tests: required cases, and generated programs whose runs a simple reference machine follows step by step.
 - **Checks of the checks.** Faults are planted to see whether the tests notice. Three agents who had only the specification wrote type checkers of their own, which agree with ours on [almost 26,000 programs](experiments/lowering/RESULTS.md); two without it did not.
   A [table](conformance/coverage/README.md) says for each sentence of the specification what would fail if the program violated it.

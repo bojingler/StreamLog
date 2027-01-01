@@ -264,3 +264,47 @@ query form."
 *Correction in v0.13.13*): the call of a group is a use (§1.9), and §2.5, §2.7 and the sketch of
 Lemma 10 name (group) beside (proc) and (spawn). The regression case is N71 (§2.6). The specification,
 closed on 2026-12-24, was reopened for it.
+
+## E11 (v0.13 to v0.13.13, §3.1): the used identities leave out the task of a group
+
+**Found by** a reference machine that an agent wrote from the specification alone (2027-01-01,
+`experiments/outside-check`, trial of Part 2).
+
+**Statement.** §3.1 (*Identity freshness belongs to executions, not to states*) says how the set `U` of
+used identities changes: "R-PAR and R-SPAWN choose their new identities outside `U`, and add them to
+`U`; every other rule leaves `U` unchanged". The same section says that `U` "contains the identity of
+every task of `S`".
+
+**Counterexample.** R-GROUP makes a task, too, and v0.13 added it. By the letter its identity is not in
+`U`, against the second sentence, and a later R-SPAWN could choose it again. The two sentences that follow
+from this leave it out as well: "no identity introduced by R-PAR or R-SPAWN occurs in any earlier state",
+and, under *Task population*, "R-PAR and R-SPAWN each add one task".
+
+**Consequence.** None for programs: identities are not observable, and both machines give the task of a
+group an identity of its own, as R-SPAWN does. Another paragraph of §3.1 says already that R-GROUP is like
+R-SPAWN for identities.
+
+**Suggested correction.** Name R-GROUP beside R-PAR and R-SPAWN in these three places. It is the gap of
+E10 again: a list from before v0.13 that the groups should have entered.
+
+**Status.** Reported to the author on 2027-01-01.
+
+## E12 (v0.13 to v0.13.13, §3.10): the example speaks of a version without ends
+
+**Found by** the same agent.
+
+**Statement.** §3.10 says of the server of its example: "channel names can be sent, write capabilities
+cannot", and at its end that to tell an idle server from a deadlock "needs channel closing (§6, item 2).
+Until then a server must be stopped by a message."
+
+**What is wrong.** Since v0.13 a message may carry write capabilities (§1.2, §2.5), channels have ends and
+are closed (§3.1), and item 2 of §6 is about something else. The trace of the example is right, since its
+server uses the channel through its one name, which closes nothing (§5, *Closing and abandonment*).
+
+**Consequence.** None: no rule and no trace depends on it.
+
+**Suggested correction.** That the request *here* carries a channel and no capability; and that a server
+whose clients hold send ends ends by itself (§3.1, `on`), while this one, which uses one name for both
+directions, has to be stopped by a message.
+
+**Status.** Reported to the author on 2027-01-01.
