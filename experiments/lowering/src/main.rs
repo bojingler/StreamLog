@@ -4,11 +4,13 @@
 //!        lowering judge <directory>: our verdict on each program in the neutral form, as it is and after it was written and read again in the formal syntax
 //!        lowering runs <conformance directory> <skills directory> <output directory> <number of hidden programs> <first seed>: programs with every trace that they may show
 //!        lowering builtins <number for each> <seed>: calls of every built-in and 20 times as many problems of unification, for what is proven in Lean
+//!        lowering searches <conformance directory> <skills directory> <number of random programs> <seed>: queries of programs with their answers, for the search that is proven in Lean
 //!        lowering traces <directory>: every trace of each case of it; lowering probe <directory>: whether programs of somebody else do what their writer expects
 
 mod built;
 mod read;
 mod runs;
+mod searches;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -316,6 +318,13 @@ fn main() {
     if args[1] == "builtins" {
         built::calls(args[2].parse().unwrap(), args[3].parse().unwrap());
         return built::problems(20 * args[2].parse::<u64>().unwrap(), args[3].parse().unwrap());
+    }
+    if args[1] == "searches" {
+        let n = |i: usize| args[i].parse::<u64>().unwrap();
+        // The reference machine recurses over goals, and a search without an end makes them long (`streamlog_psi::MAX_TASK_NESTING`).
+        let (cases, skills, count, seed) = (args[2].clone(), args[3].clone(), n(4), n(5));
+        let work = move || searches::set(Path::new(&cases), Path::new(&skills), count, seed);
+        return std::thread::Builder::new().stack_size(1 << 30).spawn(work).unwrap().join().unwrap();
     }
     if args[1] == "traces" {
         return runs::traces(Path::new(&args[2]));
