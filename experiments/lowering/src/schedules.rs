@@ -252,7 +252,7 @@ fn walked(
 
 /// A run of the parallel runtime with its record, as `streamlog run --record` writes it: what it showed, and its end. The environment gives a value whenever the
 /// run waits for one.
-fn recorded(code: &Arc<Code>, given: &Inputs, n: u64) -> Option<(Vec<Label>, Outcome, String)> {
+fn recorded(id: &str, code: &Arc<Code>, given: &Inputs, n: u64) -> Option<(Vec<Label>, Outcome, String)> {
     let config = Config {
         workers: 1 + (n % 4) as usize,
         quantum: [1, 5, 256][(n / 4 % 3) as usize],
@@ -265,7 +265,16 @@ fn recorded(code: &Arc<Code>, given: &Inputs, n: u64) -> Option<(Vec<Label>, Out
     let machine = Pim::start(code.clone(), config);
     let mut given = by_channel(given);
     let outcome = loop {
-        match machine.next_event(Duration::from_secs(20))? {
+        // A run that shows nothing and does not say that it waits is a fault of the runtime, or a search that its budget should have ended.
+        let Some(event) = machine.next_event(Duration::from_secs(10)) else {
+            panic!(
+                "{id}: nothing from the parallel runtime for 10 s, with {:?} (n = {n})\n{}\n{}",
+                machine.census(),
+                machine.interrupt(),
+                machine.record()
+            );
+        };
+        match event {
             Event::Label(_) => {}
             Event::Halt(outcome) => break outcome,
             Event::Quiescent => {
@@ -316,7 +325,8 @@ fn line_of(p: Program, text: &str, id: &str, effort: Effort, seed: u64) -> Optio
     let p = accepted(read::program(&form).ok()?).ok()?;
     let given = inputs(&p, text);
     let mut left = 6 * effort.steps;
-    let machine = Machine::new(&p).ok()?.with_sub_steps(20);
+    // A search within a search goes on a few steps at a time, so that the limit on the steps bounds it, too.
+    let machine = Machine::new(&p).ok()?.with_sub_steps(4);
     let (mut seen, mut runs) = (BTreeSet::new(), vec![]);
     for n in 0..effort.reference {
         if runs.len() >= 8 || left == 0 {
@@ -344,7 +354,9 @@ fn line_of(p: Program, text: &str, id: &str, effort: Effort, seed: u64) -> Optio
         if runs.len() >= most || left == 0 {
             break;
         }
-        let Some((trace, outcome, record)) = recorded(&code, &given, seed.wrapping_add(n)) else { continue };
+        let Some((trace, outcome, record)) = recorded(id, &code, &given, seed.wrapping_add(n)) else {
+            continue;
+        };
         let told = match streamlog_psi::replay::steps(&p, &record, effort.steps, &input) {
             Ok(told) => told,
             Err(why) if why.contains("took more than") => continue,
