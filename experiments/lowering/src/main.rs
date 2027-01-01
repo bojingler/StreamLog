@@ -284,6 +284,11 @@ fn lowered(mut p: Program) -> Option<String> {
     Some(core(&p))
 }
 
+/// Whether the program asks a bulk query: the reference machine computes the whole extensions for it, when it is made, and takes its time.
+fn bulk(form: &str) -> bool {
+    form.contains(r#""form":"tabled all""#) || form.contains(r#""form":"@gpu all""#)
+}
+
 /// The program in the neutral form, and why our checker refuses it, if it does.
 fn judged(text: &str, syntax: Syntax) -> Option<(String, Option<String>)> {
     let mut p = streamlog_syntax::load(text, syntax).ok()?;

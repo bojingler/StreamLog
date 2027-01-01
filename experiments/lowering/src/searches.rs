@@ -6,7 +6,7 @@
 
 use super::runs::accepted;
 use super::schedules::together;
-use super::{list, lowered, q, query, read, term};
+use super::{bulk, list, lowered, q, query, read, term};
 use std::collections::BTreeSet;
 use std::path::Path;
 use streamlog_core::*;
@@ -22,7 +22,7 @@ const STEPS: u64 = 600;
 /// The queries at the heads of the tasks in a run, one task after the other.
 fn asked(p: &Program) -> Vec<Query> {
     let Ok(machine) = Machine::new(p) else { return vec![] };
-    let machine = machine.with_sub_steps(20);
+    let machine = machine.with_sub_steps(4);
     let mut s = machine.initial();
     let (mut seen, mut all) = (BTreeSet::new(), vec![]);
     for turn in 0..300_usize {
@@ -57,7 +57,7 @@ fn searched(p: &Program, c: &Query) -> Option<String> {
     let mut steps = 0;
     while steps < STEPS && t.yielded.len() < 200 {
         // A traversal within this one that does not end soon is left out.
-        match t.advance_with(p, 2_000) {
+        match t.advance_with(p, 300) {
             Ok(true) if t.pending.is_none() => steps += 1,
             Ok(false) => break,
             _ => return None,
@@ -73,7 +73,7 @@ fn searched(p: &Program, c: &Query) -> Option<String> {
 /// The line of a program, if it is accepted and asks something.
 fn line(text: &str, syntax: Syntax, id: &str) -> Option<String> {
     let form = lowered(streamlog_syntax::load(text, syntax).ok()?)?;
-    if form.len() > 60_000 {
+    if form.len() > 60_000 || bulk(&form) {
         return None;
     }
     let p = accepted(read::program(&form).ok()?).ok()?;

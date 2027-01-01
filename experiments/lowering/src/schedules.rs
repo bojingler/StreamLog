@@ -5,7 +5,7 @@
 //! the checker gives to the tasks: 0 for the first, and each new one the next above all that are there.
 
 use super::runs::accepted;
-use super::{list, lowered, q, read, term};
+use super::{bulk, list, lowered, q, read, term};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -318,7 +318,7 @@ fn line_of(p: Program, text: &str, id: &str, effort: Effort, seed: u64) -> Optio
         return None;
     }
     // The checker of traces does not compute them yet, and the reference machine takes its time for them.
-    if form.contains(r#""form":"tabled all""#) || form.contains(r#""form":"@gpu all""#) {
+    if bulk(&form) {
         BULK.fetch_add(1, Ordering::Relaxed);
         return None;
     }
@@ -399,31 +399,38 @@ pub fn own(file: &Path, record: &Path) -> Result<String, String> {
     Ok(whole(&file.to_string_lossy(), &form, &[written("parallel", &steps, &trace, outcome)]))
 }
 
-/// The lines of the numbers below `count`, in their order, made by eight threads: each program stands for itself.
+/// The lines of the numbers below `count`, in their order, made by eight threads: each program stands for itself. A program that takes longer than ten seconds is
+/// named while it runs, since the reference machine is slow with long goals.
 pub fn together(count: usize, line: impl Fn(usize) -> Option<String> + Sync) {
     let next = AtomicUsize::new(0);
     let lines = Mutex::new(BTreeMap::new());
+    let running = Mutex::new(BTreeMap::new());
     let work = || {
         loop {
             let n = next.fetch_add(1, Ordering::Relaxed);
             if n >= count {
                 return;
             }
-            let from = Instant::now();
-            let made = line(n);
-            if from.elapsed().as_secs() >= 5 {
-                let id = made.as_ref().map_or("nothing", |l| l.split(',').next().unwrap_or(l));
-                eprintln!("note: program {n}, {id}, took {} s", from.elapsed().as_secs());
-            }
-            if let Some(l) = made {
+            running.lock().unwrap().insert(n, Instant::now());
+            if let Some(l) = line(n) {
                 lines.lock().unwrap().insert(n, l);
             }
+            running.lock().unwrap().remove(&n);
         }
     };
     std::thread::scope(|scope| {
-        for _ in 0..8 {
+        let workers: Vec<_> = (0..8)
             // The reference machine recurses over goals, and a search without an end makes them long (`streamlog_psi::MAX_TASK_NESTING`).
-            std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(scope, work).unwrap();
+            .map(|_| std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(scope, work).unwrap())
+            .collect();
+        let mut named = BTreeSet::new();
+        while workers.iter().any(|w| !w.is_finished()) {
+            std::thread::sleep(Duration::from_millis(50));
+            for (n, from) in running.lock().unwrap().iter() {
+                if from.elapsed().as_secs() >= 10 && named.insert(*n) {
+                    eprintln!("note: program {n} of {count} has been running for 10 s");
+                }
+            }
         }
     });
     for l in lines.into_inner().unwrap().values() {
