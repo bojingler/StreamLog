@@ -83,7 +83,7 @@ decisions, and some passages of the specification were taken from its proposals.
   [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows.
 - **Checks of the checks.** Faults are planted to see whether the tests notice. Three agents who had only the specification wrote type checkers of their own, which agree with ours on [almost 26,000 programs](experiments/lowering/RESULTS.md); two without it did not.
   A [table](conformance/coverage/README.md) says for each sentence of the specification what would fail if the program violated it.
-- **What got through is on record.** Fourteen faults reached a release, and none was found by a required case or a planted fault. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
+- **What got through is on record.** Fifteen faults reached a release, and none was found by a required case or a planted fault. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
@@ -178,7 +178,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.28`, a beta, and young (the last release is `1.0.0-beta.25`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.29`, a beta, and young (the last release is `1.0.0-beta.25`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
 **The language is settled**, in [specification](spec/foundation_specification.md) v0.13.14. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.

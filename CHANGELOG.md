@@ -16,6 +16,16 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.29`
+
+**A definition in the proofs allowed too much.** Nothing changed in the language, in the program or in the libraries, and no program ever behaved differently for it.
+
+#### Fixed
+
+- **A variant of a clause keeps each channel of the environment** (§1.7). The definition in Lean allowed a renaming that exchanges two channels of `Ext` of the same type, so that a procedure that sends on the one could also be taken as sending on the other. The theorems about runs therefore spoke of more traces than the
+  specification allows, from `1.0.0-beta.1` on, and `trace_checked` of `1.0.0-beta.27` and `1.0.0-beta.28` said less than we wrote: an accepted trace was one that the specification allows *up to such an exchange*. What the checker computes was right: of 296 real runs in whose traces we exchanged two channels it refuses every one. All theorems hold with the right definition, and
+  `RegressionVariants` keeps the case. It was found by the next proof, that a task has only one step up to names ([errors that code and tests share](docs/verification/README.md#errors-that-code-and-tests-share)).
+
 ### `1.0.0-beta.28`
 
 **The proven checker of runs covers every rule: bulk queries, too.** Nothing changed in the language, in the program or in the libraries.

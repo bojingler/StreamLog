@@ -21,10 +21,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (256 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (258 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (11224 constants, among them 5629 theorems and 4435
+with `Lean.collectAxioms` (11224 constants, among them 5628 theorems and 4436
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
@@ -208,6 +208,7 @@ reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there 
 | `ProgressClauses13` | Theorem 2 of v0.13 from the order and the finiteness of `ext(p)` (`theorem2_13C`) |
 | `Alpha13` | States up to the names of `ν`-binders (`State13.Alpha`); every well-typed state has a well-typed representative whose binders are apart (`exists_apart13`) |
 | `Theorems13` | `Program.WF13`, `WTS13`; Theorems 1 to 3 of v0.13 for them (`theorem1_13_spec`, `theorem2_13_spec`, `theorem3_a_13_spec` to `theorem3_c_13_spec`); `OutcomesTyped` from the prelude, `ExtInhabited` from external types, `AggTyped` for the program of its own traversals (`Program.reference_okC`) |
+| `RegressionVariants` | a variant of a clause keeps each channel of the environment (§1.7): `p :- 1!7` is none of `p :- 0!7`. Until `1.0.0-beta.28` it was one, if the two channels had the same type: `procVariants` asked for a renaming `ν` with `Ext ν = Ext`, which an exchange satisfies. It now asks for `ν(n) = n` at every name of `Ext` |
 | `RegressionWF13` | a program with `WF13`; a well-typed state with two equal pending binders has no step (`twin_stuck`), and Theorem 2 up to α-conversion applies to it (`twin_progress`) |
 | `Extension` | Lemma 7(a), finiteness (`flat_finite`), with relation positions, `member`, computing built-ins, negation and aggregates, from `FlatFor`: the part of the definition of *flat* (§3.6) that finiteness needs, a numbering of the groups and no value created in a recursive group. The eligible predicates of v0.11 satisfy it (`Eligible.flat`) |
 | `Flat13` | the definition of *flat* of §3.6 as it is written (`Flat36`): row types (`Ty.IsRow`), relation positions, the seven forms of goals (`Goal.FlatBody`), row patterns (`Term.RowPattern`), and the forms that create values only outside recursive groups. It implies `FlatFor` (`Flat36.flatFor`) and holds of the eligible predicates of v0.11 (`Eligible.flat36`) |

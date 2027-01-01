@@ -47,8 +47,8 @@ Where a proof or a machine disagreed with the specification, the case is in [`sp
 ## Errors that code and tests share
 
 Code, tests, proofs and most of these documents were written by one AI model. So a misunderstanding may stand on both sides of a comparison, and then everything is green. This is the weakest point of all that is
-described here. Of fourteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
-else, a comparison of a document with the program, or a run under other conditions.
+described here. Of fifteen faults that reached a release and that we looked at again, none was found by a required case, and none by a mistake planted on purpose: wider random programs found them, a use for something
+else, a comparison of a document with the program, a run under other conditions, or the attempt to prove more.
 
 What works against it is **somebody who reads the specification without knowing the program**. On 1 January 2027 three agents in fresh sessions did that for the type checker, by rules written down before, with two more that
 did *not* get the specification as a control:
@@ -69,6 +69,10 @@ for 135 required cases and 300 hidden programs, over every order of steps. It al
 What is still to come is a reader from [outside](../../experiments/outside-check/owner/README.md), and more that is **proven** and runs ([roadmap](../../ROADMAP.md#the-beta-period)). There is a good part of it: the order of values, all 34 built-ins, unification, the search, the extensions of bulk queries and the steps of a run are functions in Lean, with the proof that
 they do what the specification defines. The Rust code gives the same answers in 136,000 random calls of built-ins, 80,000 problems of unification and 5,630 searches, and the checker of runs in the table above is made of them ([what runs](../../proofs/README.md#what-runs)). So two things that were written down separately, the rules in Lean and the reference machine in Rust, have met for the
 first time in something else than a reader's eye. They agreed.
+
+**A definition in Lean can be wrong, too, and then a theorem is true and says too little.** One was, from `1.0.0-beta.1` to `1.0.0-beta.28`: a clause could be taken with two channels of the environment exchanged, if they had the same type. So more traces counted as allowed than the specification allows, in every theorem
+about runs, that of the checker of runs among them. What the checker *computes* was right, and so were the machines. No test could show it, and no proof of "what is accepted is allowed" either, since a definition that allows too much only makes such a proof easier. It came out on 1 January 2027 in the proof of the
+other direction, that a task has only *one* step up to names. All theorems hold with the right definition, and [the case is kept](../../proofs/StreamLog/RegressionVariants.lean). Until the other direction is proven as well, for the whole machine, there may be more of this kind.
 
 ## Evaluations of the skills
 
