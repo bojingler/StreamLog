@@ -1,6 +1,9 @@
 //! Writes programs in a neutral form, the abstract syntax of Section 1 of the specification as JSON, and the verdicts of our checker apart from them.
 //!
-//! usage: lowering <conformance directory> <skills directory> <output directory> <number of hidden programs>
+//! usage: lowering <conformance directory> <skills directory> <output directory> <number of hidden programs> [<first seed>]
+//!        lowering judge <directory>: our verdict on each program in the neutral form, as it is and after it was written and read again in the formal syntax
+
+mod read;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -278,10 +281,36 @@ fn kind(why: &str) -> String {
     text.chars().skip(text.find(": ").map_or(0, |at| text[..at].chars().count())).take(90).collect()
 }
 
+/// The verdicts on the programs of a directory: of the checker alone, and of the front end and the checker on the printed program.
+fn judge(dir: &Path) {
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    let verdict = |r: Result<(), String>| match r {
+        Ok(()) => ("accept", String::new()),
+        Err(why) => ("reject", why.replace(['\n', '\t'], " ")),
+    };
+    let checked = |mut p: Program| streamlog_check::elaborate(&mut p).map_err(|e| e[0].to_string());
+    for file in files {
+        let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+        let read = read::program(&std::fs::read_to_string(&file).unwrap());
+        let printed = read.as_ref().map(|p| program_to_string(p, Style::Unicode)).map_err(Clone::clone);
+        let (core, why) = verdict(read.and_then(checked));
+        let again = printed.and_then(|text| {
+            streamlog_syntax::load_formal(&text).map_err(|d| d[0].to_string()).and_then(checked)
+        });
+        let (text, why_text) = verdict(again);
+        println!("{name}\t{core}\t{text}\t{why}\t{why_text}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args[1] == "judge" {
+        return judge(Path::new(&args[2]));
+    }
     let (cases, skills, out, count) =
         (&args[1], &args[2], Path::new(&args[3]), args[4].parse::<usize>().unwrap());
+    let first = args.get(5).map_or(2_027_010_100_000, |n| n.parse::<u64>().unwrap());
     for dir in ["cases", "hidden"] {
         std::fs::create_dir_all(out.join(dir)).unwrap();
     }
@@ -334,7 +363,7 @@ fn main() {
     let (mut tried, mut loaded) = (0, 0);
     for seed in 0..120_000u64 {
         let (syntax, text) = &sources[seed as usize % sources.len()];
-        let mut rng = EditRng::new(seed.wrapping_add(2_027_010_100_000));
+        let mut rng = EditRng::new(seed.wrapping_add(first));
         let mut text = text.clone();
         for _ in 0..1 + seed / 7 % 3 {
             text = edit(&text, &mut rng).0;

@@ -233,3 +233,31 @@ another member removes it (R-KILL)".
 (Appendix A, *Corrections in v0.13.8*): the statements on halting are made for a designated task in
 no group, and what holds for a member of a group is said beside them. The example is the regression
 case R42 (§4.5).
+
+## E10 (v0.13 to v0.13.12, §1.9): the uses of a procedure leave out the call of a group
+
+**Found by** three implementations of the type checker that agents wrote from the specification
+alone (2027-01-01, `experiments/lowering`). Each of the three noted it.
+
+**Statement.** §1.9 (*No polymorphic recursion*) says which occurrences of a predicate or procedure
+are a *use*, and with them which declarations form a group: a call, a negated call, the atom of an
+aggregate, a spawned call, the predicate of a query form. The call in `group w q(ē)`, which v0.13
+added (§1.5), is not among them.
+
+**Counterexample.** By the letter this program has no recursive group, and is accepted:
+
+```
+proc q : +α × prom(int)
+q(x, u) :- (νw : std::outcome) (νr : int) group w! q(pair(x, x), r!) . (u := 1) . 0
+```
+
+From `q` at `int` the instances `q` at `pair(int, int)`, at `pair(pair(int, int), pair(int, int))`
+and so on are reached, so Lemma 10(c), finitely many instances, fails for it.
+
+**Consequence.** None for programs: the checker has counted the call as a use since it knows
+groups (0.3.7), and refuses the program, as the three implementations do.
+
+**Suggested correction.** "… as a spawned call, *as the call of a `group`*, or as the predicate of a
+query form."
+
+**Status.** To be reported to the author.
