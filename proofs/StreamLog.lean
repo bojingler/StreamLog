@@ -111,3 +111,6 @@ import StreamLog.Values
 import StreamLog.Sets
 import StreamLog.Table
 import StreamLog.Mgu
+import StreamLog.Aggregates
+import StreamLog.Step
+import StreamLog.Walk

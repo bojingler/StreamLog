@@ -21,19 +21,19 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (230 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (236 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (9691 constants, among them 4830 theorems and 3741
+with `Lean.collectAxioms` (9963 constants, among them 4986 theorems and 3847
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
-`Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules *Values*, *Sets*, *Table* and *Mgu* were added, a fresh copy of the repository was checked once more under Linux with
+`Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
 accepted it, 66,182 declarations with those of Lean's library. It took seven and a half minutes on 48 threads, and needs `bubblewrap`. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
 
 ## What runs
 
-Four modules are functions that compute, each with the proof that it is what the specification defines:
+Seven modules are functions that compute, each with the proof that it is what the specification defines:
 
 | Module | Computes | Proven |
 | --- | --- | --- |
@@ -41,6 +41,9 @@ Four modules are functions that compute, each with the proof that it is what the
 | `Sets` | the set value with given elements | `setOf_iff`: it is the one ascending list of them; `setOf_total`: for values of one type there is one |
 | `Table` | the completions of **all 34 built-ins** of §1.8 | `table_ok`: the table satisfies (B1)–(B4). `div_mod`, `make_num_den`, `readInt_numeral`, `slice_iff`, `min_iff`, `union_iff`, `inter_iff` and `diff_iff` say of single rows what §1.8 says |
 | `Mgu` | most general unifiers (§1.7) | `unify_spec`: what it gives is one, and if it gives none, there is none |
+| `Aggregates` | `count`, `sum`, `min`, `max` (§3.4) | `aggOf_set`: neither the order of the tuples nor a repetition matters; `aggOf_values`: the result has the type that (p-agg) gives it |
+| `Step` | the next step of a search (§3.4), with new variables and variants of the clauses | `next_sound`: it is one of the S-rules; `next_stuck`: where it finds none, no rule applies; `next_progress`: at a well-moded branch it finds one, unless it does not know how a traversal of a level below ends |
+| `Walk` | the traversal of a query, with a limit on its steps; negated calls and aggregates by traversals of the levels below | `search_correct`: for a well-typed, stratified program the answers that it finds are those of the reference traversal, and if it ends, no traversal finds others or another order. If the steps are not enough, it says so |
 
 `Run/Values.lean` holds the Rust programs against them. The program [`lowering`](../experiments/lowering) writes random calls of every built-in and problems of unification, with the answers of `streamlog-core`, and this one computes them again:
 
@@ -50,7 +53,7 @@ cd proofs && lake env lean --run Run/Values.lean ../calls.tsv
 ```
 
 On 2027-01-01 there was no difference in 136,000 calls, of large sets too, and in 80,000 problems of unification, 16,542 of them with a unifier. Nine faults planted in the built-ins and three in the unification were all noticed, three of them only after the random inputs had been made larger. Continuous integration repeats a smaller run with every push.
-The built-ins are the same code in both machines. The unification is that of the reference machine; the searches of the parallel runtime have their own, which this does not reach. Nothing is proven of the Rust code, of the program that writes the calls, or of the one that reads them.
+The built-ins are the same code in both machines. The unification is that of the reference machine; the searches of the parallel runtime have their own, which this does not reach. Aggregates and searches are not compared yet: that needs programs to be read into Lean. Nothing is proven of the Rust code, of the program that writes the calls, or of the one that reads them.
 
 ## Conventions of the development
 
@@ -80,7 +83,7 @@ The built-ins are the same code in both machines. The unification is that of the
 | `Dynamic` | §3: states, statuses, labels, `SStep` (§3.4, with S-BUILTIN, and S-NOT and S-AGG of v0.12 with their three cases each, a divergent branch stepping to itself; they read the outcome of the traversal of the level below from the program, `Program.negates` and `Program.collects`, at the predicate with its instance and, for an aggregate, at the atom with its tuple variables numbered (`canonAtom`), and `agg(S)` from `Program.aggregate`), the reference traversal `DStep`/`Trav`, search moves, the search tree `Node`, branches with history `HChild`, the rules of §3.3–§3.6 (`LStep`, `Raises`, `TStep`, `Step`), identified configurations (`IStep`); `⟦b⟧`, `C_b` (`Program.Completes`), values (`Program.IsValue`) |
 | `ConfigTyping` | §4.1: `WM`, `WellModed`, `WellModedH`, `Realized`, `StatusCoh`, `SearchInv`, `TaskTyped`, `WTW`/`WT`; closed types in a state and `Δ ⊢ S` of v0.10.1 (`Proc.TClosed`, `State.TClosed`, `TaskClosed`, `WTC`); the standing hypotheses `Program.Ok` and `MguTyped`; the conditions (B1)–(B4) on built-ins (`BuiltinOk`, `BuiltinsOk`) |
 | `Builtin` | §1.8: `member` as an instance of the schema (`memberSchema`, `memberInterp`, `memberCompletions`, `member_instance`, `member_ok`) |
-| `Values`, `Sets`, `Table`, `Mgu` | §1.2, §1.3, §1.7, §1.8 as functions that compute; see *What runs* |
+| `Values`, `Sets`, `Table`, `Mgu`, `Aggregates`, `Step`, `Walk` | §1.2, §1.3, §1.7, §1.8 and §3.4 as functions that compute; see *What runs* |
 | `RegressionDyn` | §4.5, the cases about the dynamic layer: R7, R8, R12, R13, R15, R16, R19, R20, R21, R23, R24, R25; a fixture table of built-ins that satisfies (B1)–(B4) (`fixture_builtins_ok`) |
 | `RegressionTP` | §4.5, the cases of type parameters and integer literals: R26, R27, R29, R30; a fixture with `list(α)`, `len` of §2.6 and a table with `ord::lt`, `set::to_list`, `int::add` that satisfies (B1)–(B4) (`fixtureT_builtins_ok`) |
 | `RegressionV12` | the goals of v0.12 (§1.4): a substitution leaves the tuple variables of an aggregate alone (they are binders), substitutes its destination and its atom's other variables; neither new goal is `Goal.Positive`. R31 and R33 (§4.5): where the traversal of the level below is infinite, S-NOT and S-AGG step to themselves and to nothing else, so every stack the search reaches is the first one: it neither stops nor answers (R33: no `n = 1` from the answers so far). R32 is in `RegressionPerfect`; R34 comes with Theorem 5(f) of v0.12 |

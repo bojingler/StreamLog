@@ -13,6 +13,7 @@ it is *the* step.
 import StreamLog.Mgu
 import StreamLog.Variants
 import StreamLog.SearchProgress
+import StreamLog.Outcomes
 
 namespace StreamLog
 
@@ -131,31 +132,101 @@ def next (P : Program) (cls : Sym → List (List Var × Goal))
       | none => .unknown
     else .stuck
 
-/-- `neg` and `col` say nothing wrong about the traversals below. -/
-structure Knows (P : Program) (neg : PredSym → List Term → Option NegOutcome)
-    (col : PredSym → List Term → Nat → Option AggOutcome) : Prop where
-  neg : ∀ q vs o, neg q vs = some o → P.negates q vs = o
-  col : ∀ p ū n o, col p ū n = some o → P.collects p ū n = o
+/-- The root of the search for `q(vs)` is well-moded. -/
+def RootOk (P : Program) (Δ : NCtx) (q : PredSym) (vs : List Term) : Prop :=
+  ∃ τs, WellModed P.D Δ vs τs (rootBranch q vs)
 
-/-- The head of the stack calls a declared predicate, at an instance, if it calls one that is not a
-built-in. Every well-moded branch does (`headOk_of_wellModed`). -/
-def HeadOk (P : Program) (Ξ : Stack) : Prop :=
-  ∀ r p ū G Ξ', Ξ = (r, .call (.user p) ū G) :: Ξ' →
-    (∃ sig, P.D.predSig p.sym = some sig) ∧ InstSubst P.D p.inst
+/-- `neg` and `col` say nothing wrong about the traversals below. -/
+structure Knows (P : Program) (Δ : NCtx) (neg : PredSym → List Term → Option NegOutcome)
+    (col : PredSym → List Term → Nat → Option AggOutcome) : Prop where
+  neg : ∀ q vs o, RootOk P Δ q vs → neg q vs = some o → P.negates q vs = o
+  col : ∀ p ū n o, RootOk P Δ p ū → col p ū n = some o → P.collects p ū n = o
+
+/-- The head of the stack is well-moded. -/
+def HeadOk (P : Program) (Δ : NCtx) (Ξ : Stack) : Prop :=
+  ∀ b Ξ', Ξ = b :: Ξ' → ∃ ū τs, WellModed P.D Δ ū τs b
+
+section Heads
+
+variable {P : Program} {Δ : NCtx} {ū : List Term} {τs : List Ty} {r : List Term} {G : Goal}
+
+/-- A well-moded branch calls a declared predicate at an instance. -/
+theorem WellModed.userCall {p : Ref} {vs : List Term}
+    (hb : WellModed P.D Δ ū τs (r, .call (.user p) vs G)) :
+    (∃ sig, P.D.predSig p.sym = some sig) ∧ InstSubst P.D p.inst := by
+  obtain ⟨_, _, _, hG, _, _⟩ := hb.1
+  cases hG with
+  | call hq _ =>
+    obtain ⟨_, ⟨sig₀, h₁, h₂, _⟩, _, _⟩ := hq
+    exact ⟨⟨sig₀, h₁⟩, h₂⟩
+
+/-- The sub-search of a negated call has a well-moded root. -/
+theorem WellModed.negRoot {q : PredSym} {vs : List Term}
+    (hb : WellModed P.D Δ ū τs (r, .neg q vs G)) (hv : Term.varsL vs = []) : RootOk P Δ q vs := by
+  obtain ⟨_, _, _, hG, _, _⟩ := hb.1
+  cases hG with
+  | neg hq _ _ =>
+    obtain ⟨sig, _, _, _, h⟩ := StreamLog.negRoot hq hv
+    exact ⟨_, h⟩
+
+/-- Well-moded roots stay so under renaming. -/
+theorem RootOk.ren {q : PredSym} {vs : List Term} (h : RootOk P Δ q vs) (ρ : Ren) :
+    RootOk P Δ q (vs.map (Term.ren ρ Ren.id)) := by
+  obtain ⟨τs, ⟨O, Γ, hU, hG, hT, hO⟩, hσ⟩ := h
+  clear hσ
+  have hΔ : Δ.ren Ren.id = Δ := rfl
+  have hG' := hG.ren ρ Ren.id
+  rw [hΔ] at hG'
+  refine ⟨τs, ⟨O.ren ρ, Γ.ren ρ, ?_, by simpa [rootBranch, Goal.ren] using hG', ?_, ?_⟩,
+    Subst.empty, (Term.substL_empty _).symm⟩
+  · intro x τ m hx
+    exact hU (ρ.g x) τ m hx
+  · show TyL P.D Δ (Γ.ren ρ) (vs.map (Term.ren ρ Ren.id)) τs
+    have hT' : TyL P.D Δ Γ vs τs := hT
+    clear hT hG hG' hO
+    induction hT' with
+    | nil => exact .nil
+    | cons h _ ih =>
+      have := h.ren ρ Ren.id
+      rw [hΔ] at this
+      exact .cons this ih
+  · intro x hx
+    have hx' : x ∈ Term.varsL (vs.map (Term.ren ρ Ren.id)) := hx
+    rw [← Term.renL_eq_map, Term.varsL_renL] at hx'
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx'
+    show O (ρ.g (ρ.f y))
+    rw [ρ.gf]
+    exact hO y hy
+
+/-- The sub-search of an aggregate, at its canonical atom, has a well-moded root. -/
+theorem WellModed.aggRoot {k : AggKind} {d : Term} {zs : List (Var × Ty)} {p : PredSym}
+    {vs : List Term} (hb : WellModed P.D Δ ū τs (r, .agg k d zs p vs G))
+    (hz : ∀ x, x ∈ Term.varsL vs → x ∈ zs.map Prod.fst) :
+    RootOk P Δ p (canonAtom (zs.map Prod.fst) vs) := by
+  obtain ⟨_, _, _, hG, _, _⟩ := hb.1
+  cases hG with
+  | agg hfr hnd hq _ htg _ _ _ =>
+    obtain ⟨sig, _, _, _, h, _⟩ := StreamLog.aggRoot hq hnd hfr htg hz
+    obtain ⟨π, hπ⟩ := canon_ren hnd
+    rw [canonAtom_eq_ren hz hπ]
+    exact RootOk.ren ⟨_, h⟩ π.inv
+
+end Heads
 
 section
 
 variable {P : Program} {cls : Sym → List (List Var × Goal)}
   {neg : PredSym → List Term → Option NegOutcome}
-  {col : PredSym → List Term → Nat → Option AggOutcome}
+  {col : PredSym → List Term → Nat → Option AggOutcome} {Δ : NCtx}
 
 /-- **The step that `next` takes is one of the rules.** -/
 theorem next_sound (hv : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
-    (hk : Knows P neg col) {Ξ Ξ' : Stack} (hh : HeadOk P Ξ) (h : next P cls neg col Ξ = .step Ξ') :
+    (hk : Knows P Δ neg col) {Ξ Ξ' : Stack} (hh : HeadOk P Δ Ξ) (h : next P cls neg col Ξ = .step Ξ') :
     SStep P Ξ Ξ' := by
   cases Ξ with
   | nil => simp [next] at h
   | cons b Ξ =>
+    obtain ⟨ū₀, τs₀, hb⟩ := hh b Ξ rfl
     obtain ⟨r, G⟩ := b
     cases G with
     | nil => simp [next] at h
@@ -180,7 +251,7 @@ theorem next_sound (hv : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cl
       | user p =>
         simp only [next] at h
         cases h
-        obtain ⟨hs, hi⟩ := hh r p ū G Ξ rfl
+        obtain ⟨hs, hi⟩ := hb.userCall
         refine .call ((hv p _).mpr ⟨hs, hi, variantList_of _ _ _⟩) ?_
         intro c hc z hz
         obtain ⟨c₀, _, rfl⟩ := List.mem_map.mp hc
@@ -200,9 +271,9 @@ theorem next_sound (hv : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cl
       split at h
       · rename_i hg
         split at h
-        · rename_i ho; cases h; exact .notYes hg (hk.neg _ _ _ ho)
-        · rename_i ho; cases h; exact .notNo hg (hk.neg _ _ _ ho)
-        · rename_i ho; cases h; exact .notDiv hg (hk.neg _ _ _ ho)
+        · rename_i ho; cases h; exact .notYes hg (hk.neg _ _ _ (hb.negRoot hg) ho)
+        · rename_i ho; cases h; exact .notNo hg (hk.neg _ _ _ (hb.negRoot hg) ho)
+        · rename_i ho; cases h; exact .notDiv hg (hk.neg _ _ _ (hb.negRoot hg) ho)
         · cases h
       · cases h
     | agg k d zs p ū G =>
@@ -218,17 +289,17 @@ theorem next_sound (hv : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cl
             split at h
             · rename_i hv₀
               cases h
-              exact .aggVal hg' (hk.col _ _ _ _ ho) hw hv₀
+              exact .aggVal hg' (hk.col _ _ _ _ (hb.aggRoot hg') ho) hw hv₀
             · cases h
           · rename_i hw
             cases h
-            exact .aggNone hg' (hk.col _ _ _ _ ho) hw
-        · rename_i ho; cases h; exact .aggDiv hg' (hk.col _ _ _ _ ho)
+            exact .aggNone hg' (hk.col _ _ _ _ (hb.aggRoot hg') ho) hw
+        · rename_i ho; cases h; exact .aggDiv hg' (hk.col _ _ _ _ (hb.aggRoot hg') ho)
         · cases h
       · cases h
 
 /-- **Where `next` is stuck, no rule applies.** -/
-theorem next_stuck (hk : Knows P neg col) {Ξ : Stack} (h : next P cls neg col Ξ = .stuck) :
+theorem next_stuck (hk : Knows P Δ neg col) {Ξ : Stack} (hh : HeadOk P Δ Ξ) (h : next P cls neg col Ξ = .stuck) :
     ¬ ∃ Ξ', SStep P Ξ Ξ' := by
   rintro ⟨Ξ', hs⟩
   cases hs with
@@ -246,7 +317,8 @@ theorem next_stuck (hk : Knows P neg col) {Ξ : Stack} (h : next P cls neg col �
     split at h
     · split at h
       · rename_i S' ho'
-        rw [hk.col _ _ _ _ ho'] at ho
+        obtain ⟨_, _, hb⟩ := hh _ _ rfl
+        rw [hk.col _ _ _ _ (hb.aggRoot hg) ho'] at ho
         cases ho
         rw [ha] at h
         simp [hv₀] at h
@@ -259,7 +331,8 @@ theorem next_stuck (hk : Knows P neg col) {Ξ : Stack} (h : next P cls neg col �
     split at h
     · split at h
       · rename_i S' ho'
-        rw [hk.col _ _ _ _ ho'] at ho
+        obtain ⟨_, _, hb⟩ := hh _ _ rfl
+        rw [hk.col _ _ _ _ (hb.aggRoot hg) ho'] at ho
         cases ho
         rw [ha] at h
         cases h
@@ -272,37 +345,28 @@ theorem next_stuck (hk : Knows P neg col) {Ξ : Stack} (h : next P cls neg col �
     split at h
     · split at h
       · rename_i S' ho'
-        rw [hk.col _ _ _ _ ho'] at ho
+        obtain ⟨_, _, hb⟩ := hh _ _ rfl
+        rw [hk.col _ _ _ _ (hb.aggRoot hg) ho'] at ho
         cases ho
       · cases h
       · cases h
     · rename_i hn
       exact hn (by simpa [List.all_eq_true] using hg)
 
-/-- A well-moded branch calls a declared predicate at an instance. -/
-theorem headOk_of_wellModed {Δ : NCtx} {ū : List Term} {τs : List Ty} {b : Branch} {Ξ : Stack}
-    (hb : WellModed P.D Δ ū τs b) : HeadOk P (b :: Ξ) := by
-  intro r p ū' G Ξ' e
-  cases e
-  obtain ⟨_, _, _, hG, _, _⟩ := hb.1
-  cases hG with
-  | call hq _ =>
-    obtain ⟨_, ⟨sig₀, h₁, h₂, _⟩, _, _⟩ := hq
-    exact ⟨⟨sig₀, h₁⟩, h₂⟩
-
 /-- **At a well-moded branch that is no answer, `next` takes a step**, unless it does not know the outcome of a
 traversal of a level below. -/
 theorem next_progress (hv : ∀ p cs, P.predVariants p cs ↔ clauseVariants P.D cls p cs)
-    (hA : P.AggTyped) (hk : Knows P neg col) {Δ : NCtx} {ū : List Term} {τs : List Ty} {b : Branch}
+    (hA : P.AggTyped) (hk : Knows P Δ neg col) {ū : List Term} {τs : List Ty} {b : Branch}
     (Ξ : Stack) (hb : WellModed P.D Δ ū τs b) (hna : b.2 ≠ .nil) :
     (∃ Ξ', next P cls neg col (b :: Ξ) = .step Ξ' ∧ SStep P (b :: Ξ) Ξ') ∨
       next P cls neg col (b :: Ξ) = .unknown := by
+  have hh : HeadOk P Δ (b :: Ξ) := fun _ _ e => by cases e; exact ⟨_, _, hb⟩
   cases h : next P cls neg col (b :: Ξ) with
-  | step Ξ' => exact .inl ⟨Ξ', rfl, next_sound hv hk (headOk_of_wellModed hb) h⟩
+  | step Ξ' => exact .inl ⟨Ξ', rfl, next_sound hv hk hh h⟩
   | unknown => exact .inr rfl
   | stuck =>
     exact absurd (lemma5_b_progress mguExists (variantsExist_of_clauses hv) hA Ξ hb hna)
-      (next_stuck hk h)
+      (next_stuck hk hh h)
   | empty =>
     obtain ⟨r, G⟩ := b
     cases G with

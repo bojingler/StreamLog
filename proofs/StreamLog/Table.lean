@@ -717,21 +717,193 @@ theorem rows_typed (hL : D.HasList) : ∀ e, e ∈ rows rank → e.2.Typed D := 
       exact .cons (listTerm_typed hL h₁.2 Δ ws
         (fun v hv => h₁.1 v (((setOf_iff.mp hw).2 v).mp hv))) .nil)
 
+/-! ### Values give values -/
+
+theorem varsL_nil_iff {ts : List Term} : Term.varsL ts = [] ↔ ∀ t, t ∈ ts → t.vars = [] := by
+  constructor
+  · intro h t ht
+    refine List.eq_nil_iff_forall_not_mem.mpr (fun x hx => ?_)
+    have : x ∈ Term.varsL ts := Term.mem_varsL.mpr ⟨t, ht, hx⟩
+    rw [h] at this
+    cases this
+  · intro h
+    refine List.eq_nil_iff_forall_not_mem.mpr (fun x hx => ?_)
+    obtain ⟨t, ht, hx⟩ := Term.mem_varsL.mp hx
+    rw [h t ht] at hx
+    cases hx
+
+theorem ratTerm_vars (q : Rat) : (ratTerm q).vars = [] := by
+  unfold ratTerm
+  split <;> rfl
+
+theorem listTerm_vars : ∀ {vs : List Term}, (∀ v, v ∈ vs → v.vars = []) → (listTerm vs).vars = []
+  | [], _ => rfl
+  | v :: vs, h => by
+    show Term.varsL [v, listTerm vs] = []
+    exact varsL_nil_iff.mpr (fun t ht => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
+      rcases ht with rfl | rfl
+      · exact h t List.mem_cons_self
+      · exact listTerm_vars (fun w hw => h w (List.mem_cons_of_mem _ hw)))
+
+/-- **Where the inputs have no variable, the result has none.** -/
+theorem rows_ground : ∀ e, e ∈ rows rank → ∀ a w, e.2.out a = some w →
+    Term.varsL (e.2.give a) = [] → Term.varsL w = [] := by
+  intro e he
+  have hone : ∀ {t : Term} {w : List Term}, t.vars = [] → one t = some w → Term.varsL w = [] := by
+    intro t w ht h
+    cases h
+    exact varsL_nil_iff.mpr (fun u hu => by rw [List.mem_singleton.mp hu]; exact ht)
+  have hmap : ∀ {α : Type} {o : Option α} {f : α → Term} {w : List Term}, (∀ a, o = some a → (f a).vars = []) →
+      o.map (fun a => [f a]) = some w → Term.varsL w = [] := by
+    intro α o f w ht h
+    obtain ⟨a, ha, rfl⟩ := of_map h
+    exact varsL_nil_iff.mpr (fun u hu => by rw [List.mem_singleton.mp hu]; exact ht a ha)
+  have htest : ∀ {c : Prop} [Decidable c] {w : List Term}, test c = some w → Term.varsL w = [] := by
+    intro c _ w h
+    unfold test at h
+    split at h <;> cases h
+    rfl
+  have hset : ∀ {l ws : List Term}, setOf rank l = some ws → (∀ v, v ∈ l → v.vars = []) →
+      ∀ v, v ∈ ws → v.vars = [] := fun h hl v hv => hl v (((setOf_iff.mp h).2 v).mp hv)
+  have hel : ∀ {vs : List Term}, (Term.setv vs).vars = [] → ∀ v, v ∈ vs → v.vars = [] :=
+    fun h => varsL_nil_iff.mp h
+  simp only [rows, List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl <;> intro a w h hg <;> have hg' := varsL_nil_iff.mp hg <;>
+    first
+    | exact hone rfl h
+    | exact hone (ratTerm_vars _) h
+    | exact htest h
+    | exact hmap (fun _ _ => rfl) h
+    | exact hmap (fun _ _ => ratTerm_vars _) h
+    | skip
+  · refine hmap (f := Term.setv) (fun ws hw => varsL_nil_iff.mpr (hset hw (fun v hv => ?_))) h
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact hg' _ List.mem_cons_self
+    · exact hel (hg' (.setv a.2) (List.mem_cons_of_mem _ List.mem_cons_self)) v hv
+  · refine hmap (f := Term.setv) (fun ws hw => varsL_nil_iff.mpr (hset hw (fun v hv => ?_))) h
+    rcases List.mem_append.mp hv with hv | hv
+    · exact hel (hg' (.setv a.1) List.mem_cons_self) v hv
+    · exact hel (hg' (.setv a.2) (List.mem_cons_of_mem _ List.mem_cons_self)) v hv
+  · exact hmap (f := Term.setv) (fun ws hw => varsL_nil_iff.mpr (hset hw (fun v hv =>
+      hel (hg' (.setv a.1) List.mem_cons_self) v (List.mem_filter.mp hv).1))) h
+  · exact hmap (f := Term.setv) (fun ws hw => varsL_nil_iff.mpr (hset hw (fun v hv =>
+      hel (hg' (.setv a.1) List.mem_cons_self) v (List.mem_filter.mp hv).1))) h
+  · refine hmap (fun v hv => ?_) h
+    obtain ⟨ws, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
+    exact hset hw (hel (hg' (.setv a) List.mem_cons_self)) v (List.mem_of_head? hv)
+  · refine hmap (fun v hv => ?_) h
+    obtain ⟨ws, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
+    exact hset hw (hel (hg' (.setv a) List.mem_cons_self)) v (List.mem_of_getLast? hv)
+  · exact hmap (fun ws hw => listTerm_vars (hset hw (hel (hg' (.setv a) List.mem_cons_self)))) h
+
 /-! ### The table of a program -/
 
 /-- The schema of a built-in. -/
 def tableSig (b : Sym) : Option Schema :=
   if b = "member" then some memberSchema else ((rows rank).lookup b).map Row.schema
 
-/-- `⟦b⟧`. -/
+/-- `⟦b⟧`: tuples of values, so without variables. -/
 def tableInterp (b : Sym) (tup : List Term) : Prop :=
-  if b = "member" then memberInterp tup
-  else match (rows rank).lookup b with | some r => r.meaning tup | none => False
+  Term.varsL tup = [] ∧
+    if b = "member" then memberInterp tup
+    else match (rows rank).lookup b with | some r => r.meaning tup | none => False
 
 /-- `C_b(v̄)`, computed. -/
 def tableRun (b : Sym) (vin : List Term) : List (List Term) :=
-  if b = "member" then memberCompletions vin
-  else match (rows rank).lookup b with | some r => r.run vin | none => []
+  if Term.varsL vin = [] then
+    if b = "member" then memberCompletions vin
+    else match (rows rank).lookup b with | some r => r.run vin | none => []
+  else []
+
+/-- The conditions survive the restriction to values, if values give values. -/
+theorem BuiltinOk.onValues {P Q : Program} {b : Sym} {sch : Schema} (h : BuiltinOk P b sch)
+    (hD : Q.D = P.D) (hlt : Q.lt = P.lt)
+    (hi : ∀ tup, Q.interp b tup ↔ Term.varsL tup = [] ∧ P.interp b tup)
+    (hc : ∀ vin, Q.completions b vin = if Term.varsL vin = [] then P.completions b vin else [])
+    (hg : ∀ vin wout, Term.varsL vin = [] → wout ∈ P.completions b vin → Term.varsL wout = [])
+    (hw : ∀ tup : List Term, tup.length = sch.length → Term.varsL (pick .inp sch.modes tup) = [] →
+      Term.varsL (pick .out sch.modes tup) = [] → Term.varsL tup = [])
+    (hw' : ∀ tup : List Term, Term.varsL tup = [] → Term.varsL (pick .inp sch.modes tup) = []) :
+    BuiltinOk Q b sch where
+  nameFree := by rw [hD]; exact h.nameFree
+  complete := by
+    intro vin wout
+    rw [hc]
+    constructor
+    · intro hm
+      split at hm
+      · rename_i hv
+        obtain ⟨tup, h₁, h₂, h₃, h₄⟩ := (h.complete vin wout).mp hm
+        refine ⟨tup, (hi tup).mpr ⟨hw tup h₂ (by rw [h₃]; exact hv) (by rw [h₄]; exact hg vin wout hv hm), h₁⟩,
+          h₂, h₃, h₄⟩
+      · cases hm
+    · rintro ⟨tup, h₁, h₂, h₃, h₄⟩
+      obtain ⟨h₀, h₁⟩ := (hi tup).mp h₁
+      have hv : Term.varsL vin = [] := by rw [← h₃]; exact hw' tup h₀
+      rw [ite_eq_left hv]
+      exact (h.complete vin wout).mpr ⟨tup, h₁, h₂, h₃, h₄⟩
+  sorted := by
+    intro vin hv
+    rw [hc, hlt]
+    split
+    · refine h.sorted vin (fun v hv' => ?_)
+      have hval := hv v hv'
+      clear hv hv'
+      induction hval with
+      | const => exact .const
+      | name => exact .name
+      | con _ ih => exact .con ih
+      | setv hs _ ih => exact .setv (by unfold Program.canonical at hs ⊢; rwa [hlt] at hs) ih
+    · exact List.Pairwise.nil
+  typed := by
+    rw [hD]
+    intro sig hsig Δ vin wout hv hm
+    rw [hc] at hm
+    split at hm
+    · exact h.typed sig hsig Δ vin wout hv hm
+    · cases hm
+
+theorem pick_vars {m : IO} : ∀ {ms : List IO} {tup : List Term}, Term.varsL tup = [] →
+    Term.varsL (pick m ms tup) = []
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | m' :: ms, t :: tup, h => by
+    have h' := varsL_nil_iff.mp h
+    have ih := pick_vars (m := m) (ms := ms) (varsL_nil_iff.mpr (fun u hu => h' u (List.mem_cons_of_mem _ hu)))
+    unfold pick
+    split
+    · exact varsL_nil_iff.mpr (fun u hu => by
+        rcases List.mem_cons.mp hu with rfl | hu
+        · exact h' _ List.mem_cons_self
+        · exact varsL_nil_iff.mp ih u hu)
+    · exact ih
+
+theorem vars_of_picks : ∀ {ms : List IO} {tup : List Term}, tup.length = ms.length →
+    Term.varsL (pick .inp ms tup) = [] → Term.varsL (pick .out ms tup) = [] → Term.varsL tup = []
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, h, _, _ => by cases h
+  | _ :: _, [], h, _, _ => by cases h
+  | m :: ms, t :: tup, hl, h₁, h₂ => by
+    have hl' : tup.length = ms.length := by simpa using hl
+    have key : t.vars = [] ∧ Term.varsL tup = [] := by
+      cases m with
+      | inp =>
+        simp only [pick, reduceIte, reduceCtorEq] at h₁ h₂
+        have h₁' := varsL_nil_iff.mp h₁
+        exact ⟨h₁' t List.mem_cons_self,
+          vars_of_picks hl' (varsL_nil_iff.mpr (fun u hu => h₁' u (List.mem_cons_of_mem _ hu))) h₂⟩
+      | out =>
+        simp only [pick, reduceIte, reduceCtorEq] at h₁ h₂
+        have h₂' := varsL_nil_iff.mp h₂
+        exact ⟨h₂' t List.mem_cons_self,
+          vars_of_picks hl' h₁ (varsL_nil_iff.mpr (fun u hu => h₂' u (List.mem_cons_of_mem _ hu)))⟩
+    exact varsL_nil_iff.mpr (fun u hu => by
+      rcases List.mem_cons.mp hu with rfl | hu
+      · exact key.1
+      · exact varsL_nil_iff.mp key.2 u hu)
 
 /-- The built-ins of the program are those of §1.8, and its order is that of §1.2. -/
 structure Program.Standard (P : Program) (rank : Sym → Nat) : Prop where
@@ -756,20 +928,40 @@ theorem lookup_mem {α : Type _} {b : Sym} {r : α} : ∀ {l : List (Sym × α)}
 /-- **The table of §1.8 satisfies (B1) to (B4)**, all of its rows, in every program that has it. -/
 theorem table_ok {P : Program} (h : P.Standard rank) : BuiltinsOk P := by
   intro b sch hb
-  have hi : P.interp b = tableInterp rank b := funext fun tup => propext (h.interp b tup)
-  have hc : P.completions b = tableRun rank b := funext fun vin => h.completions b vin
   rw [h.sig b] at hb
   unfold tableSig at hb
   by_cases hm : b = "member"
   · rw [ite_eq_left hm] at hb
     cases hb
-    exact member_ok (by rw [hi]; funext tup; simp [tableInterp, hm])
-      (by rw [hc]; funext vin; simp [tableRun, hm])
+    refine BuiltinOk.onValues (P := { P with interp := fun _ => memberInterp, completions := fun _ => memberCompletions })
+      (member_ok rfl rfl) rfl rfl (fun tup => by rw [h.interp]; simp [tableInterp, hm])
+      (fun vin => by rw [h.completions]; simp [tableRun, hm]) ?_
+      (fun tup hl => vars_of_picks (by rw [hl]; rfl)) (fun tup => pick_vars)
+    intro vin wout hv hw
+    obtain ⟨v, vs, rfl, hv', rfl⟩ := memberCompletions_mem.mp hw
+    have := varsL_nil_iff.mp (varsL_nil_iff.mp hv (.setv vs) List.mem_cons_self) v hv'
+    exact varsL_nil_iff.mpr (fun u hu => by rw [List.mem_singleton.mp hu]; exact this)
   · rw [ite_eq_right hm] at hb
     obtain ⟨r, hr, rfl⟩ := of_map hb
-    exact r.ok (rows_typed rank h.list _ (lookup_mem hr))
-      (by rw [hi]; funext tup; simp [tableInterp, hm, hr])
-      (by rw [hc]; funext vin; simp [tableRun, hm, hr])
+    refine BuiltinOk.onValues (P := { P with interp := fun _ => r.meaning, completions := fun _ => r.run })
+      (r.ok (rows_typed rank h.list _ (lookup_mem hr)) rfl rfl) rfl rfl
+      (fun tup => by rw [h.interp]; simp [tableInterp, hm, hr])
+      (fun vin => by rw [h.completions]; simp [tableRun, hm, hr]) ?_
+      (fun tup hl => vars_of_picks (by rw [hl]; simp [Schema.modes])) (fun tup => pick_vars)
+    intro vin wout hv hw
+    have hw : wout ∈ r.run vin := hw
+    unfold Row.run at hw
+    split at hw
+    · rename_i a ha
+      have hw' : r.out a = some wout := by simpa using hw
+      exact rows_ground rank _ (lookup_mem hr) a wout hw' (by
+        have := (r.read_iff vin a).mp ha
+        rw [← this]; exact hv)
+    · cases hw
+
+/-- The interpretations hold values only. -/
+theorem Program.Standard.ground {P : Program} (h : P.Standard rank) (b : Sym) (tup : List Term)
+    (ht : P.interp b tup) : Term.varsL tup = [] := ((h.interp b tup).mp ht).1
 
 /-! ### What the computed rows mean, in the words of §1.8
 

@@ -618,8 +618,8 @@ None of this changes the language. In this order:
    one reference machine that is itself only tested. This is to change in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice:
    - *The values.* **Done**: the order `≺`, unification, and the complete table of the built-ins of §1.8 are functions in Lean, with the proof that they are what the specification defines and that the table meets the conditions (B1) to (B4), which had been
      assumed of it as a whole. The Rust code agrees with them in every one of 216,000 random cases ([what runs](proofs/README.md#what-runs)). To come: the unification of the parallel runtime, which is code of its own.
-   - *The search* (§3.4). A function that takes the next step of a traversal, and the proof that it takes this one and no other; on it rests Lemma 6, that there is only one. Negated calls and aggregates
-     by traversals of the levels below. A search may never end, so it gets a number of steps, and says so if they were not enough.
+   - *The search* (§3.4). **Proven**: a function takes the next step of a traversal, and with a limit on its steps it follows a query to its end, negated calls and aggregates by traversals of the levels below. Its answers are those of the specification, in the same order
+     (`search_correct`), and it says so if the steps were not enough. To come: reading programs into Lean from the neutral form, and holding the searches of both Rust machines against it.
    - *A checker of runs.* The parallel runtime can record a run, and `streamlog replay` finds the steps between what was recorded. That search may stay unproven, if it hands over every step, and a small checker in Lean follows them:
      **if it accepts, the run is one that the rules allow**, for every program. Each rule becomes a function that says whether *this* step is right, which is the first half of the next but one. Two places need more: that a run ended in `δ`
      means that *no* step was possible, which is to be checked for every task; and bulk answers, for which the next step is there.
