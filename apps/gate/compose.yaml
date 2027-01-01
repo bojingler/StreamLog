@@ -1,0 +1,20 @@
+# docker compose -f apps/gate/compose.yaml up
+# Only this computer reaches the gate (127.0.0.1). Your own rules and tables lie in ./policy, and a change of them counts after a restart.
+services:
+  gate:
+    build:
+      context: ../..
+      dockerfile: apps/gate/Dockerfile
+    image: streamlog-gate
+    ports: ["127.0.0.1:7070:7070"]
+    volumes:
+      - ./policy:/policy:ro
+      - log:/log
+    environment:
+      GATE_TOKEN: ${GATE_TOKEN:?set it to a long text that nobody can guess, as README.md says}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+volumes:
+  log:

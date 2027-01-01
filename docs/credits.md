@@ -92,3 +92,10 @@ When a set changes by a few elements, what was computed for the one before is co
   [Measuring What a Specification Determines](https://arxiv.org/abs/2608.19475) (2026), for the control without a specification.
 - **The proofs** are written in [Lean 4](https://lean-lang.org/).
 - **The wake protocol** is checked with [loom](https://github.com/tokio-rs/loom), which explores the interleavings of threads.
+
+## Applications
+
+- **Who may do what** (`apps/openfga`): the modeling language, the files and the meaning of both are those of [OpenFGA](https://openfga.dev/docs), which follows
+  R. Pang and others, [Zanzibar: Google's Consistent, Global Authorization System](https://www.usenix.org/conference/atc19/presentation/pang) (USENIX ATC 2019). The reader and the rules are written after
+  OpenFGA's documents and its published grammar. The questions between programs are those of the
+  [Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) of the OpenID Foundation (AuthZEN).

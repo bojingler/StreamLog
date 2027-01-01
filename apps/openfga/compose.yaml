@@ -1,0 +1,18 @@
+# docker compose -f apps/openfga/compose.yaml up
+# Only this computer reaches the service (127.0.0.1). Your own store lies in ./example, or in the folder that you name here; a change of it counts after a restart.
+services:
+  fga:
+    build:
+      context: ../..
+      dockerfile: apps/openfga/Dockerfile
+    image: streamlog-fga
+    command: ["serve", "/store/files.fga.yaml", "--listen", "0.0.0.0:7071"]
+    ports: ["127.0.0.1:7071:7071"]
+    volumes:
+      - ./example:/store:ro
+    environment:
+      FGA_TOKEN: ${FGA_TOKEN:?set it to a long text that nobody can guess, as README.md says}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

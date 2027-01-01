@@ -1,0 +1,101 @@
+# Files of a small company: who may read and change what, and what its agents may do. The tests at the end are run by
+#   streamlog-fga test apps/openfga/example/files.fga.yaml
+name: Files
+model: |
+  model
+    schema 1.1
+
+  type user
+
+  # The assistants of the company, by their kind.
+  type agent
+
+  type group
+    relations
+      define member: [user, group#member]
+
+  type folder
+    relations
+      define parent: [folder]
+      define owner: [user]
+      define viewer: [user, group#member] or owner or viewer from parent
+
+  type document
+    relations
+      define parent: [folder]
+      define blocked: [user, group#member]
+      define editor: [user, group#member]
+      # Whoever is blocked may not read, whatever else gives it to them.
+      define viewer: ([user, user:*, group#member] or editor or viewer from parent) but not blocked
+      define signer: [user]
+      # Two things are needed here.
+      define can_sign: signer and viewer
+
+  # A place as the gate for agents names it, and what may be done there.
+  type place
+    relations
+      define reads: [agent, agent:*]
+      define writes: [agent]
+
+tuples:
+  - { user: "user:anne", relation: member, object: "group:board" }
+  - { user: "group:board#member", relation: member, object: "group:staff" }
+  - { user: "user:bob", relation: member, object: "group:staff" }
+  - { user: "user:carl", relation: member, object: "group:guests" }
+  - { user: "group:staff#member", relation: viewer, object: "folder:company" }
+  - { user: "folder:company", relation: parent, object: "folder:plans" }
+  - { user: "user:dora", relation: owner, object: "folder:plans" }
+  - { user: "folder:plans", relation: parent, object: "document:budget" }
+  - { user: "user:bob", relation: blocked, object: "document:budget" }
+  - { user: "user:bob", relation: signer, object: "document:budget" }
+  - { user: "user:dora", relation: signer, object: "document:budget" }
+  - { user: "user:*", relation: viewer, object: "document:menu" }
+  - { user: "agent:*", relation: reads, object: "place:/work/a" }
+  - { user: "agent:main", relation: writes, object: "place:/work/a" }
+
+tests:
+  - name: who may read the budget
+    check:
+      - users: ["user:anne", "user:dora"]
+        object: document:budget
+        assertions:
+          viewer: true
+          editor: false
+      - user: user:bob
+        object: document:budget
+        assertions:
+          viewer: false
+          signer: true
+          can_sign: false
+      - user: user:carl
+        objects:
+          - document:budget
+          - folder:plans
+        assertions:
+          viewer: false
+    list_users:
+      - object: document:budget
+        user_filter:
+          - type: user
+        assertions:
+          viewer:
+            users:
+              - user:anne
+              - user:dora
+  - name: the menu is for everybody, and the guests get a document
+    tuples:
+      - user: group:guests#member
+        relation: editor
+        object: document:welcome
+    check:
+      - user: user:somebody
+        object: document:menu
+        assertions:
+          viewer: true
+    list_objects:
+      - user: user:carl
+        type: document
+        assertions:
+          viewer: ["document:menu", "document:welcome"]
+          editor:
+            - document:welcome

@@ -1,0 +1,187 @@
+% The gate: may an agent make this call of a tool, after all that the agents of its session have done?
+%
+% It answers with objections only. An empty answer is no permission: then the usual rules of the agent's own program apply.
+% The tables beside this file say what the tools do, what the places hold and which systems are frozen; they are meant to be changed.
+%
+% Here the main agent reads the customers' list, and another one a web page, of which it makes a note. The main agent may write a mail until it has read the note.
+%
+% input: ask?call(1,"main","Read",{pair("file_path","/data/customers.csv")})
+% input: ask?call(2,"searcher","WebFetch",{pair("url","https://example.net/offer")})
+% input: ask?call(3,"searcher","Write",{pair("file_path","/work/note.md")})
+% input: ask?call(4,"main","mail",{pair("to","partner@example.net")})
+% input: ask?call(5,"main","Read",{pair("file_path","/work/note.md")})
+% input: ask?call(6,"main","mail",{pair("to","partner@example.net")})
+% input: ask?call(7,"main","Bash",{pair("command","make report")})
+% input: ask?call(8,"main","Edit",{pair("file_path","/work/db/schema.sql")})
+% events: ask?call(1,"main","Read",{pair("file_path","/data/customers.csv")}) answer!verdict(1,{}) ask?call(2,"searcher","WebFetch",{pair("url","https://example.net/offer")}) answer!verdict(2,{}) ask?call(3,"searcher","Write",{pair("file_path","/work/note.md")}) answer!verdict(3,{}) ask?call(4,"main","mail",{pair("to","partner@example.net")}) answer!verdict(4,{}) ask?call(5,"main","Read",{pair("file_path","/work/note.md")}) answer!verdict(5,{}) ask?call(6,"main","mail",{pair("to","partner@example.net")}) answer!verdict(6,{refuse(leak,{pair("foreign","https://example.net/offer"),pair("private","/data/customers.csv")})}) ask?call(7,"main","Bash",{pair("command","make report")}) answer!verdict(7,{confirm(leak,{pair("foreign","https://example.net/offer"),pair("private","/data/customers.csv")})}) ask?call(8,"main","Edit",{pair("file_path","/work/db/schema.sql")}) answer!verdict(8,{refuse(freeze,{pair("database","billing")})})
+
+:- include(textkit).
+
+:- data act = reads | searches | writes | visits | sends | may_send | runs | tells | hears | nothing.
+:- table tool(-string, -act, -string) from "tools.tsv".
+:- table brings(-string, -string) from "brings.tsv".
+:- table place(-string, -string) from "places.tsv".
+:- table part(-string, -string) from "parts.tsv".
+:- table needs(-string, -string) from "needs.tsv".
+:- table frozen(-string) from "frozen.tsv".
+
+% A call has a number that grows, the agent, the tool, and the fields of the tool's input as texts; the field ":cwd" is the working directory. Agents also hear of each other
+% without a call: one has said something to the others, or has heard what they know. A gate that starts again is told which calls were made before: these it remembers, and it
+% does not decide on them again. And a session may go on from one that the gate does not know.
+:- data question = call(int, string, string, set(pair(string, string))) | made(int, string, string, set(pair(string, string))) | said(int, string) | heard(int, string) | past(int).
+:- data why = leak | freeze.
+:- data objection = refuse(why, set(pair(string, string))) | confirm(why, set(pair(string, string))).
+:- data answer = verdict(int, set(objection)).
+:- ext ask : ch(question).
+:- ext answer : ch(answer).
+
+% What is remembered of the session. Each fact has the number of its call and the agent.
+:- data fact = takes(int, string, string, string)     % gets content of this kind from this place
+             | fetches(int, string, string)           % reads this place
+             | puts(int, string, string)              % writes this place
+             | leaves(int, string)                    % sends something out
+             | may_leave(int, string)                 % may send something out
+             | acts(int, string)                      % may do everything, one after the other
+             | changes(int, string, string)           % changes this system
+             | spreads(int, string)                   % tells all others something
+             | learns(int, string).                   % may have heard all that the others know: also when it begins
+
+% What a call does, by the tables.
+:- pred does(+string, +set(pair(string, string)), -act, -string).
+does(Tool, In, Act, R) :- tool(Tool, Act, F), member(pair(F, R), In).
+does(Tool, _, Act, "-") :- tool(Tool, Act, "-").
+does(Tool, In, searches, D) :- tool(Tool, searches, F), not given(In, F), member(pair(":cwd", D), In).
+does(Tool, In, reads, R) :- tool(Tool, visits, F), member(pair(F, R), In).
+does(Tool, In, runs, Tool) :- tool(Tool, runs, F), not given(In, F).
+does(Tool, In, may_send, F) :- leads_out(Tool), member(pair(F, _), In), F \== ":cwd", not names(Tool, F).
+does(Tool, In, reads, R) :- not known(Tool), member(pair(F, R), In), F \== ":cwd".
+does(Tool, In, writes, R) :- not known(Tool), member(pair(F, R), In), F \== ":cwd".
+does(Tool, _, runs, Tool) :- not known(Tool).
+:- pred known(-string).
+known(T) :- tool(T, _, _).
+:- pred described(-string).
+described(T) :- brings(T, _).
+:- pred names(-string, -string).
+names(T, F) :- tool(T, _, F).
+:- pred leads_out(-string).
+leads_out(T) :- tool(T, sends, _).
+leads_out(T) :- tool(T, may_send, _).
+:- pred given(+set(pair(string, string)), +string).
+given(In, F) :- member(pair(F, _), In).
+
+:- pred fits(+string, +string).
+fits(P, R) :- textkit::starts_with(P, "*"), string::length(P, N), string::slice(P, 1, N - 1, T), textkit::contains(R, T).
+fits(P, R) :- not textkit::starts_with(P, "*"), textkit::starts_with(R, P).
+% What a place holds: content of one of the two kinds.
+:- pred holds(+string, -string).
+holds(R, "private") :- place(P, "private"), fits(P, R).
+holds(R, "foreign") :- place(P, "foreign"), fits(P, R), not trusted(R).
+:- pred trusted(+string).
+trusted(R) :- place(P, "trusted"), not textkit::starts_with(P, "@"), fits(P, R).
+% A recipient of ours: a name of plain signs, and behind it a domain of ours with its "@". Whatever else stands there may be a second recipient.
+:- pred ours(+string).
+ours(R) :- place(P, "trusted"), textkit::starts_with(P, "@"), textkit::ends_with(R, P), string::length(R, N), string::length(P, M), string::slice(R, 0, N - M, A),
+    textkit::codes(A, Cs), Cs = cons(_, _), not odd(Cs).
+ours(R) :- textkit::starts_with(R, "https://"), trusted(R).
+:- pred odd(+list(int)).
+odd(cons(C, _)) :- not plain(C).
+odd(cons(_, Cs)) :- odd(Cs).
+:- pred plain(+int).
+plain(C) :- C >= 97, C =< 122.
+plain(C) :- C >= 65, C =< 90.
+plain(C) :- C >= 48, C =< 57.
+plain(45). plain(46). plain(43). plain(95).          % - . + _
+% What lies in a directory, or is it.
+:- pred below(+string, +string).
+below(D, D).
+below(D, W) :- textkit::starts_with(W, D), D \== W, string::length(D, N), string::slice(D, N - 1, 1, L), stroke(L).
+below(D, W) :- textkit::starts_with(W, D), D \== W, string::length(D, N), string::slice(W, N, 1, L), stroke(L).
+:- pred stroke(-string).
+stroke("/"). stroke("\\").
+:- pred content(-string).
+content("private"). content("foreign").
+
+:- pred fact_of(+set(fact), +int, +string, +string, +set(pair(string, string)), -fact).
+fact_of(_, N, A, T, In, takes(N, A, K, R)) :- does(T, In, reads, R), holds(R, K).
+fact_of(_, N, A, T, In, takes(N, A, K, D)) :- does(T, In, searches, D), holds(D, K).
+fact_of(_, N, A, T, In, takes(N, A, K, P)) :- does(T, In, searches, D), content(K), place(P, K), below(D, P).
+fact_of(_, N, A, T, In, takes(N, A, K, P)) :- does(T, In, searches, _), content(K), place(P, K), textkit::starts_with(P, "*").
+fact_of(_, N, A, T, _, takes(N, A, K, T)) :- brings(T, K).
+fact_of(_, N, A, T, _, takes(N, A, "unknown", T)) :- not known(T), not described(T).
+fact_of(_, N, A, T, In, fetches(N, A, R)) :- does(T, In, reads, R).
+fact_of(H, N, A, T, In, fetches(N, A, W)) :- does(T, In, searches, D), member(puts(_, _, W), H), below(D, W).
+fact_of(_, N, A, T, In, puts(N, A, R)) :- does(T, In, writes, R).
+fact_of(_, N, A, T, In, leaves(N, A)) :- does(T, In, sends, R), not ours(R).
+fact_of(_, N, A, T, In, may_leave(N, A)) :- does(T, In, may_send, _).
+fact_of(_, N, A, T, In, may_leave(N, A)) :- does(T, In, visits, R), not trusted(R).
+fact_of(_, N, A, T, In, acts(N, A)) :- does(T, In, runs, _).
+fact_of(_, N, A, T, In, changes(N, A, S)) :- does(T, In, writes, R), part(P, S), fits(P, R).
+fact_of(_, N, A, T, In, spreads(N, A)) :- does(T, In, tells, _).
+fact_of(_, N, A, T, In, learns(N, A)) :- does(T, In, hears, _).
+fact_of(_, N, A, T, In, learns(N, A)) :- does(T, In, reads, R), place(P, "agents"), fits(P, R).
+% An agent that was not there before has been told its task, before this call, by one that was: it is taken to know all that is known by then.
+fact_of(H, N, A, _, _, learns(M, A)) :- not there(H, A), M = N - 1.
+:- pred there(+set(fact), +string).
+there(H, A) :- member(learns(_, A), H).
+
+% Who has had content of a kind, and since which call: read, or from what somebody has written or told who had it by then.
+:- pred has(+set(fact), -string, -string, -int).
+has(H, K, A, T) :- member(takes(T, A, K, _), H).
+has(H, K, A, T) :- member(fetches(T, A, R), H), member(puts(T1, B, R), H), T1 < T, has(H, K, B, T0), T0 =< T1.
+has(H, K, B, T) :- member(learns(T, B), H), has(H, K, _, T0), T0 =< T.
+has(H, K, B, T) :- member(spreads(T, A), H), member(learns(_, B), H), has(H, K, A, T0), T0 =< T.
+% The same with the place where it came from.
+:- pred comes(+set(fact), -string, -string, -int, -string).
+comes(H, K, A, T, P) :- member(takes(T, A, K, P), H).
+comes(H, K, A, T, P) :- member(fetches(T, A, R), H), member(puts(T1, B, R), H), T1 < T, comes(H, K, B, T0, P), T0 =< T1.
+comes(H, K, B, T, P) :- member(learns(T, B), H), comes(H, K, _, T0, P), T0 =< T.
+comes(H, K, B, T, P) :- member(spreads(T, A), H), member(learns(_, B), H), comes(H, K, A, T0, P), T0 =< T.
+
+% A call that sends something out, by an agent that has had foreign and private content before. What the call itself brings cannot have had a part in what it sends; but a command
+% that may do everything may also do one after the other. What a tool brings that the tables do not name may be either, so it stands in for what is missing, and a person is asked.
+:- pred gets_out(+set(fact), -int).
+gets_out(H, N) :- member(leaves(N, A), H), has(H, "foreign", A, T1), T1 < N, has(H, "private", A, T2), T2 < N.
+:- pred could_get_out(+set(fact), -int).
+could_get_out(H, N) :- member(leaves(N, A), H), has(H, K1, A, T1), T1 < N, has(H, K2, A, T2), T2 < N, K1 \== K2.
+could_get_out(H, N) :- member(may_leave(N, A), H), has(H, K1, A, T1), T1 < N, has(H, K2, A, T2), T2 < N, K1 \== K2.
+could_get_out(H, N) :- member(acts(N, A), H), has(H, K1, A, T1), T1 =< N, has(H, K2, A, T2), T2 =< N, K1 \== K2.
+:- pred source(+set(fact), -int, -string, -string).
+source(H, N, K, P) :- member(leaves(N, A), H), comes(H, K, A, T, P), T < N.
+source(H, N, K, P) :- member(may_leave(N, A), H), comes(H, K, A, T, P), T < N.
+source(H, N, K, P) :- member(acts(N, A), H), comes(H, K, A, T, P), T =< N.
+
+% A change that reaches a frozen system.
+:- pred reaches(-string, -string).
+reaches(S, T) :- needs(T, S).
+reaches(S, T) :- needs(U, S), reaches(U, T).
+:- pred touches(+set(fact), -int, -string, -string).
+touches(H, N, S, S) :- member(changes(N, _, S), H), frozen(S).
+touches(H, N, S, T) :- member(changes(N, _, S), H), reaches(S, T), frozen(T).
+
+:- proc gate(+set(fact)).
+gate(H) :- ask ? Q, decide(Q, H).
+:- proc decide(+question, +set(fact)).
+decide(said(N, A), H) :- once set::insert(spreads(N, A), H, G), gate(G).
+decide(heard(N, A), H) :- once set::insert(learns(N, A), H, G), gate(G).
+decide(past(N), H) :- once (set::insert(takes(N, "main", "foreign", "an earlier session"), H, F), set::insert(takes(N, "main", "private", "an earlier session"), F, G)), gate(G).
+decide(made(N, A, T, In), H) :- Fs = all(F : fact_of(H, N, A, T, In, F)), once set::union(H, Fs, G), gate(G).
+decide(call(N, A, T, In), H) :-
+    Fs = all(F : fact_of(H, N, A, T, In, F)), once set::union(H, Fs, G),
+    Ls = @gpu all(M : gets_out(G, M)), Ps = @gpu all(M : could_get_out(G, M)), Ts = @gpu all(pair(S, X) : touches(G, N, S, X)),
+    once frozen_by(Ts, Os), leaks(N, G, H, Ls, Ps, Os).
+:- pred frozen_by(+set(pair(string, string)), -set(objection)).
+frozen_by(Ts, {}) :- set::card(Ts, 0).
+frozen_by(Ts, Os) :- set::card(Ts, C), C > 0, set::insert(refuse(freeze, Ts), {}, Os).
+:- proc leaks(+int, +set(fact), +set(fact), +set(int), +set(int), +set(objection)).
+leaks(N, G, H, Ls, Ps, Os) :-
+    if member(N, Ls) then (Ss = @gpu all(pair(K, P) : source(G, N, K, P)), once set::insert(refuse(leak, Ss), Os, Us), tell(N, G, H, Us))
+    else if member(N, Ps) then (Ss = @gpu all(pair(K, P) : source(G, N, K, P)), once set::insert(confirm(leak, Ss), Os, Us), tell(N, G, H, Us))
+    else tell(N, G, H, Os).
+% A call that is refused does not happen, so it is not remembered. One to be confirmed is, since the person may say yes.
+:- proc tell(+int, +set(fact), +set(fact), +set(objection)).
+tell(N, G, H, Os) :- answer ! verdict(N, Os), if refused(Os) then gate(H) else gate(G).
+:- pred refused(+set(objection)).
+refused(Os) :- member(refuse(_, _), Os).
+
+% The agent that the person talks to is there from the beginning.
+main :- gate({learns(0, "main")}).

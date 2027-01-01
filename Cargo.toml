@@ -16,6 +16,9 @@ members = [
     "crates/streamlog",
     "crates/streamlog-web",
     "experiments/lowering",
+    "apps/common",
+    "apps/gate",
+    "apps/openfga",
 ]
 
 [workspace.package]

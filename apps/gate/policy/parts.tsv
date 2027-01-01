@@ -1,0 +1,6 @@
+# Which system a file belongs to: how its name begins ("*" and then a text: that stands anywhere in it), and the system.
+/work/db/	database
+/work/billing/	billing
+/work/web/	website
+*/.claude/settings	the gate
+*/gate/policy/	the gate

@@ -1,0 +1,4 @@
+# Who may do what: the kind of agent ("main" is the one that the person talks to), what it does (reads, writes, sends, runs), and how the name of the place begins.
+# To search is to read, and to visit an address is to read it and to send to it. "*" stands for any. Without a row that fits, the call is refused. This file is read only if the gate
+# is not given another service for it (--authorize).
+*	*	*

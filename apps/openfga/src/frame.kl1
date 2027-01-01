@@ -1,0 +1,78 @@
+% What does not depend on the model but for its tables: which tuples a question needs, and how they are asked for.
+%
+% No tuple is in this program. It asks for those that a question needs, round by round, and decides when nothing more is missing. So a question costs as much as what
+% has to do with it, however many tuples there are.
+
+% What is known about the tuples: a user is named by one; everybody with a relation to an object is; an object is named by a tupleset.
+:- data fact = at(string, string, string)             % relation, object, user
+             | by(string, string, string, string)     % relation, object, and the relation and object of the others
+             | up(string, string, string, string)     % tupleset, object, and the type and name of what it is in
+             | itself(string, string, string)         % who has this relation to this object is the user asked about
+             | one(string, string)                    % a user, and the name for everybody of the same type
+             | sought(string).                        % sets of users are asked for, by this relation
+% What to look up for a relation to an object. From the object: whom the tuples name, what the object is in as far as the relation comes from there, and the relation as a user.
+% From the user: what names those who have the relation, and what is in the object as far as the relation goes on there.
+:- data how = users | above | selves | sets | below.
+:- data place = place(how, string, string).
+:- data aim = may(string) | named(string) | whole.
+% Questions about an object, and questions about a user; the latter with the relation that is asked for. Each has the places where it begins and the facts that are known.
+:- data question = object(aim, set(place), set(fact)) | user(aim, set(string), set(place), set(fact)).
+:- data holding = holding(string, string, string).
+:- ext ask : ch(question), look : ch(set(place)), found : ch(set(fact)), answer : ch(set(holding)).
+
+% From the object: whatever can have a part in the answer and is reached from these places.
+:- pred needs(+set(place), +set(fact), -string, -string).
+needs(Q, _, R, O) :- member(place(_, R, O), Q).
+needs(Q, T, S, O) :- needs(Q, T, R, O), same(R, S).
+needs(Q, T, S, P) :- needs(Q, T, R, O), from(R, Y, K, S), member(up(Y, O, K, P), T).
+needs(Q, T, S, G) :- needs(Q, T, R, O), member(by(R, O, S, G), T).
+:- pred wants(+set(place), +set(fact), -how, -string, -string).
+wants(Q, T, users, R, O) :- needs(Q, T, R, O), brackets(R).
+wants(Q, T, above, R, O) :- needs(Q, T, R, O), from(R, _, _, _).
+wants(Q, T, selves, R, O) :- needs(Q, T, R, O), member(sought(R), T).
+
+% What the user has among that. About anything else the tuples here say too little: a `but not` holds easily where nothing was looked up.
+:- pred has(+set(place), +set(fact), -string, -string, -string).
+has(Q, T, R, O, K) :- needs(Q, T, R, O), holds(T, R, O, K).
+
+% From the user: whatever the user could have, if no `and` and no `but not` were in the way, as far as it matters for the relation asked for.
+:- pred uses(-string, -string).
+uses(R, S) :- same(R, S).
+uses(R, S) :- from(R, _, _, S).
+uses(R, S) :- others(R, S).
+:- pred rests_on(-string, -string).
+rests_on(R, S) :- uses(R, S).
+rests_on(R, U) :- rests_on(R, S), uses(S, U).
+:- pred matters(+set(string), -string).
+matters(G, R) :- member(R, G).
+matters(G, S) :- member(R, G), rests_on(R, S).
+:- pred reaches(+set(string), +set(place), +set(fact), -string, -string).
+reaches(G, Q, _, R, O) :- member(place(_, R, O), Q), matters(G, R).
+reaches(G, Q, T, R, O) :- reaches(G, Q, T, S, O), same(R, S), matters(G, R).
+reaches(G, Q, T, R, O) :- reaches(G, Q, T, S, P), from(R, Y, K, S), member(up(Y, O, K, P), T), matters(G, R).
+reaches(G, Q, T, R, O) :- reaches(G, Q, T, S, H), member(by(R, O, S, H), T), matters(G, R).
+:- pred seeks(+set(string), +set(place), +set(fact), -how, -string, -string).
+seeks(G, Q, T, sets, S, H) :- reaches(G, Q, T, S, H), others(_, S).
+seeks(G, Q, T, below, S, P) :- reaches(G, Q, T, S, P), from(_, _, _, S).
+
+main :- ready(0).
+:- proc ready(+int).
+ready(_) :- ask ? Q, begin(Q).
+:- proc begin(+question).
+begin(object(A, Q, T)) :- backward(A, Q, Q, T, {}).
+begin(user(A, G, Q, T)) :- forward(A, G, Q, T, {}).
+% In each round the search goes on from the places that were new in the last one: whatever else is needed hangs on what was found there.
+:- proc backward(+aim, +set(place), +set(place), +set(fact), +set(place)).
+backward(A, Start, Q, T, Asked) :-
+    S = tabled all(place(H, R, O) : wants(Q, T, H, R, O)), once set::diff(S, Asked, New),
+    if set::card(New, 0) then decide(A, Start, T)
+    else (look ! New, found ? F, once set::union(T, F, U), once set::union(Asked, New, All), backward(A, Start, New, U, All)).
+:- proc forward(+aim, +set(string), +set(place), +set(fact), +set(place)).
+forward(A, G, Q, T, Asked) :-
+    S = tabled all(place(H, R, O) : seeks(G, Q, T, H, R, O)), once set::diff(S, Asked, New),
+    if set::card(New, 0) then decide(A, {}, T)
+    else (look ! New, found ? F, once set::union(T, F, U), once set::union(Asked, New, All), forward(A, G, New, U, All)).
+:- proc decide(+aim, +set(place), +set(fact)).
+decide(may(R), _, T) :- may_be(R, T).
+decide(named(R), _, T) :- is_named(R, T).
+decide(whole, Q, T) :- S = tabled all(holding(R, O, K) : has(Q, T, R, O, K)), answer ! S, ready(0).

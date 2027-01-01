@@ -1,0 +1,21 @@
+[package]
+name = "streamlog-fga"
+description = "Reads authorization models of OpenFGA and their tuples, answers who may do what, and says why"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Of StreamLog only what a program outside of this repository could use as well.
+[dependencies]
+streamlog-apps-common = { path = "../common" }
+streamlog-host.workspace = true
+
+# For one test only: the gate asks this program who may do what.
+[dev-dependencies]
+streamlog-gate = { path = "../gate" }

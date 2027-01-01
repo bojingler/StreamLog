@@ -1,0 +1,8 @@
+# What the build of the container does not need.
+target*
+**/target
+.git
+proofs
+corpus
+public-data
+web

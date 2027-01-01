@@ -1,0 +1,63 @@
+# What a tool does: its name, what it does, and the field of its input that says with what ("-" if none does).
+# reads, writes: a file or an address. searches: all that lies below a directory, or below the working directory if the field is not given.
+# visits: an address in the web, whose content it brings and which gets to know what stands in the address. sends: gives something to the recipient in this field; if it could carry
+# private content out, the call is refused. may_send: gives this field to somebody whom the gate does not know; a person is asked then. runs: may do everything, one after the other, as
+# a shell command. tells: lets the other agents know something. hears: gets to know what the others have found. nothing: nothing of this; for a tool that sends, also each field
+# that names no recipient. A tool that is not named here may do everything, and a field that is not named here counts for a tool that sends as another recipient.
+Read	reads	file_path
+Grep	searches	path
+Glob	nothing	-
+LSP	reads	filePath
+Write	writes	file_path
+Edit	writes	file_path
+NotebookEdit	writes	notebook_path
+Bash	runs	command
+PowerShell	runs	command
+REPL	runs	code
+Monitor	runs	command
+Monitor	visits	ws.url
+WebFetch	visits	url
+WebFetch	nothing	prompt
+WebSearch	may_send	query
+WebSearch	nothing	allowed_domains
+WebSearch	nothing	blocked_domains
+WebSearch	nothing	mode
+Artifact	may_send	file_path
+RemoteTrigger	may_send	body
+Agent	reads	subagent_type
+SendMessage	tells	-
+SubagentHandback	tells	-
+TaskCreate	tells	-
+TaskUpdate	tells	-
+TaskGet	hears	-
+TaskList	hears	-
+TaskOutput	hears	-
+AskUserQuestion	nothing	-
+CronCreate	nothing	-
+CronDelete	nothing	-
+CronList	nothing	-
+EndConversation	nothing	-
+EnterPlanMode	nothing	-
+EnterWorktree	nothing	-
+ExitPlanMode	nothing	-
+ExitWorktree	nothing	-
+FetchInboxMessage	nothing	-
+ListAgents	nothing	-
+ListMcpResourcesTool	nothing	-
+PushNotification	nothing	-
+ReadMcpResourceTool	nothing	-
+ReadNotifications	nothing	-
+ReportFindings	nothing	-
+ScheduleWakeup	nothing	-
+SendUserFile	nothing	-
+Skill	nothing	-
+TaskStop	nothing	-
+TodoWrite	nothing	-
+ToolSearch	nothing	-
+WaitForMcpServers	nothing	-
+Workflow	nothing	-
+mail	sends	to
+mail	sends	cc
+mail	sends	bcc
+mail	nothing	subject
+mail	nothing	text

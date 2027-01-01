@@ -1,0 +1,17 @@
+[package]
+name = "streamlog-gate"
+description = "A gate for the tool calls of AI agents: it objects by rules over what the agents have read, written and may do"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Of StreamLog only what a program outside of this repository could use as well.
+[dependencies]
+streamlog-apps-common = { path = "../common" }
+streamlog-host.workspace = true

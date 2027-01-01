@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "PreToolUse": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7070/hook", "timeout": 10, "onFailure": "block", "headers": {"Authorization": "Bearer $GATE_TOKEN"}, "allowedEnvVars": ["GATE_TOKEN"]}]}],
+    "PreSkillShellCommand": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7070/hook", "timeout": 10, "onFailure": "block", "headers": {"Authorization": "Bearer $GATE_TOKEN"}, "allowedEnvVars": ["GATE_TOKEN"]}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7070/hook", "timeout": 10, "onFailure": "block", "headers": {"Authorization": "Bearer $GATE_TOKEN"}, "allowedEnvVars": ["GATE_TOKEN"]}]}],
+    "SessionStart": [{"hooks": [{"type": "command", "command": "curl --silent --fail --max-time 10 --header \"Content-Type: application/json\" --header \"Authorization: Bearer $GATE_TOKEN\" --data-binary @- http://127.0.0.1:7070/hook"}]}],
+    "SubagentStart": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7070/hook", "timeout": 10, "headers": {"Authorization": "Bearer $GATE_TOKEN"}, "allowedEnvVars": ["GATE_TOKEN"]}]}],
+    "SubagentStop": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7070/hook", "timeout": 10, "headers": {"Authorization": "Bearer $GATE_TOKEN"}, "allowedEnvVars": ["GATE_TOKEN"]}]}],
+    "SessionEnd": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7070/hook", "timeout": 10, "headers": {"Authorization": "Bearer $GATE_TOKEN"}, "allowedEnvVars": ["GATE_TOKEN"]}]}]
+  }
+}

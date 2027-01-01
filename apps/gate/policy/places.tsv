@@ -1,0 +1,13 @@
+# What lies in a place: how its name begins ("*" and then a text: that stands anywhere in it), and what it holds.
+# foreign: others can write there. private: it must not get out. trusted: our own, also if the name begins as a foreign one; end the address of a host with "/".
+# agents: what the agents of this session have found. "@example.org" trusted: a recipient at this domain. A path that begins with "~" is one of a home directory that the gate does not know.
+http	foreign
+ws	foreign
+https://intranet.example/	trusted
+@example.org	trusted
+/data/customers	private
+/home/me/.ssh	private
+~	private
+web-fetch	foreign
+*/tasks/	agents
+*/subagents/	agents
