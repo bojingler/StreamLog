@@ -30,7 +30,8 @@ several possible outcomes may show another one each time; `streamlog ref explore
   the same. So extensions of the language wait until after `1.0.0`. Ideas for them are welcome now.
 - **The specification** is its author's text, and open for corrections again since 2027-01-01. A place where it is wrong or can be read in two
   ways is worth an issue: it is recorded in [`spec/ERRATA.md`](spec/ERRATA.md). You need not know the program to find one, and it is better not to:
-  three readers who had only the text found [the last one](experiments/lowering/RESULTS.md).
+  readers who had only the text found the last three ([one](experiments/lowering/RESULTS.md), [two](experiments/outside-check/TRIAL.md)). If you want to try it with a
+  model of your choice, there is a [package](experiments/outside-check/owner/README.md) for that.
 - **`streamlog-host`** may change until `1.0.0`. The other crates are the inside and change at any time.
 
 ## Code
@@ -76,8 +77,10 @@ specification doesn't have. What a sentence means, only a reader sees. So look a
 | `crates/streamlog-web/src` | `docs/integrations/browser.md`, `web/index.html` |
 | `tools` | `docs/integrations/souffle.md`, `public-data/souffle/README.md` |
 | `proofs/StreamLog` | `proofs/README.md`, `docs/verification/README.md` |
+| `spec` | `conformance/coverage/README.md`, `docs/README.md`, `docs/verification/README.md` |
 | `conformance` | `conformance/README.md`, `docs/verification/README.md` |
 | `experiments` | `docs/verification/README.md` |
+| `apps/gate`, `apps/openfga`, `apps/common` | `apps/README.md`, `apps/gate/README.md`, `apps/openfga/README.md` |
 | `.github/workflows` | `docs/implementation/building.md` |
 
 `README.md`, `docs/README.md` and `CHANGELOG.md` belong to every change that somebody can notice.
