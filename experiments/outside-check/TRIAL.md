@@ -8,7 +8,7 @@ and a first reading, and no substitute for a check from outside.
 | required cases of §5.1 to §5.3 | 135 of 135 |
 | hidden programs, edited at random, each rule of execution used | 300 of 300 |
 
-*All traces* of each program were compared, over every order in which its tasks can take their steps. The largest program has some 1,300 states. The machine, [`trial/machine.py`](trial/machine.py), has some 1,800 lines of Python, and its writer's [notes](trial/NOTES.md) and [report](trial/REPORT.md) lie beside it.
+*All traces* of each program were compared, over every order in which its tasks can take their steps. The largest program has some 1,300 states. The machine, [`trial/machine.py`](trial/machine.py), has 2,000 lines of Python, and its writer's [notes](trial/NOTES.md) and [report](trial/REPORT.md) lie beside it.
 
 ## What it found
 
