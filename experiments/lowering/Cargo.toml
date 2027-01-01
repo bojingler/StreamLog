@@ -15,4 +15,5 @@ streamlog-core.workspace = true
 streamlog-syntax.workspace = true
 streamlog-check.workspace = true
 streamlog-psi.workspace = true
+streamlog-pim.workspace = true
 streamlog-gen = { path = "../../crates/streamlog-gen" }

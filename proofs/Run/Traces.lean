@@ -83,6 +83,7 @@ def shown : Label13 → String
 structure Counts where
   programs : Nat := 0
   accepted : Nat := 0
+  parallel : Nat := 0
   steps : Nat := 0
   bulk : Nat := 0
   rules : List (String × Nat) := []
@@ -91,6 +92,7 @@ structure Counts where
 def Counts.add (c : Counts) (d : Counts) : Counts where
   programs := c.programs + d.programs
   accepted := c.accepted + d.accepted
+  parallel := c.parallel + d.parallel
   steps := c.steps + d.steps
   bulk := c.bulk + d.bulk
   rules := d.rules.foldl (fun l (r, n) => (r, n + (l.lookup r).getD 0) :: l.filter (fun q => q.1 != r)) c.rules
@@ -118,7 +120,7 @@ def line (l : String) : Except String Counts := do
       | .error why => c := { c with wrong := c.wrong ++ [s!"{id}: {why}"] }
       | .ok chs =>
         if checkTrace src.program σ src.main chs.toList trace over then
-          c := c.add { accepted := 1, steps := chs.size, rules := steps.map (fun s => (s.2.1, 1)) }
+          c := c.add { accepted := 1, parallel := if (← text r "machine") == "parallel" then 1 else 0, steps := chs.size, rules := steps.map (fun s => (s.2.1, 1)) }
         else
           let ours := match runsF src.program σ (FState.initial src.main) chs.toList with
             | some (ls, S) => s!"{(ls.filter Label13.visible).map shown} {repr S.endsF}"
@@ -137,6 +139,6 @@ def main (args : List String) : IO UInt32 := do
       for w in d.wrong do IO.println w
       c := c.add d
   let rules := (c.rules.map Prod.fst).mergeSort (· ≤ ·)
-  IO.println s!"{c.programs} programs: {c.accepted} runs accepted, of {c.steps} steps; {c.wrong.length} refused; {c.bulk} with a bulk query left out; {unread} lines not read"
+  IO.println s!"{c.programs} programs: {c.accepted} runs accepted, {c.parallel} of them by the parallel runtime, with {c.steps} steps; {c.wrong.length} refused; {c.bulk} with a bulk query left out; {unread} lines not read"
   IO.println s!"rules: {", ".intercalate (rules.map (fun r => s!"{r} {(c.rules.lookup r).getD 0}"))}"
   return if c.wrong.isEmpty ∧ unread = 0 ∧ c.accepted > 0 then 0 else 1

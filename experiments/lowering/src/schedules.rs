@@ -1,4 +1,4 @@
-//! Runs of the reference machine, one program on a line with its runs: to be held against the rules by the checker of traces that is proven in Lean
+//! Runs of the reference machine and of the parallel runtime, one program on a line with its runs: to be held against the rules by the checker of traces that is proven in Lean
 //! (`proofs/Run/Traces.lean`).
 //!
 //! A run is written as its steps, each with the number of the task and the name of the rule, with what it showed, and with its end. The numbers are those that
@@ -8,12 +8,16 @@ use super::runs::accepted;
 use super::{judged, list, q, read, term};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use streamlog_core::*;
 use streamlog_gen::edits::{EditRng, edit};
 use streamlog_gen::sources::{Source, conformance, fenced};
 use streamlog_gen::{Rng, concurrent_program, concurrent_v013, eligible, eligible_v012};
+use streamlog_pim::code::Code;
+use streamlog_pim::{Config, Event, Machine as Pim, Stop};
+use streamlog_psi::replay::{HEADER, Step};
 use streamlog_psi::{Enabled, Machine, Rule};
 use streamlog_syntax::{Syntax, parse_value, split_input};
 
@@ -154,75 +158,142 @@ fn label(l: &Label) -> Option<String> {
     })
 }
 
-/// One run: what it showed with its end, and the whole of it.
-fn run(machine: &Machine, given: &Inputs, most: usize, rng: &mut Rng) -> Option<(String, String)> {
+/// Which step comes next: one of those that the rules allow, by chance, or the next of an execution that is known.
+enum Order<'a> {
+    Chance(&'a mut Rng),
+    Told(std::vec::IntoIter<Step>),
+}
+
+type Given<'a> = BTreeMap<&'a Symbol, VecDeque<&'a Term>>;
+
+fn by_channel(given: &Inputs) -> Given<'_> {
+    given.iter().fold(BTreeMap::new(), |mut all, (c, v)| {
+        all.entry(c).or_insert_with(VecDeque::new).push_back(v);
+        all
+    })
+}
+
+/// A run as it is written.
+fn written(machine: &str, steps: &[String], trace: &[String], outcome: Outcome) -> String {
+    let end = if matches!(outcome, Outcome::Completed) { "ok" } else { "dead" };
+    format!(
+        r#"{{"machine":"{machine}","steps":[{}],"trace":[{}],"end":"{end}"}}"#,
+        steps.join(","),
+        trace.join(",")
+    )
+}
+
+/// Takes one step after the other until the end: the steps, what they showed, and the end. Nothing if it has not come within the bounds.
+fn walked(
+    machine: &Machine,
+    given: &Inputs,
+    most: usize,
+    mut order: Order,
+) -> Option<(Vec<String>, Vec<String>, Outcome)> {
     let mut s = machine.initial();
-    let mut given: BTreeMap<&Symbol, VecDeque<&Term>> =
-        given.iter().fold(BTreeMap::new(), |mut all, (c, v)| {
-            all.entry(c).or_insert_with(VecDeque::new).push_back(v);
-            all
-        });
+    let mut given = by_channel(given);
     let mut numbers: BTreeMap<TaskId, usize> = [(TaskId::root(), 0)].into();
     let (mut steps, mut trace, mut total) = (vec![], vec![], 0);
     loop {
         if let Some(outcome) = machine.halt(&s) {
-            let end = if matches!(outcome, Outcome::Completed) { "ok" } else { "dead" };
-            let shown = format!(r#""trace":[{}],"end":"{end}""#, trace.join(","));
-            return Some((shown.clone(), format!(r#"{{"steps":[{}],{shown}}}"#, steps.join(","))));
+            return Some((steps, trace, outcome));
         }
         total += 1;
         if steps.len() > STEPS || total > most {
             return None;
         }
-        let mut ways: Vec<(TaskId, Option<Rule>)> = vec![];
-        for (id, e) in machine.enabled_all(&s) {
-            match e {
-                Enabled::Step(_) => {
-                    ways.extend(machine.alternatives(&s, &id).into_iter().map(|r| (id.clone(), Some(r))))
-                }
-                Enabled::Input(c) if given.get(&c).is_some_and(|v| !v.is_empty()) => ways.push((id, None)),
-                // No task of a well-typed state is ever stuck (Theorem 2).
-                Enabled::Stuck(why) => panic!("task {id} is stuck: {why}"),
-                _ => {}
+        let (id, rule, input) = match &mut order {
+            Order::Told(steps) => {
+                let (id, rule, input) = steps.next()?;
+                (id, if input.is_some() { None } else { Some(rule) }, input)
             }
-        }
-        if ways.is_empty() {
-            return None;
-        }
-        let (id, rule) = ways.swap_remove(rng.below(ways.len()));
-        let input = match (&rule, machine.enabled(&s, &id)) {
-            (None, Enabled::Input(c)) => given.get_mut(&c)?.pop_front(),
-            _ => None,
+            Order::Chance(rng) => {
+                let mut ways = vec![];
+                for (id, e) in machine.enabled_all(&s) {
+                    match e {
+                        Enabled::Step(_) => ways
+                            .extend(machine.alternatives(&s, &id).into_iter().map(|r| (id.clone(), Ok(r)))),
+                        Enabled::Input(c) if given.get(&c).is_some_and(|v| !v.is_empty()) => {
+                            ways.push((id, Err(c)))
+                        }
+                        // No task of a well-typed state is ever stuck (Theorem 2).
+                        Enabled::Stuck(why) => panic!("task {id} is stuck: {why}"),
+                        _ => {}
+                    }
+                }
+                if ways.is_empty() {
+                    return None;
+                }
+                match ways.swap_remove(rng.below(ways.len())) {
+                    (id, Ok(rule)) => (id, Some(rule), None),
+                    (id, Err(c)) => (id, None, given.get_mut(&c)?.pop_front().cloned()),
+                }
+            }
         };
         let next = numbers.values().max()? + 1;
         let fired = match rule {
             Some(rule) => machine.step_with(&mut s, &id, rule),
-            None => machine.step(&mut s, &id, input),
+            None => machine.step(&mut s, &id, input.as_ref()),
         };
         let fired = fired.ok()?;
         // A search is one matter of its task: how many steps it takes the checker finds out by itself.
         if !matches!(fired.rule, Rule::Search | Rule::AllAns) {
-            let value = input.map(|v| format!(",{}", term(v))).unwrap_or_default();
+            let value = input.map(|v| format!(",{}", term(&v))).unwrap_or_default();
             steps.push(format!(r#"[{},"{}"{value}]"#, numbers[&id], fired.rule));
         }
         trace.extend(label(&fired.label));
-        for (k, id) in s
-            .tasks
-            .keys()
-            .filter(|id| !numbers.contains_key(*id))
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .enumerate()
-        {
-            numbers.insert(id, next + k);
-        }
+        let new: Vec<_> = s.tasks.keys().filter(|id| !numbers.contains_key(*id)).cloned().collect();
+        numbers.extend(new.into_iter().enumerate().map(|(k, id)| (id, next + k)));
         numbers.retain(|id, _| s.tasks.contains_key(id));
     }
 }
 
-/// The line of a program, if it is accepted and has runs that end: one for each trace that `tries` of them show, at most eight.
-fn line(text: &str, syntax: Syntax, id: &str, (tries, most): (u64, usize), seed: u64) -> Option<String> {
+/// A run of the parallel runtime with its record, as `streamlog run --record` writes it: what it showed, and its end. The environment gives a value whenever the
+/// run waits for one.
+fn recorded(code: &Arc<Code>, given: &Inputs, n: u64) -> Option<(Vec<Label>, Outcome, String)> {
+    let config = Config {
+        workers: 1 + (n % 4) as usize,
+        quantum: [1, 5, 256][(n / 4 % 3) as usize],
+        jitter: Some(n),
+        budget: Some(100_000),
+        recording: true,
+        trace: true,
+        ..Config::default()
+    };
+    let machine = Pim::start(code.clone(), config);
+    let mut given = by_channel(given);
+    let outcome = loop {
+        match machine.next_event(Duration::from_secs(20))? {
+            Event::Label(_) => {}
+            Event::Halt(outcome) => break outcome,
+            Event::Quiescent => {
+                let (c, v) = machine
+                    .receiving()
+                    .into_iter()
+                    .find_map(|c| Some((c.clone(), given.get_mut(&c)?.pop_front()?)))?;
+                machine.offer(&c, v).ok()?;
+            }
+            Event::Stopped(Stop::Fault(why)) => panic!("a fault of the parallel runtime: {why}"),
+            Event::Paused | Event::Stopped(_) => return None,
+        }
+    };
+    let trace = machine.trace();
+    let errors = u8::from(trace.iter().any(|l| matches!(l, Label::Err(_))));
+    let status = if outcome == Outcome::Completed { errors } else { 2 + errors };
+    Some((trace, outcome, format!("{HEADER}\n{}status {status}\n", machine.record())))
+}
+
+/// How many runs are tried on each machine, and how many steps a run may take.
+#[derive(Clone, Copy)]
+struct Effort {
+    reference: u64,
+    parallel: u64,
+    steps: usize,
+}
+
+/// The line of a program, if it is accepted and has runs that end: of the reference machine one for each trace, and those of the parallel runtime that differ in a
+/// step; at most eight of each.
+fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Option<String> {
     let (form, why) = judged(text, syntax)?;
     if why.is_some() || form.len() > 60_000 {
         return None;
@@ -231,19 +302,49 @@ fn line(text: &str, syntax: Syntax, id: &str, (tries, most): (u64, usize), seed:
     let given = inputs(&p, text);
     let machine = Machine::new(&p).ok()?.with_sub_steps(20);
     let (mut seen, mut runs) = (BTreeSet::new(), vec![]);
-    for n in 0..tries {
+    for n in 0..effort.reference {
         if runs.len() >= 8 {
             break;
         }
-        match run(&machine, &given, most, &mut Rng::new(seed.wrapping_mul(1_000).wrapping_add(n))) {
-            Some((shown, whole)) if seen.insert(shown.clone()) => runs.push(whole),
+        let mut rng = Rng::new(seed.wrapping_mul(1_000).wrapping_add(n));
+        match walked(&machine, &given, effort.steps, Order::Chance(&mut rng)) {
+            Some((steps, trace, outcome)) => {
+                if seen.insert(written("", &[], &trace, outcome)) {
+                    runs.push(written("reference", &steps, &trace, outcome));
+                }
+            }
             // A program whose first runs do not end is left alone.
             None if n >= 1 && runs.is_empty() => break,
-            _ => {}
+            None => {}
         }
     }
     if runs.is_empty() {
         return None;
+    }
+    let code = streamlog_pim::load(&p).unwrap_or_else(|why| panic!("{id} is accepted and not loaded: {why}"));
+    let input = |v: &str| parse_value(&p, v).map_err(|d| d.to_string());
+    let most = runs.len() + 8;
+    for n in 0..effort.parallel {
+        if runs.len() >= most {
+            break;
+        }
+        let Some((trace, outcome, record)) = recorded(&code, &given, seed.wrapping_add(n)) else { continue };
+        let told = match streamlog_psi::replay::steps(&p, &record, effort.steps, &input) {
+            Ok(told) => told,
+            Err(why) if why.contains("took more than") => continue,
+            Err(why) => panic!(
+                "{id}: a run of the parallel runtime is none of the reference machine: {why}\n{record}"
+            ),
+        };
+        // The steps are those of the record; what was shown, and the end, are told by the runtime itself.
+        let Some((steps, ..)) = walked(&machine, &given, usize::MAX, Order::Told(told.into_iter())) else {
+            continue;
+        };
+        let trace: Vec<String> = trace.iter().filter_map(label).collect();
+        let run = written("parallel", &steps, &trace, outcome);
+        if seen.insert(run.clone()) {
+            runs.push(run);
+        }
     }
     Some(format!(r#"{{"id":{},"program":{},"runs":[{}]}}"#, q(id), form.replace('\n', ""), runs.join(",")))
 }
@@ -283,11 +384,18 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
     let given = OWN.len() + corpus.len();
     together(given + count as usize, |i| {
         if let Some((name, text)) = OWN.get(i) {
-            let made = line(text, Syntax::Kl1, name, (200, 3_000), seed);
+            let made =
+                line(text, Syntax::Kl1, name, Effort { reference: 200, parallel: 24, steps: 3_000 }, seed);
             return Some(made.unwrap_or_else(|| panic!("no run of a program of our own: {name}")));
         }
         if let Some(s) = corpus.get(i - OWN.len()) {
-            return line(&s.text, syntax(s), &s.name, (40, 3_000), seed);
+            return line(
+                &s.text,
+                syntax(s),
+                &s.name,
+                Effort { reference: 40, parallel: 8, steps: 3_000 },
+                seed,
+            );
         }
         let n = seed.wrapping_add((i - given) as u64);
         let mut rng = Rng::new(n);
@@ -312,6 +420,6 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
                 }
             }
         };
-        line(&text, syntax, &format!("random {n}"), (12, 600), n)
+        line(&text, syntax, &format!("random {n}"), Effort { reference: 12, parallel: 4, steps: 600 }, n)
     });
 }

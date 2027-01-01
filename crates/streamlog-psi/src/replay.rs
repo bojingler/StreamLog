@@ -518,6 +518,8 @@ struct At {
 /// What a step followed of the record.
 #[derive(Clone, Copy, Default)]
 struct Took {
+    /// The rule of the step.
+    rule: Option<Rule>,
     chan: Option<u32>,
     member: bool,
     event: bool,
@@ -708,6 +710,7 @@ impl Rules<'_> {
                     _ => continue,
                 }
             }
+            took.rule = Some(fired.rule);
             let mut numbers = n.numbers.clone();
             if fired.rule == Rule::NewC {
                 let Some(number) = task.and_then(|(_, t)| t.allocs.get(at.allocs)) else { continue };
@@ -917,6 +920,8 @@ struct Search<'a> {
     /// How many visits may be kept before [`Search::forget`] looks through them again.
     room: usize,
     effort: Effort,
+    /// The visit from which the record was followed to its end.
+    found: u32,
 }
 
 impl Search<'_> {
@@ -1066,6 +1071,7 @@ impl Search<'_> {
                 }
             };
             if let Some(how) = found {
+                self.found = v;
                 let Effort { steps, choices, .. } = self.effort;
                 return Ok(format!(
                     "the run is an execution of the reference machine: {steps} steps, {how} ({choices} choices of a dropping step)"
@@ -1083,27 +1089,32 @@ impl Search<'_> {
         Err(format!("no execution of the reference machine follows the record: {why}"))
     }
 
-    /// Why the path to the visit `v` and on from there ends without having followed the
-    /// record. What it has followed is gathered by walking it from the start.
-    fn refusal(&self, v: u32) -> Result<String, String> {
+    /// Walks the path to the visit `v` and on from there, and tells `on_step` of every step: how
+    /// it ends.
+    fn walk(&self, v: u32, on_step: &mut OnStep) -> Result<End, String> {
         let mut path = Vec::new();
         let mut at = v;
         while self.visits[at as usize].parent != NONE {
             path.push(self.visits[at as usize].choice);
             at = self.visits[at as usize].parent;
         }
+        let mut n = self.rules.start();
+        loop {
+            match (self.rules.stretch(&mut n, on_step)?, path.pop()) {
+                (End::Branch(ways), Some(k)) => n = self.rules.take(&n, &ways[k as usize], on_step)?,
+                (end, _) => return Ok(end),
+            }
+        }
+    }
+
+    /// Why the path to the visit `v` and on from there ends without having followed the
+    /// record. What it has followed is gathered by walking it from the start.
+    fn refusal(&self, v: u32) -> Result<String, String> {
         let mut trail = Trail::default();
-        let mut add = |_: &Node, id: &TaskId, took: Took| -> Result<(), String> {
+        let end = self.walk(v, &mut |_, id, took| {
             trail.add(id, took);
             Ok(())
-        };
-        let mut n = self.rules.start();
-        let end = loop {
-            match (self.rules.stretch(&mut n, &mut add)?, path.pop()) {
-                (End::Branch(ways), Some(k)) => n = self.rules.take(&n, &ways[k as usize], &mut add)?,
-                (end, _) => break end,
-            }
-        };
+        })?;
         let logs = &self.rules.logs;
         let expected = logs.expected(&trail);
         Ok(match end {
@@ -1119,6 +1130,27 @@ impl Search<'_> {
     }
 }
 
+/// A search that has not begun.
+fn begin<'a>(
+    prog: &'a Program,
+    r: Record,
+    input: &'a dyn Fn(&str) -> Result<Term, String>,
+    memory: Memory,
+) -> Result<Search<'a>, String> {
+    Ok(Search {
+        rules: Rules { machine: Machine::new(prog)?, logs: Logs::new(r), input },
+        visits: Vec::new(),
+        index: HashMap::new(),
+        kept: BTreeMap::new(),
+        path: Vec::new(),
+        clock: 0,
+        memory,
+        room: 0,
+        effort: Effort::default(),
+        found: NONE,
+    })
+}
+
 /// The replay by [`Search`], with what it took.
 fn search(
     prog: &Program,
@@ -1128,23 +1160,41 @@ fn search(
     input: &dyn Fn(&str) -> Result<Term, String>,
     memory: Memory,
 ) -> (Result<String, String>, Effort) {
-    let machine = match Machine::new(prog) {
-        Ok(machine) => machine,
-        Err(why) => return (Err(why), Effort::default()),
-    };
-    let mut search = Search {
-        rules: Rules { machine, logs: Logs::new(r), input },
-        visits: Vec::new(),
-        index: HashMap::new(),
-        kept: BTreeMap::new(),
-        path: Vec::new(),
-        clock: 0,
-        memory,
-        room: 0,
-        effort: Effort::default(),
-    };
-    let result = search.run(max_steps, validating);
-    (result, search.effort)
+    match begin(prog, r, input, memory) {
+        Ok(mut search) => (search.run(max_steps, validating), search.effort),
+        Err(why) => (Err(why), Effort::default()),
+    }
+}
+
+/// A step of an execution: its task, its rule, and the value of an input.
+pub type Step = (TaskId, Rule, Option<Term>);
+
+/// The steps of the reference machine that follow the record of a run to its end, from the
+/// initial state; or why there are none, as [`replay`] says it. Whoever doubts them can take
+/// them one after the other ([`Machine::step_with`], [`Machine::step`]), or compute them anew:
+/// `proofs/Run/Traces.lean` does so with functions that are proven.
+pub fn steps(
+    prog: &Program,
+    text: &str,
+    max_steps: usize,
+    input: &dyn Fn(&str) -> Result<Term, String>,
+) -> Result<Vec<Step>, String> {
+    let mut search = begin(prog, read(text)?, input, Memory::default())?;
+    search.run(max_steps, false)?;
+    let mut steps = Vec::new();
+    search.walk(search.found, &mut |n, id, took| {
+        let rule = took.rule.expect("every step has a rule");
+        let value = match rule {
+            Rule::In | Rule::OnIn => {
+                let (_, label) = &search.rules.logs.events[n.cur.events - 1];
+                Some(input(label.split_once('?').map_or("", |(_, v)| v))?)
+            }
+            _ => None,
+        };
+        steps.push((id.clone(), rule, value));
+        Ok(())
+    })?;
+    Ok(steps)
 }
 
 /// As [`replay`], for a program with v0.13 features, holding as much as `memory` says, with
