@@ -267,7 +267,11 @@ pub fn edit(src: &str, rng: &mut EditRng) -> (String, &'static str) {
                 .iter()
                 .filter(|&&(a, _)| src[a..].chars().next().is_some_and(char::is_alphabetic))
                 .collect();
-            let &(a, b) = at[rng.below(at.len().max(1)).min(at.len().saturating_sub(1))];
+            // A program that earlier edits have left without a word.
+            if at.is_empty() {
+                return (src.to_string(), "none");
+            }
+            let &(a, b) = at[rng.below(at.len())];
             (replace(a, b, words[rng.below(words.len())]), "word replaced")
         }
         // Some tokens left out.

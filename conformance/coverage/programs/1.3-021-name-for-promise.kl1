@@ -1,0 +1,7 @@
+% unit: 1.3:021
+% expect: reject
+% reason: is written `F!`
+:- ext out : ch(int).
+:- proc fill(prom(int)).
+fill(F) :- F := 1.
+main :- new F : fut(int), fill(F).

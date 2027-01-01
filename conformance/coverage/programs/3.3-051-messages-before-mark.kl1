@@ -1,0 +1,7 @@
+% unit: 3.3:051
+:- ext out : ch(int).
+:- proc prod(+snd(int)).
+prod(C) :- C ! 1, 1 = 2, C ! 3.
+% events: err(fail) out!1 err(poisoned(fail)) ✓
+% events: out!1 err(fail) err(poisoned(fail)) ✓
+main :- new C : ch(int, 2), spawn prod(C⁺), C⁻ ? X, out ! X, C⁻ ? Y, out ! Y.

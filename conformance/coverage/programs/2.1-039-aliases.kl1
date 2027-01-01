@@ -1,0 +1,5 @@
+% unit: 2.1:039
+% expect: reject
+% reason: is not known to be ground (send)
+:- ext out : ch(int).
+main :- exists X : int, exists Y : int, X = Y, Y = 3, out ! X.

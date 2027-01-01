@@ -1,0 +1,7 @@
+% unit: 1.3:023
+% expect: reject
+% reason: pure predicates take terms only
+:- ext out : ch(int).
+:- pred p(prom(int)).
+p(X) :- X = 1.
+main :- out ! 1.

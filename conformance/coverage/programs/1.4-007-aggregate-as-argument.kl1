@@ -1,0 +1,10 @@
+% unit: 1.4:007
+% expect: reject
+% reason: expected `)`, found `{`
+:- ext out : ch(int).
+:- table item(-int) = {(1), (2)}.
+:- pred q(+int).
+q(_).
+:- pred p(-int).
+p(N) :- N = 1, q(count{Y:int | item(Y)}).
+main :- once p(N), out ! N.

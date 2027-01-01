@@ -1,0 +1,4 @@
+% unit: 3.3:057
+:- ext out : ch(int).
+% events: err(closed) err(poisoned(closed)) ✓
+main :- new C : ch(int ; prom(int), 1), new F : fut(int), (C⁺ ! (1 ; F!) | wait(F, X), out ! X).

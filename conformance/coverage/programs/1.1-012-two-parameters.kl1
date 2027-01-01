@@ -1,0 +1,7 @@
+% unit: 1.1:012
+% expect: reject
+% reason: have different types, ⋄α and α
+:- ext out : ch(int).
+:- pred p(+α, -⋄α).
+p(X, Y) :- Y = X.
+main :- out ! 1.

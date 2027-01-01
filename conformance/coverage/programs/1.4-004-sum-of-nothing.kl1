@@ -1,0 +1,8 @@
+% unit: 1.4:004
+% expect: reject
+% reason: needs a tuple whose first variable is the one aggregated
+:- ext out : ch(int).
+:- table item(-int) = {(1), (2)}.
+:- pred p(-int).
+p(N) :- N = sum{ | item(1)}.
+main :- once p(N), out ! N.

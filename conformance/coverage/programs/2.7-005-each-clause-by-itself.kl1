@@ -1,0 +1,11 @@
+% unit: 2.7:005
+:- ext out : ch(int).
+:- ext say : ch(string).
+:- pred same(+α, -α).
+same(X, Y) :- Y = X.
+:- proc first(+int).
+first(X) :- once same(X, Y), out ! Y.
+:- proc second(+string).
+second(X) :- once same(X, Y), say ! Y.
+% events: out!1 say!"a" ✓
+main :- first(1), second("a").

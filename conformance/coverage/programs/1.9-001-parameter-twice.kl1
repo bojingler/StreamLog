@@ -1,0 +1,6 @@
+% unit: 1.9:001
+% expect: reject
+% reason: pairwise distinct
+:- ext out : ch(int).
+:- data d(α, α) = g(α).
+main :- out ! 1.

@@ -1,0 +1,8 @@
+% unit: 1.2:045 1.2:044 1.2:053 1.6:012
+:- ext out : ch(int).
+:- data d = box(ch(int)) | a | b.
+:- table t(-d) = {(b), (a)}.
+:- pred isa(+d).
+isa(X) :- X = a.
+% events: out!1 ✓
+main :- once t(X), if isa(X) then out ! 1 else out ! 2.

@@ -1,0 +1,7 @@
+% unit: 1.4:010
+% expect: reject
+% reason: pure goals contain no names as literals
+:- ext out : ch(int).
+:- pred p(-ch(int)).
+p(X) :- X = out.
+main :- out ! 1.

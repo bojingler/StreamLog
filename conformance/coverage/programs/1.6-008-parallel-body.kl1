@@ -1,0 +1,7 @@
+% unit: 1.6:008
+% expect: reject
+% reason: it contains no `|`
+:- ext out : ch(int).
+:- proc q(+int).
+q(X) :- (out ! X | out ! 2).
+main :- q(1).

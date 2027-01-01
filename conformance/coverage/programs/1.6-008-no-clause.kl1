@@ -1,0 +1,6 @@
+% unit: 1.6:008
+% expect: reject
+% reason: a procedure has exactly one clause
+:- ext out : ch(int).
+:- proc q(+int).
+main :- q(1).

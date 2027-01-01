@@ -1,0 +1,6 @@
+% unit: 1.2:040
+% expect: reject
+% reason: must be external: name-free and inhabited
+:- data d = g(d).
+:- ext out : ch(d).
+main :- true.

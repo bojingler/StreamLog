@@ -1,0 +1,5 @@
+% unit: 2.5:015
+% expect: reject
+% reason: used more than once by both components
+:- ext out : ch(int).
+main :- new F : fut(int), (F! := 1 | F! := 2).

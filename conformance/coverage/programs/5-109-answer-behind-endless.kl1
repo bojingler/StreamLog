@@ -1,0 +1,10 @@
+% unit: 5:109
+% expect: endless
+:- ext out : ch(int).
+% shows: out!5
+:- pred p(-int).
+p(X) :- p(X).
+p(1).
+:- pred np(-int).
+np(Y) :- Y = 1, not p(1).
+main :- (if np(Y) then out ! Y else out ! 2 | out ! 5).

@@ -591,7 +591,17 @@ None of this changes the language. In this order:
 4. **The interface for hosts in Rust**, the crate `streamlog-host`: built in `1.0.0-beta.8` (*Decided*, item 45). It may still change
    with what its first users find, and is frozen with `1.0.0`. Since `1.0.0-beta.9` the command line runs programs through it. It is on crates.io since `1.0.0-beta.11` (*Decided*, item 46).
 
-5. **Readers who do not know the program.** The specification was lowered a second, third and fourth time: three agents wrote type checkers from its text
+5. **Conformance, sentence by sentence.** It comes before the next two items, which rest on it (*Decided*, item 54). How much of the specification our checks reach had never been measured. A first count on
+   1 January 2027: of 49 rules of execution the required cases use 48, and all tests together 49. Of 102 places at which the type checker refuses a program the required cases reach 27, all tests 47, and the
+   programs of the experiment ten more. 27 forbidden programs, written by hand mostly for the places that nothing reaches, were all refused. So no fault is known there, and a later one might go unnoticed.
+   - *A table.* The normative sections are cut into 1,179 numbered units, one for each sentence, rule and row of a table ([`conformance/coverage`](conformance/coverage/units.py)). Two readers who do not
+     know the code say for each, apart from each other, which check would fail if an implementation violated it, or that none would.
+   - *A test of the table.* For a sample of units the program is broken on purpose, so that it violates them. The check that the table names has to fail.
+   - *Enforced.* Each unit has a fingerprint: when its text changes, its entry is open again. A rule or a refusal that nothing reaches any more fails the build.
+   - *The gaps are closed*, by cases of our own, and by proposals to the author where a case should be required.
+   - *By another model.* A package for somebody from outside, of another family of models or a person ([`experiments/outside-check`](experiments/outside-check)): a checker and a machine from the text alone,
+     tests for its sentences, and the definitions in Lean held against it, with errors planted in them to see how much a reader notices.
+6. **Readers who do not know the program.** The specification was lowered a second, third and fourth time: three agents wrote type checkers from its text
    alone, and agreed with ours on almost 26,000 different programs, while two controls without the text did not ([results](experiments/lowering/RESULTS.md),
    *Decided*, item 52). It is the best means that we have found against errors that code and tests share, and it found an erratum besides. What follows from it:
    - *The same for the machines.* A reference machine written from §3 alone, compared with ours on small programs over every order of events. There a shared
@@ -604,7 +614,7 @@ None of this changes the language. In this order:
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
-6. **A proven reference machine.** Today no theorem reaches a program that runs: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
+7. **A proven reference machine.** Today no theorem reaches a program that runs: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
    one reference machine that is itself only tested. A machine written *in Lean*, as a function that computes, can be proven to take exactly the steps that the rules allow (*Decided*, item 53). Then
    the judge is proven, and what it judges is tested against it. In Lean the rules are relations now, which say what is a step and do not find one. In this order, each part of use by itself:
    - *The values.* The order `≺`, unification, and the complete table of the built-ins of §1.8 as functions, with the proof that they meet the conditions (B1) to (B4). So far these conditions are
@@ -617,7 +627,7 @@ None of this changes the language. In this order:
    - *The door.* Programs come in the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven. Out come the traces.
    - *Its use.* The required cases; every order of events of small programs, its traces against those of the Rust reference machine, both ways; and runs of the parallel runtime, followed step by step.
 
-   **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 5; the program that reads the neutral form; Lean's own compiler
+   **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 6; the program that reads the neutral form; Lean's own compiler
    and everything below it; and anything about the Rust code, which is tested against a better judge and not proven. The machine will be slow, and replaces none that we have.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
@@ -1046,10 +1056,12 @@ user and, where it reached the language, by specification v0.11:
 51. **The specification is reopened**, by its author on 2027-01-01, for corrections. v0.13.13 corrects erratum E10 in the wording that the implementation suggested: the call of a
     group counts as a use of the procedure (§1.9). No rule and no required trace changed, and no program that was accepted is refused, since the checker had always counted it. What Beta
     promises to programs stands. The six quiet months that `1.0.0` asks for begin anew with this day.
-52. **What the experiment with independent type checkers showed goes into the plan and the documents**, asked for by the owner on 2027-01-01 (*The beta period*, item 5).
-53. **The reference machine is to be proven**, decided by the owner on 2027-01-01 (*The beta period*, item 6). The occasion was a comparison with Axon, a compiler written in Lean by an agent (M. Rinard,
+52. **What the experiment with independent type checkers showed goes into the plan and the documents**, asked for by the owner on 2027-01-01 (*The beta period*, item 6).
+53. **The reference machine is to be proven**, decided by the owner on 2027-01-01 (*The beta period*, item 7). The occasion was a comparison with Axon, a compiler written in Lean by an agent (M. Rinard,
     [Testing, Credible Compilation, and Verification in the Axon Verified Compiler](https://arxiv.org/abs/2605.01660), 2026): its theorem is about a program that runs, ours are about rules. Neither reaches
     the processor.
+54. **Conformance to the specification is measured, and comes first**, decided by the owner on 2027-01-01 on their own question whether the checks cover it (*The beta period*, item 5), together with a package by
+    which another model can check StreamLog.
 
 ## Standing work
 

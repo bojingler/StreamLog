@@ -1,0 +1,9 @@
+% unit: 3.4:021
+% expect: endless
+:- ext out : ch(int).
+% shows: out!5
+:- pred loop(-int).
+loop(X) :- loop(X).
+:- pred c(-int).
+c(N) :- N = count{X:int | loop(X)}.
+main :- (once c(N), out ! N | out ! 5).

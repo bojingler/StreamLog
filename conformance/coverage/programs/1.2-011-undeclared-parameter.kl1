@@ -1,0 +1,6 @@
+% unit: 1.2:011
+% expect: reject
+% reason: the type parameter β is not in scope
+:- ext out : ch(int).
+:- data d(α) = g(β).
+main :- out ! 1.

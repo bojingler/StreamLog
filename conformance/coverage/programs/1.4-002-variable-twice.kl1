@@ -1,0 +1,8 @@
+% unit: 1.4:002
+% expect: reject
+% reason: occurs twice in the tuple of the aggregate
+:- ext out : ch(int).
+:- table item(-int) = {(1), (2)}.
+:- pred p(-int).
+p(N) :- N = count{Y:int, Y:int | item(Y)}.
+main :- once p(N), out ! N.

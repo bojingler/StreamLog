@@ -1,0 +1,5 @@
+% unit: 1.1:009
+% expect: reject
+% reason: capacity κ must be at least 1
+:- ext out : ch(int).
+main :- new C : ch(int, 0), out ! 1.

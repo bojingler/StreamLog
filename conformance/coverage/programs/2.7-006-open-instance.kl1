@@ -1,0 +1,7 @@
+% unit: 2.7:006
+% expect: reject
+% reason: open instance: the type of `nil`
+:- ext out : ch(int).
+:- pred q(+int).
+q(X) :- ord::eq(cons(X, nil), nil).
+main :- once ord::eq(nil, nil), out ! 1.

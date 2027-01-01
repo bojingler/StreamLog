@@ -1,0 +1,6 @@
+% unit: 2.5:024
+:- ext inp : ch(int).
+:- ext out : ch(int).
+% input: inp?4
+% events: inp?4 out!4 ✓
+main :- new F : fut(int), on inp ? X then F! := X, wait(F, Y), out ! Y else F! := 0.

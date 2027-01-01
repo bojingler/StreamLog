@@ -1,0 +1,7 @@
+% unit: 1.9:022
+% expect: reject
+% reason: it has type parameters in its signature
+:- ext out : ch(int).
+:- pred any(-α).
+any(X) :- any(X).
+main :- exists S : set(int), S = tabled all(X : any(X)), out ! 1.

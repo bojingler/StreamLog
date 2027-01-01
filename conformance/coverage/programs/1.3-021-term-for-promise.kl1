@@ -1,0 +1,7 @@
+% unit: 1.3:021
+% expect: reject
+% reason: takes a write capability, not a term
+:- ext out : ch(int).
+:- proc fill(prom(int)).
+fill(F) :- F := 1.
+main :- fill(7).

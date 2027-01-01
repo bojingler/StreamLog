@@ -1,0 +1,10 @@
+% unit: 3.3:079
+:- ext out : ch(int).
+:- proc outer(prom(std::outcome)).
+:- proc spin(+int).
+:- pred ab(+std::outcome).
+ab(X) :- X = std::failed(std::aborted).
+spin(N) :- spin(N).
+outer(U) :- group U spin(1), 1 = 2.
+% events: caught(fail) out!1 ✓
+main :- new O : fut(std::outcome), new I : fut(std::outcome), group O! outer(I!), wait(I, R), wait(O, _), if ab(R) then out ! 1 else out ! 2.

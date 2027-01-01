@@ -1,0 +1,8 @@
+% unit: 1.4:009
+% expect: reject
+% reason: `not` is not a declared pure predicate
+:- ext out : ch(int).
+:- table item(-int) = {(1), (2)}.
+:- pred p(-int).
+p(N) :- N = 1, not (item(3), item(4)).
+main :- once p(N), out ! N.

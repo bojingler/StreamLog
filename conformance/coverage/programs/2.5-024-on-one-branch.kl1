@@ -1,0 +1,5 @@
+% unit: 2.5:024
+% expect: reject
+% reason: do not use the same write capabilities
+:- ext inp : ch(int).
+main :- new F : fut(int), on inp ? X then F! := X else true.
