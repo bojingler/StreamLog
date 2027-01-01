@@ -236,7 +236,7 @@ constants than the dense plan takes, or if a sample of its values says that it w
 Rows, rounds and inferences are those of the joins here too. A value goes through all rounds before the next one
 begins, so the rounds have no time of their own: that of the second is the time of all rounds after the first.
 
-A component of one or several predicates with two arguments whose recursive clauses are chains goes on **row by row** when its joins take too long for the new rows that they find, or when a round is too large for them (since `1.0.0-beta.17`), with 64 constants or more, often after the second round. In a
+A component of one or several predicates with two arguments whose recursive clauses are chains goes on **row by row** when its joins take too long for the new rows that they find, when a sample says that the next round would (since `1.0.0-beta.24`), or when a round is too large for them (since `1.0.0-beta.17`), with 64 constants or more, often after the first or the second round. In a
 chain the atoms lead from the first argument of the head to the second, each to the next by one variable: `alias(x, w) :- points(y, x), same(y, z), points(z, w)`. They may be read in either direction, atoms
 of other components may be as for the dense plan, and the clause may ask that the two ends differ. The component says `row by row: …` under its first line. Rows,
 rounds and inferences are those of the joins, and each round has its time. If it is one predicate that the dense plan takes, it goes over to that as soon as a round is large enough.

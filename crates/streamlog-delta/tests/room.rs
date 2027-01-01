@@ -13,11 +13,14 @@ use streamlog_delta::{Cpu, Device};
 
 type Res<T> = Result<T, String>;
 
-/// The elements in buffers that are alive, and the most there ever were.
+/// The elements in buffers that are alive, and the most there ever were; the most rows that were taken from a table at one time; and how often
+/// something was computed.
 #[derive(Default)]
 struct Room {
     now: AtomicUsize,
     most: AtomicUsize,
+    taken: AtomicUsize,
+    computed: AtomicUsize,
 }
 
 struct Counted {
@@ -78,6 +81,7 @@ impl Device for Counting {
         Ok(self.hold(Cpu.project(&store.data, &plan.data, &pairs.data, found, width)?))
     }
     fn gather(&self, table: &Counted, rows: usize, cols: usize, index: &Counted, m: usize) -> Res<Counted> {
+        self.0.taken.fetch_max(m, SeqCst);
         Ok(self.hold(Cpu.gather(&table.data, rows, cols, &index.data, m)?))
     }
     fn sort(&self, table: &Counted, rows: usize, cols: usize) -> Res<Counted> {
@@ -126,6 +130,7 @@ impl Device for Counting {
         op: u32,
         operands: &[u32],
     ) -> Res<(Counted, Counted)> {
+        self.0.computed.fetch_add(1, SeqCst);
         let (out, flags) = Cpu.arith(&table.data, rows, cols, op, operands)?;
         Ok((self.hold(out), self.hold(flags)))
     }
@@ -236,5 +241,59 @@ fn only_what_is_wanted_is_given_back() {
         assert_eq!(part.ext, expected);
         assert_eq!((part.rounds, part.inferences), (whole.rounds, whole.inferences));
         assert_eq!(device.0.now.load(SeqCst), 0);
+    }
+}
+
+/// Groups of constants that have `often` others in common: who shares one with whom, which is found once for each of them, and a rule that leads back and finds nothing new.
+/// Only a sample computes anything here. It is taken in the second round, before any time was measured, so what follows from it is the same on every run.
+#[test]
+fn a_join_that_derives_most_rows_often_is_not_made() {
+    let size = 100;
+    // The joins are left if more than one and a half pairs lead to a new row: for the way row by row, or by indices, which a third column asks for.
+    for (often, third, left) in
+        [(1, false, false), (2, false, true), (4, false, true), (1, true, false), (2, true, true)]
+    {
+        // 240,000 pairs each time: enough to ask, and less than eight for each row that is read, from where on nobody asks.
+        let groups = 24 / often;
+        let of = |pred: &str, vars: [usize; 2]| match third {
+            true => atom(pred, &[vars[0], vars[1], 9]),
+            false => atom(pred, &vars),
+        };
+        let row = |a: usize, b: usize| {
+            let pair = [constant(a), constant(b)];
+            pair.into_iter().chain(third.then(|| constant(0))).collect::<Vec<Term>>()
+        };
+        let shared = |group: usize, k: usize| groups * size + often * group + k;
+        let members = (0..groups * size).map(|x| (x, x / size));
+        let has = members.flat_map(|(x, group)| (0..often).map(move |k| row(x, shared(group, k)))).collect();
+        let nowhere = (0..60_000).map(|k| row(10_000 + k, 0));
+        let back = [row(0, shared(0, 0))].into_iter().chain(nowhere).collect();
+        let rule = |head: Atom, body: Vec<Atom>| Rule { head, body };
+        let mut all = rules(
+            &[("t", &has), ("back", &back)],
+            vec![
+                rule(of("p", [0, 1]), vec![of("t", [0, 1])]),
+                rule(of("p", [0, 2]), vec![of("q", [0, 1]), of("back", [1, 2])]),
+                rule(of("q", [0, 2]), vec![of("p", [0, 1]), of("t", [2, 1])]),
+            ],
+        );
+        all.dense = Dense::Auto;
+        all.arity.values_mut().for_each(|arity| *arity += usize::from(third));
+        let device = Counting::default();
+        let found = evaluate(&device, &all).unwrap();
+        let what = format!("{often} times, {third}");
+        let rows = found.rows();
+        let (p, q) = (&rows[&Symbol::new("p")], &rows[&Symbol::new("q")]);
+        assert_eq!((p.len(), q.len()), (groups * size * often, groups * size * size), "{what}");
+        let component =
+            found.components.iter().find(|component| component.preds.len() == 2).expect("p and q");
+        let pairs = often * groups * size * size;
+        assert_eq!(component.rounds[1].inferences, pairs as u64, "{what}");
+        let (taken, computed) = (device.0.taken.load(SeqCst), device.0.computed.load(SeqCst));
+        assert!(computed > 0, "{what}: no sample");
+        assert_eq!(taken < pairs, left, "{what}: {taken} rows at one time");
+        if left {
+            assert_eq!((component.by_rows, component.by_index), (!third, third), "{what}");
+        }
     }
 }

@@ -601,7 +601,7 @@ Motik et al. [38]. DBSP [39] is a general theory, which we do not use.
 
 **Of the bulk engine.** A program without a relational predicate gets nothing from it. Rationals, strings and sets that a rule creates are computed by a plain evaluator on the processor. Joins have no optimizer. It runs on one machine, in memory.
 
-**Of the evaluation.** Of other engines only Soufflé was run on our hardware, on seven questions: StreamLog was faster in six of them and took two to eight times the memory outside of dense graphs ([results](../public-data/souffle/README.md) of `1.0.0-beta.21`; since `1.0.0-beta.23` it takes [less](performance/measurements.md)). Two questions on six public graphs, chosen to fit the method, say little about other workloads. The program analyses that we timed are made up. The baselines in Section 7.2 are our own older versions. The classics of logic programming are small.
+**Of the evaluation.** Of other engines only Soufflé was run on our hardware, on seven questions: StreamLog was faster in six of them and took 1.2 to 3.6 times the memory outside of dense graphs ([results](../public-data/souffle/README.md)). Two questions on six public graphs, chosen to fit the method, say little about other workloads. The program analyses that we timed are made up. The baselines in Section 7.2 are our own older versions. The classics of logic programming are small.
 
 **Of the proofs.** They are about definitions that were transcribed by hand from the specification. If a rule was misread in the same way in Lean and in Rust, neither would tell.
 

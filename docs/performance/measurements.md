@@ -274,10 +274,39 @@ nothing longer than it is needed. On the M4 Max with `cores` (2026-12-31, median
 The times of `galen` with `1.0.0-beta.22` lay between 3.7 and 5.8 s, so little of its difference may be due to the version. In the analysis of Linux the most memory is taken by a round of joins before the recursion goes row by row, which is as it was. The programs ask for
 the numbers of rows only; one that asks for the rows holds them. With `metal` the memory fell by 14 to 40 %. The two small questions, `hmmer` and `lubm`, took as long as before.
 
+On the Linux machine, in the same way with all 128 threads (2027-01-01), the memory fell by 16 to 50 % with `cores` and by 22 to 60 % with `cuda`, and the times by up to 43 %: that of the closure from 0.43 to 0.24 s and that of the analysis of Linux from 4.90 to 3.80 s. The last one took 3,889 MiB there and 7,347 on the Mac, probably because macOS keeps longer what a program has given back; we have not looked into it.
+
 Depth-first search over tables of a million rows from a file, which reads the columns too, became about twice as fast, most of it because less has to be made when the file is read: 0.145 to 0.071 s for one pass over all rows, 0.319 to 0.118 s for twelve, and 0.273 to 0.134 s where
-the rows have a string and a constant.
+the rows have a string and a constant. On the Linux machine: 0.340 to 0.084 s, 0.763 to 0.141 s and 0.483 to 0.264 s.
 
 **Beside another engine**: [`public-data/souffle`](../../public-data/souffle/README.md) has the same questions for StreamLog and Soufflé on one machine, with the scripts to repeat it.
+
+**Recursions that find most rows many times**: the same questions with `1.0.0-beta.23` and with `1.0.0-beta.24`, which asks a sample before it makes a large join, and uses all threads for what follows. On the Linux machine with all 128 threads (2027-01-01, medians of five, the two in turn; from start to exit, and the most memory resident at one time; that of the graphics card is not counted):
+
+| Question | `cores`, `1.0.0-beta.23` | `cores`, `1.0.0-beta.24` | `cuda`, `1.0.0-beta.23` | `cuda`, `1.0.0-beta.24` |
+| --- | ---: | ---: | ---: | ---: |
+| points-to analysis, httpd | 2.03 s, 5,655 MiB | 1.83 s, 5,447 MiB | 9.68 s, 4,003 MiB | 2.65 s, 6,278 MiB |
+| points-to analysis, PostgreSQL | 3.64 s, 6,293 MiB | 2.82 s, 6,166 MiB | 9.11 s, 4,063 MiB | 3.61 s, 7,112 MiB |
+| points-to analysis, Linux | 3.80 s, 3,889 MiB | 2.79 s, 2,855 MiB | 2.90 s, 2,134 MiB | 2.95 s, 2,981 MiB |
+| a medical ontology (`galen`) | 2.30 s, 2,545 MiB | 2.13 s, 2,540 MiB | 4.20 s, 2,313 MiB | 2.39 s, 2,815 MiB |
+| the packages of Ubuntu | 0.92 s, 692 MiB | 0.58 s, 664 MiB | 0.82 s, 842 MiB | 0.82 s, 873 MiB |
+
+Most of these times is not the evaluation but what is before and after it, above all the reading of the tables. The evaluation alone took, in the order of the rows, 1.30, 2.33, 2.14, 1.92 and 0.65 s with `cores` before and 0.99, 1.35, 0.90, 1.69 and 0.30 s now; with `cuda` 8.69, 7.75, 0.98, 3.62 and 0.30 s before and 0.98, 1.36, 0.87, 1.70 and 0.30 s now.
+**What it costs**: with `cuda` the computer's own memory holds the rows now, 22 to 75 % more of it in the first four questions. Small recursions over a large table, which gain nothing by it, were 4 to 6 % slower with `cores` (two predicates that call each other, from one start over ten million links: 0.355 s for the evaluation instead of 0.336, and 0.506 instead of 0.487). The closure and the same generation, `hmmer` and `lubm` took as long as before, within 6 %.
+
+Two recursions of that kind from a hundred starts over two million links show both sides. With `cores` they took 7.70 and 8.03 s for the evaluation, and take 1.54 and 1.45 s now. With `cuda` the joins are the better way for the first one, and it still takes 1.93 s; for the second one the sample led away from them, and its evaluation became shorter, 1.43 s instead of 2.36, but the whole run longer, 3.76 s instead of 3.09. Where that time goes we do not know yet.
+
+On the M4 Max with its 16 cores, in the same way (2027-01-01):
+
+| Question | `cores`, `1.0.0-beta.23` | `cores`, `1.0.0-beta.24` | `metal`, `1.0.0-beta.23` | `metal`, `1.0.0-beta.24` |
+| --- | ---: | ---: | ---: | ---: |
+| points-to analysis, httpd | 1.74 s, 5,462 MiB | 1.54 s, 5,476 MiB | 9.39 s, 7,802 MiB | 1.95 s, 9,189 MiB |
+| points-to analysis, PostgreSQL | 2.96 s, 6,481 MiB | 2.32 s, 6,551 MiB | 8.67 s, 8,336 MiB | 2.69 s, 10,129 MiB |
+| points-to analysis, Linux | 3.06 s, 7,342 MiB | 2.10 s, 4,723 MiB | 2.51 s, 2,643 MiB | 2.12 s, 4,613 MiB |
+| a medical ontology (`galen`) | 5.46 s, 2,125 MiB | 5.34 s, 2,099 MiB | 4.93 s, 2,427 MiB | 5.21 s, 2,435 MiB |
+| the packages of Ubuntu | 0.67 s, 1,349 MiB | 0.33 s, 706 MiB | 0.39 s, 816 MiB | 0.39 s, 819 MiB |
+
+The times of `galen` overlap, so its differences say nothing. The other questions, the closure and the same generation among them, took as long as before.
 
 **Sets that are built**: a program puts pairs into a set one after the other, first in a predicate and then in a loop of a task. For 10,000 pairs that takes 0.015 s from start to exit and 12 MiB, for
 50,000 pairs 0.037 s and 25 MiB.

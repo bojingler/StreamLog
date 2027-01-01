@@ -613,10 +613,10 @@ from 0.2, 0.3 and 0.4 by the owner's decisions:
   where the relations multiplied have few pairs; and predicates that call each other, as in a points-to analysis, row by row without a
   join (`1.0.0-beta.17`). Still to do: rows with many of all pairs as bits there, too.
 - *The memory of large relations.* Built (`1.0.0-beta.23`): tables read from files are kept by columns, only what a query can read stays after the load, and nothing is held
-  longer than it is needed when a recursion leaves the joins. Still to do: the joins before that, which can take more than all that follows; the indices; and the column of zeros
+  longer than it is needed when a recursion leaves the joins; and a large round of joins is not made where a sample says that it finds most rows many times (`1.0.0-beta.24`). Still to do: the indices; and the column of zeros
   with which every table of the engine begins, a third of a relation with two columns.
-- *When to leave the joins.* A recursion that finds each row many times over should leave them before the round that shows it. A sample of the next join could tell; a limit on the
-  number of pairs alone cannot, since it makes others twice as slow.
+- *When to leave the joins.* Built (`1.0.0-beta.24`): a sample of the next round tells how many pairs lead to a new row, and the lists for the evaluation row by row are made by all threads. The rule that looks at the time of each
+  round is still weighed with what these lists took before.
 - *Recursions that keep an argument.* Built and timed (`1.0.0-beta.5`): such a component is evaluated for each value of the
   argument by itself, without sorting or merging, with any number of constants. Still to do: predicates with more columns, which go
   by indices now, without a join (`1.0.0-beta.18`).

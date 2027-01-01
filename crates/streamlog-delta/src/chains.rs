@@ -16,6 +16,7 @@
 
 use crate::lists::{Block, Lists};
 use crate::matrix::List;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
@@ -41,8 +42,9 @@ pub(crate) struct Chain {
 pub(crate) struct Fixed([List; 2]);
 
 impl Fixed {
-    pub fn of(n: usize, pairs: impl Iterator<Item = (usize, usize)> + Clone) -> Fixed {
-        Fixed([List::of(n, pairs.clone()), List::of(n, pairs.map(|(a, b)| (b, a)))])
+    pub fn of(list: List) -> Fixed {
+        let other = List::of_parts(list.rows(), list.exchanged());
+        Fixed([list, other])
     }
 }
 
@@ -88,6 +90,17 @@ struct Scratch {
     trail: Vec<(u32, u32)>,
 }
 
+/// A first constant that has one of so many pairs, or more, keeps its marks: these take a quarter of the memory of its list then.
+const MANY: usize = 8;
+
+/// Tasks that one thread does: for the predicate `head` and some first constants of a block. `None` stands for all tasks of the block.
+struct Piece {
+    head: usize,
+    block: usize,
+    of: Range<usize>,
+    tasks: Option<Vec<Task>>,
+}
+
 /// Marks `x`; whether it was not marked.
 #[inline]
 fn mark(marks: &mut [u64], x: u32) -> bool {
@@ -102,6 +115,12 @@ type Task = (u32, u32, u32);
 
 /// New rows: each first constant with how many it has, ascending, and all second ones.
 type New = (Vec<(u32, u32)>, Vec<u32>);
+
+/// Tasks for each block of first constants, and how many new rows they begin with in all.
+type Blocks = Vec<(Vec<Task>, usize)>;
+
+/// The marks of a first constant, and which one it is.
+type Marks = (u32, Vec<u64>);
 
 /// How many rows a round has found, and how many are enough to know that there are too many.
 struct Found {
@@ -129,6 +148,9 @@ pub(crate) struct Chains<'a> {
     fixed: Vec<Fixed>,
     /// By the predicate: its rows by the first column and by the second one.
     rows: Vec<[Rows; 2]>,
+    /// By the predicate: for each first constant with very many rows ([`MANY`]) the marks of these. To set them in each round anew would take as long as all rows are
+    /// many, however few the round adds.
+    marks: Vec<HashMap<u32, Mutex<Vec<u64>>>>,
     /// Whether the rows by the second column are read.
     turned: Vec<bool>,
     variants: Vec<Variant>,
@@ -138,8 +160,8 @@ pub(crate) struct Chains<'a> {
 }
 
 impl<'a> Chains<'a> {
-    /// The predicates have the rows `all`, with constants below `n`, of which `new` are those of the last round.
-    pub fn new(n: usize, rules: &'a [Chain], fixed: Vec<Fixed>, all: &[List], new: &[List]) -> Chains<'a> {
+    /// The predicates have the rows `all`, with constants below `n`, of which `new` are those of the last round: the same list if these are all.
+    pub fn new(n: usize, rules: &'a [Chain], fixed: Vec<Fixed>, all: &[List], new: &[&List]) -> Chains<'a> {
         let mut turned = vec![false; all.len()];
         let mut variants = Vec::new();
         let mut middles = vec![0];
@@ -158,9 +180,12 @@ impl<'a> Chains<'a> {
             let mut from = vec![0; n];
             let size = Lists::in_each(n);
             let block = |(k, from): (usize, &mut [u32])| {
-                let mut block = Block::default();
+                let (mut block, mut fresh) = (Block::default(), Vec::new());
                 for (i, from) in (k * size..).zip(from) {
                     let (all, new) = (all.slice(i), new.slice(i));
+                    if !new.is_empty() {
+                        fresh.push(i as u32);
+                    }
                     if new.len() == all.len() {
                         block.add(all.iter().copied());
                         continue;
@@ -173,27 +198,32 @@ impl<'a> Chains<'a> {
                     list.extend(new);
                     block.add(list.into_iter());
                 }
-                block
+                (block, fresh)
             };
             // Each thread makes some of the blocks.
             let some = n.div_ceil(size).div_ceil(parts_for(n + all.len())).max(1);
             let blocks = at_once(from.chunks_mut(some * size).enumerate(), |(part, from)| {
-                (part * some..).zip(from.chunks_mut(size)).map(block).collect::<Vec<Block>>()
+                (part * some..).zip(from.chunks_mut(size)).map(block).collect::<Vec<_>>()
             });
-            let blocks = blocks.into_iter().flatten().collect();
-            let fresh = (0..n as u32).filter(|i| !new.slice(*i as usize).is_empty()).collect();
+            let (blocks, fresh): (Vec<Block>, Vec<Vec<u32>>) = blocks.into_iter().flatten().unzip();
+            let fresh = fresh.concat();
             Rows { lists: Lists::of(n, blocks), from, fresh }
         };
-        let exchanged = |list: &List| {
-            let pairs = (0..n).flat_map(|i| list.row(i).map(move |j| (j, i)));
-            List::of(n, pairs)
-        };
+        let exchanged = |list: &List| List::of_parts(n, list.exchanged());
         let rows = all.iter().zip(new).zip(&turned).map(|((all, new), turned)| {
-            let other = if *turned { by(&exchanged(all), &exchanged(new)) } else { Rows::default() };
+            let other = || {
+                let all_exchanged = exchanged(all);
+                if std::ptr::eq(all, *new) {
+                    return by(&all_exchanged, &all_exchanged);
+                }
+                by(&all_exchanged, &exchanged(new))
+            };
+            let other = if *turned { other() } else { Rows::default() };
             [by(all, new), other]
         });
         let rows = rows.collect();
-        Chains { n, rules, fixed, rows, turned, variants, middles, scratch: Mutex::default() }
+        let marks = all.iter().map(|_| HashMap::new()).collect();
+        Chains { n, rules, fixed, rows, marks, turned, variants, middles, scratch: Mutex::default() }
     }
 
     /// Where the link leads from `i`; if it is `turned`, from the right to the left.
@@ -273,8 +303,8 @@ impl<'a> Chains<'a> {
     }
 
     /// The tasks for a rule from the new rows of these lists of its atom, in blocks of so many first constants.
-    fn backwards(&self, variant: Variant, number: u32, lists: &[u32], size: usize) -> Vec<Vec<Task>> {
-        let mut buckets = vec![Vec::new(); self.n.div_ceil(size)];
+    fn backwards(&self, variant: Variant, number: u32, lists: &[u32], size: usize) -> Blocks {
+        let mut buckets: Blocks = vec![Default::default(); self.n.div_ceil(size)];
         let before = &self.rules[variant.rule].links[..variant.at];
         self.with_scratch(|scratch| {
             for s in lists {
@@ -289,9 +319,12 @@ impl<'a> Chains<'a> {
                         }
                     }),
                 }
+                let new = self.added(variant).new_ones(*s as usize).len();
                 for x in found.drain(..) {
                     known[x as usize / 64] = 0;
-                    buckets[x as usize / size].push((x, number, *s));
+                    let (tasks, rows) = &mut buckets[x as usize / size];
+                    tasks.push((x, number, *s));
+                    *rows += new;
                 }
             }
         });
@@ -324,18 +357,27 @@ impl<'a> Chains<'a> {
         }
     }
 
-    /// The new rows of the predicate `head` that the tasks lead to: each first constant with how many it has, ascending, and all second ones. It
-    /// ends early if the round has found enough.
-    fn found(&self, head: usize, of: Range<usize>, tasks: &[&[Task]], so_far: &Found) -> New {
-        let (mut firsts, mut seconds) = (Vec::new(), Vec::new());
+    /// The new rows of the predicate `head` that the tasks lead to: each first constant with how many it has, ascending, and all second ones; and the marks that are
+    /// to be kept from now on. It ends early if the round has found enough.
+    fn found(&self, head: usize, of: Range<usize>, tasks: &[&[Task]], so_far: &Found) -> (New, Vec<Marks>) {
+        let (mut firsts, mut seconds, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         let count: usize = tasks.iter().map(|tasks| tasks.len()).sum();
         let mut one = |x: u32, tasks: &mut dyn Iterator<Item = (u32, u32)>, scratch: &mut Scratch| {
             if so_far.are_enough() {
                 return;
             }
             let there = self.rows[head][0].lists.get(x as usize);
-            for z in there {
-                mark(&mut scratch.known, *z);
+            let marks =
+                self.marks[head].get(&x).map(|marks| marks.lock().unwrap_or_else(PoisonError::into_inner));
+            // The marks that are kept take the place of those that are empty.
+            let kept_marks = marks.map(|mut marks| {
+                std::mem::swap(&mut scratch.known, &mut *marks);
+                marks
+            });
+            if kept_marks.is_none() {
+                there.iter().for_each(|z| {
+                    mark(&mut scratch.known, *z);
+                });
             }
             for (number, s) in tasks {
                 let variant = self.variants[number as usize];
@@ -343,7 +385,14 @@ impl<'a> Chains<'a> {
                     self.forwards(variant.rule, variant.at + 1, x, *y, scratch);
                 }
             }
-            there.iter().chain(&scratch.found).for_each(|z| scratch.known[*z as usize / 64] = 0);
+            if let Some(mut marks) = kept_marks {
+                std::mem::swap(&mut scratch.known, &mut *marks);
+            } else if there.len() >= self.n.div_ceil(MANY) {
+                let empty = vec![0; scratch.known.len()];
+                kept.push((x, std::mem::replace(&mut scratch.known, empty)));
+            } else {
+                there.iter().chain(&scratch.found).for_each(|z| scratch.known[*z as usize / 64] = 0);
+            }
             for (middle, y) in scratch.trail.drain(..) {
                 scratch.seen[middle as usize][y as usize / 64] = 0;
             }
@@ -379,7 +428,32 @@ impl<'a> Chains<'a> {
                 one((of.start + k) as u32, &mut of_one, scratch);
             }
         });
-        (firsts, seconds)
+        ((firsts, seconds), kept)
+    }
+
+    /// The tasks of a block, which begin with so many new rows each. First constants that lie side by side may have most of the work, so a block with several times its
+    /// `share` of it is cut between two of them.
+    fn pieces(&self, whole: Piece, tasks: &[&(Vec<Task>, usize)], share: usize) -> Vec<Piece> {
+        if tasks.iter().map(|(_, rows)| rows).sum::<usize>() / 4 <= share {
+            return vec![whole];
+        }
+        let mut tasks: Vec<Task> = tasks.iter().flat_map(|(tasks, _)| tasks).copied().collect();
+        tasks.sort_unstable();
+        let new =
+            |(_, number, s): &Task| self.added(self.variants[*number as usize]).new_ones(*s as usize).len();
+        let (mut pieces, mut piece, mut rows) = (Vec::new(), Vec::new(), 0);
+        for of_one in tasks.chunk_by(|a, b| a.0 == b.0) {
+            rows += of_one.iter().map(new).sum::<usize>();
+            piece.extend_from_slice(of_one);
+            if rows >= share {
+                pieces.push(std::mem::take(&mut piece));
+                rows = 0;
+            }
+        }
+        pieces.push(piece);
+        let bounds = |tasks: &[Task]| Some(tasks.first()?.0 as usize..tasks.last()?.0 as usize + 1);
+        let pieces = pieces.into_iter().filter_map(|tasks| Some((bounds(&tasks)?, tasks)));
+        pieces.map(|(of, tasks)| Piece { of, tasks: Some(tasks), ..whole }).collect()
     }
 
     /// The next round, which may add so many rows. `None` if it has too many inferences, and then nothing is done.
@@ -388,18 +462,25 @@ impl<'a> Chains<'a> {
             self.variants.iter().map(|variant| &self.added(*variant).fresh[..]).collect();
         // By how much there is to do for each variant it is cut into parts.
         let lists: usize = sources.iter().map(|lists| lists.len()).sum();
-        let each = lists.div_ceil(4 * parts_for(lists * 16)).max(1);
+        // Few lists may be long ones, and are soon looked at.
+        let new: usize = if lists < 1 << 12 {
+            let new = |(variant, lists): (&Variant, &&[u32])| -> usize {
+                lists.iter().map(|s| self.added(*variant).new_ones(*s as usize).len()).sum()
+            };
+            self.variants.iter().zip(&sources).map(new).sum()
+        } else {
+            lists * 16
+        };
+        let alone = parts_for(new) == 1;
+        let each = lists.div_ceil(4 * parts_for(new)).max(1);
         let cut = || {
             let numbered = sources.iter().zip(0u32..);
             numbered.flat_map(|(lists, number)| lists.chunks(each).map(move |part| (number, part)))
         };
         let of = |number: u32| self.variants[number as usize];
         let count = |(number, part): (u32, &[u32])| self.inferences(of(number), part);
-        let inferences: u64 = if parts_for(lists * 16) == 1 {
-            cut().map(count).sum()
-        } else {
-            at_once(cut(), count).into_iter().sum()
-        };
+        let inferences: u64 =
+            if alone { cut().map(count).sum() } else { at_once(cut(), count).into_iter().sum() };
         if heavy(inferences) {
             return None;
         }
@@ -409,26 +490,49 @@ impl<'a> Chains<'a> {
         let back = |(number, part): (u32, &[u32])| {
             (self.rules[of(number).rule].head, self.backwards(of(number), number, part, size))
         };
-        let tasks: Vec<(usize, Vec<Vec<Task>>)> =
+        let tasks: Vec<(usize, Blocks)> =
             if parts == 1 { cut().map(back).collect() } else { at_once(cut(), back) };
         let blocks = self.n.div_ceil(size);
-        let so_far = Found { rows: AtomicUsize::new(0), most: rows };
-        let work = (0..self.rows.len()).flat_map(|head| (0..blocks).map(move |block| (head, block)));
-        let find = |(head, block): (usize, usize)| {
-            let of: Vec<&[Task]> = tasks
-                .iter()
-                .filter(|(of, buckets)| *of == head && !buckets[block].is_empty())
-                .map(|(_, buckets)| &buckets[block][..])
-                .collect();
-            self.found(head, block * size..self.n.min((block + 1) * size), &of, &so_far)
+        let of_block = |head: usize, block: usize| {
+            tasks.iter().filter(move |(of, _)| *of == head).map(move |(_, blocks)| &blocks[block])
         };
-        let found: Vec<New> = if parts == 1 { work.map(find).collect() } else { at_once(work, find) };
+        let all: usize = tasks.iter().flat_map(|(_, blocks)| blocks.iter().map(|(_, rows)| rows)).sum();
+        // One thread does all there is, or each a share of it.
+        let share = if parts == 1 { usize::MAX } else { all.div_ceil(parts).max(1) };
+        let pieces = |(head, block): (usize, usize)| {
+            let of = block * size..self.n.min((block + 1) * size);
+            let whole = Piece { head, block, of, tasks: None };
+            self.pieces(whole, &of_block(head, block).collect::<Vec<_>>(), share)
+        };
+        let work = (0..self.rows.len()).flat_map(|head| (0..blocks).map(move |block| (head, block)));
+        let work = if parts == 1 { work.map(pieces).collect() } else { at_once(work, pieces) };
+        let so_far = Found { rows: AtomicUsize::new(0), most: rows };
+        let find = |Piece { head, block, of, tasks }: Piece| {
+            let found = match &tasks {
+                Some(tasks) => self.found(head, of, &[tasks], &so_far),
+                None => {
+                    let tasks = of_block(head, block).map(|(tasks, _)| &tasks[..]);
+                    self.found(
+                        head,
+                        of,
+                        &tasks.filter(|tasks| !tasks.is_empty()).collect::<Vec<_>>(),
+                        &so_far,
+                    )
+                }
+            };
+            (head, block, found)
+        };
+        let work = work.into_iter().flatten();
+        let found: Vec<_> = if parts == 1 { work.map(find).collect() } else { at_once(work, find) };
         drop(tasks);
-        let mut found = found.into_iter();
+        let mut by_head: Vec<Vec<Vec<New>>> = vec![vec![Vec::new(); blocks]; self.rows.len()];
+        for (head, block, (new, kept)) in found {
+            by_head[head][block].push(new);
+            self.marks[head].extend(kept.into_iter().map(|(x, marks)| (x, Mutex::new(marks))));
+        }
         let mut added = Vec::with_capacity(self.rows.len());
-        for (rows, turned) in self.rows.iter_mut().zip(&self.turned) {
-            let new: Vec<New> = found.by_ref().take(blocks).collect();
-            added.push(new.iter().map(|(_, seconds)| seconds.len()).sum());
+        for ((rows, new), turned) in self.rows.iter_mut().zip(by_head).zip(&self.turned) {
+            added.push(new.iter().flatten().map(|(_, seconds)| seconds.len()).sum());
             let [by_first, by_second] = rows;
             by_first.settle();
             by_second.settle();
@@ -487,6 +591,7 @@ impl<'a> Chains<'a> {
         // A table is larger than what it is made of, so all that only the rounds read goes before the first one, and the
         // lists of each predicate before the next one.
         self.fixed = Vec::new();
+        self.marks = Vec::new();
         self.scratch = Mutex::default();
         let lists: Vec<Lists> =
             std::mem::take(&mut self.rows).into_iter().map(|[by_first, _]| by_first.lists).collect();
@@ -525,16 +630,18 @@ impl<'a> Chains<'a> {
 }
 
 /// Puts the new rows at the end of the lists by the first column. Each part of them is for so many blocks of lists.
-fn append(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
+fn append(rows: &mut Rows, size: usize, new: &[Vec<New>], alone: bool) {
     let each_block = Lists::in_each(rows.from.len());
     let work = rows.lists.blocks.chunks_mut(size / each_block).zip(new).enumerate();
-    let each = |(part, (blocks, (firsts, seconds))): (usize, (&mut [Block], &New))| {
-        let mut rest = &seconds[..];
-        for (x, count) in firsts {
-            let (of_one, others) = rest.split_at(*count as usize);
-            let i = *x as usize - part * size;
-            blocks[i / each_block].extend(i % each_block, of_one.iter().copied());
-            rest = others;
+    let each = |(part, (blocks, new)): (usize, (&mut [Block], &Vec<New>))| {
+        for (firsts, seconds) in new {
+            let mut rest = &seconds[..];
+            for (x, count) in firsts {
+                let (of_one, others) = rest.split_at(*count as usize);
+                let i = *x as usize - part * size;
+                blocks[i / each_block].extend(i % each_block, of_one.iter().copied());
+                rest = others;
+            }
         }
     };
     if alone {
@@ -542,11 +649,11 @@ fn append(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
     } else {
         at_once(work, each);
     }
-    rows.fresh = new.iter().flat_map(|(firsts, _)| firsts.iter().map(|(x, _)| *x)).collect();
+    rows.fresh = new.iter().flatten().flat_map(|(firsts, _)| firsts.iter().map(|(x, _)| *x)).collect();
 }
 
 /// The same by the second column.
-fn append_exchanged(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
+fn append_exchanged(rows: &mut Rows, size: usize, new: &[Vec<New>], alone: bool) {
     let each_block = Lists::in_each(rows.from.len());
     let parts = rows.from.len().div_ceil(size);
     let sort = |(firsts, seconds): &New| {
@@ -560,7 +667,7 @@ fn append_exchanged(rows: &mut Rows, size: usize, new: &[New], alone: bool) {
         buckets
     };
     let buckets: Vec<Vec<Vec<(u32, u32)>>> =
-        if alone { new.iter().map(sort).collect() } else { at_once(new, sort) };
+        if alone { new.iter().flatten().map(sort).collect() } else { at_once(new.iter().flatten(), sort) };
     let from = &rows.from;
     let work = rows.lists.blocks.chunks_mut(size / each_block).enumerate();
     let each = |(part, blocks): (usize, &mut [Block])| {
@@ -635,6 +742,67 @@ mod tests {
         }
     }
 
+    /// Ten first constants with a thousand new rows each, in one block: one piece if that is the share of a thread, and else one for each that has as much as a share.
+    #[test]
+    fn a_block_with_far_more_than_its_share_is_cut_between_two_constants() {
+        let n = 2000;
+        let rows = List::of(n, (0..10).flat_map(|x| (0..1000).map(move |z| (100 + x, 2 * z))));
+        let rules = [Chain { head: 0, links: vec![Link::Own { pred: 0, back: false }; 2], differ: false }];
+        let component = Chains::new(n, &rules, Vec::new(), std::slice::from_ref(&rows), &[&rows]);
+        let tasks = component.backwards(component.variants[0], 0, &component.rows[0][0].fresh, n);
+        assert_eq!((tasks.len(), tasks[0].0.len(), tasks[0].1), (1, 10, 10_000));
+        for (share, expected) in [(10_000, 1), (2_500, 1), (2_400, 4), (1_500, 5), (1_000, 10), (1, 10)] {
+            let whole = Piece { head: 0, block: 0, of: 0..n, tasks: None };
+            let pieces = component.pieces(whole, &[&tasks[0]], share);
+            assert_eq!(pieces.len(), expected, "{share}");
+            if expected > 1 {
+                let all: Vec<Task> = pieces.iter().flat_map(|piece| piece.tasks.clone().unwrap()).collect();
+                assert!(all.iter().map(|(x, ..)| *x).eq(100..110), "{share}");
+                let bounds: Vec<usize> =
+                    pieces.iter().flat_map(|piece| [piece.of.start, piece.of.end]).collect();
+                assert!(bounds.is_sorted() && bounds[0] == 100 && bounds[bounds.len() - 1] == 110, "{share}");
+            }
+        }
+    }
+
+    /// A few first constants that lie side by side come to have a pair with most of the others: so much that several threads share it, and the marks are kept.
+    #[test]
+    fn a_few_first_constants_with_all_the_work_are_as_by_the_definition() {
+        let n = 3000;
+        for seed in 0..4 {
+            let rng = &mut Rng::new(seed);
+            let links = (0..n).flat_map(|i| (0..8).map(move |_| i)).map(|i| (i, rng.below(n))).collect();
+            let fixed: Vec<Vec<(usize, usize)>> = vec![links];
+            // Twelve begin, side by side or scattered.
+            let begin = |k: usize| (if seed % 2 == 0 { 100 + k } else { 100 + k * k * k }, 7 * k);
+            let first = vec![(0..12).map(begin).collect::<Pairs>(), Pairs::new()];
+            let own = |pred| Link::Own { pred, back: false };
+            let to = |back| Link::Fixed { relation: 0, back };
+            let mut rules = vec![
+                Chain { head: 1, links: vec![own(0), to(true)], differ: false },
+                Chain { head: 0, links: vec![own(1), to(false)], differ: seed == 3 },
+            ];
+            if seed > 1 {
+                rules.push(Chain { head: 0, links: vec![own(0), own(1)], differ: false });
+            }
+            let (expected, rounds) = by_definition(n, &rules, &fixed, (&first, &first));
+            assert!(rounds.iter().any(|round| round.inferences > 200_000), "{rounds:?}");
+            let lists: Vec<List> = first.iter().map(|rows| List::of(n, rows.iter().copied())).collect();
+            let of = fixed.iter().map(|pairs| Fixed::of(List::of(n, pairs.iter().copied()))).collect();
+            let mut component = Chains::new(n, &rules, of, &lists, &lists.iter().collect::<Vec<_>>());
+            let mut told = Vec::new();
+            assert_eq!(component.run(usize::MAX, &|_| false, &mut |round| told.push(round)), Ok(false));
+            assert_eq!(told, rounds, "seed {seed}");
+            assert!(component.marks.iter().any(|marks| marks.len() > 5), "seed {seed}");
+            let constants: Vec<u32> = (0..n as u32).collect();
+            for (table, expected) in component.tables(&constants).iter().zip(&expected) {
+                let (firsts, seconds) = table[expected.len()..].split_at(expected.len());
+                let rows = firsts.iter().zip(seconds).map(|(x, z)| (*x as usize, *z as usize));
+                assert!(rows.eq(expected.iter().copied()), "seed {seed}");
+            }
+        }
+    }
+
     #[test]
     fn the_rounds_and_the_rows_are_those_of_the_definition() {
         let (mut rows, mut deepest) = (0, 0);
@@ -675,8 +843,8 @@ mod tests {
                 rows.iter().map(|rows| List::of(n, rows.iter().copied())).collect()
             };
             let (all, new) = (lists(&first), lists(&last));
-            let of = || fixed.iter().map(|pairs| Fixed::of(n, pairs.iter().copied())).collect();
-            let mut component = Chains::new(n, &rules, of(), &all, &new);
+            let of = || fixed.iter().map(|pairs| Fixed::of(List::of(n, pairs.iter().copied()))).collect();
+            let mut component = Chains::new(n, &rules, of(), &all, &new.iter().collect::<Vec<_>>());
             let run = |component: &mut Chains<'_>, most: usize| {
                 let mut told = Vec::new();
                 component.run(most, &|_| false, &mut |round| told.push(round)).map(|left| {
@@ -700,9 +868,15 @@ mod tests {
             let most = expected.iter().map(Pairs::len).max().unwrap_or(0);
             let grown =
                 expected.iter().zip(&first).any(|(all, first)| all.len() == most && first.len() < most);
-            assert_eq!(run(&mut Chains::new(n, &rules, of(), &all, &new), most), Ok(rounds));
+            assert_eq!(
+                run(&mut Chains::new(n, &rules, of(), &all, &new.iter().collect::<Vec<_>>()), most),
+                Ok(rounds)
+            );
             if grown {
-                assert!(run(&mut Chains::new(n, &rules, of(), &all, &new), most - 1).is_err());
+                assert!(
+                    run(&mut Chains::new(n, &rules, of(), &all, &new.iter().collect::<Vec<_>>()), most - 1)
+                        .is_err()
+                );
             }
         }
         assert!(rows > 50_000 && deepest > 8, "{rows} rows, {deepest} rounds");

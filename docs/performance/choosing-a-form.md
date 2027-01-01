@@ -23,9 +23,9 @@ inferences means many rounds, or much that is read in each.
 | `row by row: …` | lists by the first argument, and marks for what is there | memory for the rows, next to nothing for a row that is found again |
 | `by indices: …` | each new row looks the other atoms up, and what is there already is dropped at once | memory for the rows, little time for a row that is found again |
 
-The last two lines stand there only if the engine really left the joins, which it decides by the clock, so a small table may not show them.
+The last two lines stand there only if the engine really left the joins, which it decides by the clock and by samples, so a small table may not show them.
 
-Joins are not bad: where each row is found once or twice they are the fastest way, above all on a GPU, and every component begins with them. The engine leaves them by itself when they take too long for the new rows that they find, or have no memory for a round.
+Joins are not bad: where most rows are found once they are the fastest way, above all on a GPU, and every component begins with them. The engine leaves them by itself when they take too long for the new rows that they find, when a sample tells that a large round would find most of them several times (since `1.0.0-beta.24`), or when there is no memory for a round.
 So the task is to write a form that *lets* it: predicates with up to four arguments, and in recursive clauses no aggregates. With fewer than 64 constants joins do everything, and that is fast enough. Clauses without recursion are looked at more closely from about a million ways on.
 
 ## Which form for which question

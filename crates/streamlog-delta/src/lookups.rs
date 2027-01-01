@@ -851,9 +851,9 @@ struct Lookups<K> {
     whole: Vec<Option<Table<K>>>,
     /// Of the predicates of the component, and of the complete ones.
     sizes: (Vec<Size>, Vec<Size>),
-    /// The rules in an order that fitted these sizes, and how many rows the component had then.
+    /// The rules in an order that fitted these sizes, and how many rows each predicate of the component had then.
     plans: Vec<Plan>,
-    planned: usize,
+    planned: Vec<usize>,
     indices: Vec<Index<K>>,
     /// How many rows were looked at for a new row in the last round.
     each: usize,
@@ -868,7 +868,7 @@ fn values<K: Key>(row: K, columns: usize, bits: u32) -> impl Iterator<Item = u32
     (0..columns as u32).rev().map(move |j| row.value(j * bits, bits))
 }
 
-/// How many times as many rows are another occasion to order the atoms.
+/// How many times as many rows of a predicate are another occasion to order the atoms.
 const GROWN: usize = 4;
 
 /// How many rows wait for the same part of a set.
@@ -960,7 +960,7 @@ impl<K: Key> Lookups<K> {
         });
         let own = own.collect();
         let whole = fixed.iter().map(|_| None).collect();
-        let (plans, planned, indices) = (Vec::new(), 0, Vec::new());
+        let (plans, planned, indices) = (Vec::new(), Vec::new(), Vec::new());
         let mut lookups =
             Lookups { bits, constants, rules, own, fixed, whole, sizes, plans, planned, indices, each: 16 };
         lookups.plan();
@@ -1015,7 +1015,7 @@ impl<K: Key> Lookups<K> {
                 });
             }
         }
-        self.planned = self.sizes.0.iter().map(|size| size.rows).sum();
+        self.planned = self.sizes.0.iter().map(|size| size.rows).collect();
     }
 
     fn holds(&self, test: &Test, values: &[u32]) -> bool {
@@ -1219,7 +1219,9 @@ impl<K: Key> Lookups<K> {
                 index.enter(&self.own[p].new, bits);
             }
         }
-        if self.sizes.0.iter().map(|size| size.rows).sum::<usize>() >= GROWN * self.planned {
+        // Each by itself: a large one would hide that a small one is not small any more.
+        let grown = |(size, planned): (&Size, &usize)| size.rows >= GROWN * (*planned).max(1);
+        if self.sizes.0.iter().zip(&self.planned).any(grown) {
             self.plan();
         }
         Ok(Round { added: self.own.iter().map(|own| own.new.count()).collect(), inferences })
@@ -1592,6 +1594,53 @@ mod tests {
         assert!(rows > 50_000 && longest > 5, "{rows} rows, {longest} rounds");
         let (rows, _) = compared::<u128>(0..3000);
         assert!(rows > 10_000, "{rows} rows");
+    }
+
+    /// A predicate that grows beside a large one that does not: the atoms are ordered by what it has now, and not by what it once had.
+    #[test]
+    fn the_atoms_are_ordered_anew_when_one_predicate_has_grown() {
+        let (n, v) = (4000, Arg::Var);
+        let rows = |pairs: Vec<[u32; 2]>| Rows { columns: 2, data: pairs.concat() };
+        // up(x, z) :- up(x, y), child(y, z), large(z, w), and nothing is ever added to the large one.
+        let atom = |of: Of, args: [Arg; 2]| Atom { of, args: args.to_vec(), negated: false };
+        let rule = |head: usize, slots: [Arg; 2], atoms: Vec<Atom>| Rule {
+            head,
+            slots: slots.to_vec(),
+            atoms,
+            tests: Vec::new(),
+        };
+        let up = vec![
+            atom(Of::Own(0), [v(0), v(1)]),
+            atom(Of::Fixed(0), [v(1), v(2)]),
+            atom(Of::Own(1), [v(2), v(3)]),
+        ];
+        let large = vec![atom(Of::Own(1), [v(0), v(1)]), atom(Of::Fixed(1), [v(1), v(2)])];
+        let children = (0..n / 3 - 1).flat_map(|y| (1..4).map(move |k| [y, 3 * y + k])).collect();
+        let all = vec![rows(vec![[0, 0]]), rows((0..n).map(|i| [i, i]).collect())];
+        let given = Given {
+            constants: (0..n).collect(),
+            rules: vec![rule(0, [v(0), v(2)], up), rule(1, [v(0), v(2)], large)],
+            fixed: vec![rows(children), rows(vec![[5, 5]])],
+            new: all.clone(),
+            all,
+            ..Given::default()
+        };
+        let mut component = Lookups::<u64>::new(given);
+        let (mut rounds, mut planned) = (0, 1);
+        loop {
+            let before = component.planned.clone();
+            let round = component.round(usize::MAX).expect("no limit");
+            rounds += 1;
+            planned += usize::from(component.planned != before);
+            for (size, planned) in component.sizes.0.iter().zip(&component.planned) {
+                assert!(size.rows < GROWN * planned.max(&1), "{} rows, ordered for {planned}", size.rows);
+            }
+            if round.added == [0, 0] {
+                break;
+            }
+        }
+        assert!(component.sizes.0[0].rows > 3000 && rounds > 6, "{rounds} rounds");
+        assert!((4..=rounds).contains(&planned), "ordered {planned} times in {rounds} rounds");
     }
 
     /// In place, in a table and as bits, a group has what was entered.

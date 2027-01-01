@@ -427,15 +427,21 @@ a machine. With more constants, or without memory for the matrices, the componen
 
 **Predicates that call each other** (since `1.0.0-beta.17`, `chains.rs`). A points-to analysis has rules like `va(x, y) :- vf(z, x), ma(z, w), vf(w, y)` over three predicates, each of which needs the others. If
 all predicates of a component have two columns of one kind, and in every recursive rule the atoms are a *chain* that leads from the first argument of the head to the second, each to the next by one
-variable, its rounds need no joins and no sorting. They run on the host, whatever the device is. To begin with them has a price: the constants of all that the rules read and of all rows held are numbered and put into lists,
-which takes some 50 ns a row. After that a round takes about as much for each new row, and next to nothing for a row that is found again. Joins take next to nothing to begin with, but time for each inference, and in each round often for all that the rules read.
+variable, its rounds need no joins and no sorting. They run on the host, whatever the device is. To begin with them has a price: the constants of all that the rules read and of all rows held are numbered and put into lists.
+The engine reckons with 50 ns a row, as measured when one thread did most of it; since `1.0.0-beta.24` all threads do, and it takes less. After that a round takes about as much for each new row, and next to nothing for a row that is found again. Joins take next to nothing to begin with, but time for each inference, and in each round often for all that the rules read.
 So the component begins with joins, and from the second round on the engine looks at how long they take. What a round took beyond 50 ns for each new row is lost. The joins are left when half of the price is lost, or an eighth of it in one round
 (`Lost` in `datalog.rs`). A recursion that finds few rows twice ends with joins therefore, above all on a graphics card, whose joins are fast, and so does a small one over a large table. The joins are also left, and the round begins again, when one of them would have
-more than eight pairs for each row read or held (`join_most`), or when the device has no memory for the round. Which round that is may differ from run to run; the rows, the rounds and the inferences do not. The rows of each predicate lie in lists by the first constant, and by the second one where a
+more than eight pairs for each row read or held (`join_most`), or when the device has no memory for the round. Which round that is may differ from run to run; the rows, the rounds and the inferences do not.
+
+Time tells only afterwards that a round was not worth it, and one large round can take more memory than all that follows. So a join that would have 131,072 pairs or more, and half as many as there are rows read or held, first asks a *sample* (since `1.0.0-beta.24`,
+`derived_often`). The same round is evaluated on the same device for some rows of the head only: those whose value, in the column that the atoms bind first, leaves a certain remainder when it is divided by a prime number between 7 and 2,039. All ways to these rows are in it, so it tells how many pairs lead to a
+row that is not there yet. If these are more than one and a half, the joins are left. Else the join is made. The next sample is taken when four times as many rows are held. A sample that itself has too many pairs tells nothing, and the joins stay.
+In the points-to analyses that we have seven to eight pairs lead to a new row in the second round. The sample computes with the codes and makes no answer, so the rows, the rounds and the inferences are the same with it. The rows of each predicate lie in lists by the first constant, and by the second one where a
 chain is gone through that way; what the last round added stands at the end of each list. A round takes each rule once for each of its atoms on the component:
 
 - *Backwards.* From the last round's rows of this atom the chain is gone back to the first argument of the head. What is found, this constant and the place where the chain goes on, is put into buckets by the constant.
-- *Forwards.* Each first constant belongs to one thread. That one marks which rows are there, and goes on from every place to the end of the chain: what is not marked is new. In the middle of a chain it
+- *Forwards.* Each first constant belongs to one thread. (The threads get pieces with about as much to do, not as many constants: those that have most of the rows may lie side by side.) That one marks which rows are there, unless the constant has an eighth of all pairs or
+  more and keeps its marks from round to round, and goes on from every place to the end of the chain: what is not marked is new. In the middle of a chain it
   marks where it has been, since from there it would find the same again.
 
 At the end each list is sorted once. The rows, the rounds and the rows that each adds are those of the joins, and so are the inferences: they are counted by the lengths of the lists. An atom of another component may
@@ -452,7 +458,7 @@ a row may be derived some hundred times, and all of them stood in memory at once
 
 - *One atom reads the new rows.* As in the joins, each rule is taken once for each of its atoms on the component; that atom goes through the rows of the last round, and the others are looked up by the columns whose values are known by then.
 - *The order of the others* follows the number of rows that a look will find, estimated from how often each constant stands in each column: a constant that many rows have is also asked for often, so it counts as often as it is there. When
-  the component has four times as many rows as at the last time, the order is chosen again.
+  one predicate has four times as many rows as at the last time, the order is chosen again. (Until `1.0.0-beta.23` all of them together had to, and the growth of a small one beside a large one went unseen.)
 - *What a rule only passes on comes last.* In the first of these rules a new row of `hpt` gives `o` to the head and to nothing else. Such rows often differ in that column alone, and each would begin the same search. So the new rows that are alike in all
   other columns are taken together, the other atoms are looked up once for them, and their last values are gone through at the end.
 - *The set.* A row is one number, the bits of its columns side by side, 64 of them or 128. The rows of a predicate are held by all columns but the last one, and behind each such beginning lie the values of the last: some of them in place, more in a table,

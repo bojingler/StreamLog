@@ -266,7 +266,7 @@ pub fn report(
         if component.by_rows {
             let _ = writeln!(
                 out,
-                "  {BY_ROWS}: from the round on where the joins took too long for what they found, or had no memory for it, the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
+                "  {BY_ROWS}: from the round on where the joins took too long for what they found, or would have by a sample, or had no memory for it, the new rows of each round are found on the host, one first argument after the other; every recursive rule is a chain of atoms with two arguments, so nothing is sorted or merged",
             );
         }
         // The same without a derived row that is not new.
@@ -278,7 +278,7 @@ pub fn report(
         } else if component.by_index {
             let _ = writeln!(
                 out,
-                "  {BY_INDEX}: from the round on where the joins took too long for what they found, or had no memory for it, each rule goes through the new rows of one atom and looks the others up, on the host; a derived row that is there already is dropped at once, so nothing is sorted or merged",
+                "  {BY_INDEX}: from the round on where the joins took too long for what they found, or would have by a sample, or had no memory for it, each rule goes through the new rows of one atom and looks the others up, on the host; a derived row that is there already is dropped at once, so nothing is sorted or merged",
             );
         }
         for i in own {

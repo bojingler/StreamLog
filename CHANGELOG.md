@@ -16,6 +16,35 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.24`
+
+**Large recursions that find most rows many times take less time, on a graphics card a fraction of it.** Nothing changed in the language, and no answer changed.
+
+On Linux with an RTX 4090 the points-to analysis of httpd, 325 million rows, takes 2.6 s with `cuda` instead of 9.7, that of PostgreSQL 3.6 instead of 9.1, and a medical ontology 2.4 instead of 4.2; with the processor's 128 threads the analysis of Linux takes 2.8 s instead of 3.8 and the packages of Ubuntu 0.58 instead of 0.92
+([figures](docs/performance/measurements.md)). It has its price: with `cuda` the computer's own memory holds more, 22 to 75 % in the four largest questions, and small recursions over a large table take some hundredths of a second longer. On an M4 Max the analysis of httpd takes 2.0 s with `metal` instead of 9.4, and the packages 0.33 s with `cores` instead of 0.67.
+
+#### Changed
+
+- **A recursion leaves the joins before a round that would find most rows many times**, as the second round of a points-to analysis does. Until now the engine knew that only when the round was over. A join with many pairs now asks a sample first, which takes a few
+  milliseconds: the same round for some rows of the head ([how](docs/implementation/device-contract.md)). And the lists that the evaluation row by row begins with are made by all threads, where one had done most of it.
+- **The evaluation row by row cuts its rounds by the work in them.** Where few constants in the first place have most of the rows and lie side by side, one thread did nearly all. And a constant with very many rows keeps the marks of them from round to round, so that
+  rounds that add little take little time.
+- **The evaluation by indices orders the atoms of a rule anew as soon as one predicate has four times as many rows**, and not only when all of them together have. Beside a large predicate the growth of a small one went unseen, and single rounds looked at hundreds of rows
+  for each that they found.
+- **The comparison with Soufflé has StreamLog's figures of this version** ([`public-data/souffle`](public-data/souffle/README.md)): faster in all questions but one, 2.5 to 12 times outside of dense graphs, with 1.2 to 3.6 times the memory; with `1.0.0-beta.21` it was two to eight times.
+
+#### Fixed
+
+- `streamlog --version` names the right commit also in a program built in a worktree of git. It kept the commit of the first build there. Packages and programs from crates.io were not concerned.
+
+#### Verified
+
+On an Apple M3 Ultra and on Linux with an RTX 4090. What ran under Windows is in the notes of the release.
+
+- 904 tests on macOS and 902 on Linux, the 385 conformance cases on every device of the two machines, and every device check. On Linux the tests of the bulk engine ran once more with all limits so small that every small program goes the ways of a large one.
+- 28 faults planted in the new code: 24 are caught by a test, and the other four cost only time or memory.
+- Twenty questions with this version and with `1.0.0-beta.23`, the same answers each time: all of them on the Linux machine with `cores`, and seventeen with `cuda`; twelve of them on an M4 Max with `cores`, and nine with `metal`.
+
 ## [1.0.0-beta.23] - 2027-01-01
 
 The seventeenth published beta. **Large tables and relations take less memory, many about half.** Nothing changed in the language, and no answer changed.

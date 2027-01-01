@@ -82,6 +82,7 @@ use crate::matrix::{Adding, Adds, Bits, Domain, ELEMENTS, List, Loops, Sum};
 use crate::pace::{Journey, Offer, Pace, Trials, Work, soonest};
 use crate::tuples::{Codes, Extensions, Tuples, Wrong, tuple_cmp};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1042,6 +1043,9 @@ impl Compiled {
 /// what a step makes of them, its allocation fails and says so.
 pub const MAX_ROWS: usize = u32::MAX as usize - 1;
 
+/// A question that a join with more than so many pairs asks.
+type Asks<'d> = (usize, &'d dyn Fn() -> Res<bool>);
+
 /// The steps of an evaluation. A relation may have many millions of rows, and a step makes
 /// several buffers of its length; so a step takes its tables by value where the caller is done
 /// with them, and gives each back as soon as it has read it.
@@ -1051,9 +1055,18 @@ struct Evaluator<'d, D: Device> {
     inferences: u64,
     /// The pairs that a join may have. One with more is [`TOO_LARGE`]: there is a better way then.
     most: usize,
+    /// A join with more pairs than this asks first whether the round derives most rows several times ([`derived_often`]), and is [`TOO_LARGE`] if it does. It
+    /// asks once in a round.
+    doubt: Cell<Option<Asks<'d>>>,
+    /// For a sample: one of so many values only, of the variable of a rule's head that its atoms bind first.
+    part: Option<u32>,
 }
 
-impl<D: Device> Evaluator<'_, D> {
+impl<'d, D: Device> Evaluator<'d, D> {
+    fn new(device: &'d D, limit: usize) -> Evaluator<'d, D> {
+        Evaluator { device, limit, inferences: 0, most: usize::MAX, doubt: Cell::new(None), part: None }
+    }
+
     /// Whether a table of this size may be made on the device, while the step holds `beside`
     /// more elements for each of its rows.
     fn sized(&self, rows: usize, cols: usize, beside: usize) -> Res<()> {
@@ -1185,7 +1198,7 @@ impl<D: Device> Evaluator<'_, D> {
             }
             let vars: Vec<usize> = step.vars.iter().map(|(v, _)| *v).collect();
             acc = self.joined(acc.take(), selected, &vars, &needed)?;
-            if acc.is_none() || !self.posted(rule, i, &mut acc)? {
+            if !self.parted(rule, i, &mut acc)? || !self.posted(rule, i, &mut acc)? {
                 return Ok(None);
             }
         }
@@ -1243,6 +1256,23 @@ impl<D: Device> Evaluator<'_, D> {
         Ok(Some(head))
     }
 
+    /// Keeps of the rows so far those for the sample, if this is to be one and step `i` is the first with a variable of the head; `false` if no row is left.
+    fn parted(&self, rule: &Compiled, i: usize, acc: &mut Option<(Table<D>, Vec<usize>)>) -> Res<bool> {
+        let Some((rows, vars)) = acc.as_mut() else { return Ok(false) };
+        let Some(part) = self.part else { return Ok(true) };
+        let of_head = |step: &Step| {
+            rule.slots.iter().find_map(|slot| match slot {
+                HeadSlot::Var(v) => step.vars.iter().any(|(w, _)| w == v).then_some(*v),
+                HeadSlot::Code(_) => None,
+            })
+        };
+        if let (None, Some(v)) = (rule.steps[..i].iter().find_map(of_head), of_head(&rule.steps[i])) {
+            let (right, out) = (Operand::Code(ZERO + part), HeadSlot::Code(ZERO + part / 2));
+            self.computed(rows, vars, &Compute { op: MOD, left: Operand::Var(v), right, out, at: i })?;
+        }
+        Ok(rows.rows > 0)
+    }
+
     /// The rows so far joined with `right`, whose columns after the zeros are the variables
     /// `vars`, on the variables they share; only the columns of variables that are
     /// `needed` stay. Without rows so far, `right` itself. `None` if no row is left.
@@ -1271,7 +1301,18 @@ impl<D: Device> Evaluator<'_, D> {
         let pairs = {
             let (a, b) = (of(&left, &left_vars, &shared)?, of(&right, vars, &shared)?);
             let ascending = self.trusted(&b)?;
-            self.device.join_most((&a.data, a.rows), (&b.data, b.rows), a.cols, ascending, self.most)?
+            let joined =
+                |most| self.device.join_most((&a.data, a.rows), (&b.data, b.rows), a.cols, ascending, most);
+            match self.doubt.get() {
+                None => joined(self.most)?,
+                Some((some, often)) => match joined(some.min(self.most))? {
+                    None if some < self.most => {
+                        self.doubt.set(None);
+                        if often()? { None } else { joined(self.most)? }
+                    }
+                    pairs => pairs,
+                },
+            }
         };
         let (rows_left, rows_right, total) =
             pairs.ok_or_else(|| format!("a join of more than {} pairs is {TOO_LARGE}", self.most))?;
@@ -1992,7 +2033,7 @@ pub fn evaluate_from<D: Device>(
         read.iter().filter(|(_, c)| c.ranked()).map(|(_, c)| c.dictionary.clone()).collect();
     let (coding, codes) = numbered(rules, &known)?;
     let mut tables = code_tables(rules, codes, MAX_ROWS)?;
-    let run_on = Evaluator { device, limit: MAX_ROWS, inferences: 0, most: usize::MAX };
+    let run_on = Evaluator::new(device, MAX_ROWS);
 
     // What is given, by the codes of this evaluation.
     let held = Held { device, tables: Mutex::new(BTreeMap::new()) };
@@ -2784,18 +2825,70 @@ struct Given<'a, D: Device> {
     full: &'a AllRows<D>,
     first: bool,
     again: bool,
+    /// Whether another way than joins may be the better one.
+    doubt: Option<Doubt<'a>>,
 }
+
+/// When a round of joins is given up for a better way: if one join has so many `pairs`, and a sample says that the round derives its new rows [`OFTEN`]. That it was
+/// `taken` is told.
+#[derive(Clone, Copy)]
+struct Doubt<'a> {
+    pairs: usize,
+    taken: &'a Cell<bool>,
+}
+
+/// How many pairs have to lead to a new row for that, on average. (Measured on a Threadripper and on an RTX 4090 over some thirty recursions: in most that gain by it more than
+/// 7 do in the round that is asked about, in those that gain the least 1.5 to 1.8.)
+const OFTEN: f64 = 1.5;
 
 /// What a round of joins adds to each predicate of the component, and nothing is changed but the inferences. It reads what the last round added,
 /// `delta`, and gives that back early, unless it may be needed again.
 fn round_of_joins<D: Device>(
     run: &mut Evaluator<'_, D>,
     job: &Job<'_>,
-    Given { known, full, first, again }: Given<'_, D>,
+    given: Given<'_, D>,
     delta: &mut BTreeMap<Symbol, Table<D>>,
 ) -> Res<BTreeMap<Symbol, Table<D>>> {
-    let Job { rules, own, preds, .. } = *job;
-    // The head rows of the round, per predicate.
+    let Job { rules, preds, .. } = *job;
+    let Given { full, again, doubt, .. } = given;
+    let mut heads = match doubt {
+        None => heads_of(run, job, &given, delta)?,
+        Some(doubt) => {
+            let often = || derived_often(run, job, &given, doubt, delta);
+            let asks = Cell::new(Some((doubt.pairs, &often as &dyn Fn() -> Res<bool>)));
+            let mut asking = Evaluator { doubt: asks, inferences: 0, ..*run };
+            let heads = heads_of(&mut asking, job, &given, delta)?;
+            let inferences = asking.inferences;
+            run.inferences += inferences;
+            heads
+        }
+    };
+    // The rules have read what the last round added.
+    if !again {
+        delta.clear();
+    }
+
+    // What is new, against the relations as the round found them.
+    let mut next: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
+    for p in preds {
+        let cols = 1 + rules.arity[p];
+        let new = match heads.remove(p) {
+            None => run.empty(rules.arity[p])?,
+            Some(tables) => run.fresh(run.union(tables, cols)?, &full[p])?,
+        };
+        next.insert(p.clone(), new);
+    }
+    Ok(next)
+}
+
+/// The head rows of a round of joins, per predicate, as often as they are derived.
+fn heads_of<'a, D: Device>(
+    run: &mut Evaluator<'_, D>,
+    job: &Job<'a>,
+    Given { known, full, first, .. }: &Given<'_, D>,
+    delta: &BTreeMap<Symbol, Table<D>>,
+) -> Res<BTreeMap<&'a Symbol, Vec<Table<D>>>> {
+    let Job { own, preds, .. } = *job;
     let mut heads: BTreeMap<&Symbol, Vec<Table<D>>> = BTreeMap::new();
     for &rule in own {
         let inside = rule.inside(preds);
@@ -2803,7 +2896,7 @@ fn round_of_joins<D: Device>(
         // are empty then. Later, once for each atom on a predicate of the component,
         // which reads the delta; atoms on other predicates read complete relations.
         let variants: Vec<Option<usize>> =
-            if first { vec![None] } else { inside.iter().map(|i| Some(*i)).collect() };
+            if *first { vec![None] } else { inside.iter().map(|i| Some(*i)).collect() };
         for restricted in variants {
             let mut sources: Vec<&Table<D>> = Vec::with_capacity(rule.steps.len());
             for (i, step) in rule.steps.iter().enumerate() {
@@ -2831,22 +2924,36 @@ fn round_of_joins<D: Device>(
             }
         }
     }
-    // The rules have read what the last round added.
-    if !again {
-        delta.clear();
-    }
+    Ok(heads)
+}
 
-    // What is new, against the relations as the round found them.
-    let mut next: BTreeMap<Symbol, Table<D>> = BTreeMap::new();
-    for p in preds {
-        let cols = 1 + rules.arity[p];
-        let new = match heads.remove(p) {
-            None => run.empty(rules.arity[p])?,
-            Some(tables) => run.fresh(run.union(tables, cols)?, &full[p])?,
-        };
-        next.insert(p.clone(), new);
+/// Of how many values a sample takes one: the first of these numbers by which the pairs that called for it are no more than [`SAMPLED`].
+const PARTS: [u32; 5] = [7, 31, 127, 509, 2_039];
+const SAMPLED: usize = 1 << 14;
+
+/// Whether a round of joins derives rows that often, counting those that are there already: a guess from the rows with some values, scattered over all, in one place of
+/// the head. All ways to these rows count, as the same round tells which for them alone goes through the rules.
+fn derived_often<D: Device>(
+    run: &Evaluator<'_, D>,
+    job: &Job<'_>,
+    given: &Given<'_, D>,
+    doubt: Doubt<'_>,
+    delta: &BTreeMap<Symbol, Table<D>>,
+) -> Res<bool> {
+    doubt.taken.set(true);
+    let enough = |part: &u32| doubt.pairs / *part as usize <= SAMPLED;
+    let part = Some(PARTS.into_iter().find(enough).unwrap_or(PARTS[PARTS.len() - 1]));
+    let mut some = Evaluator { inferences: 0, doubt: Cell::new(None), part, ..*run };
+    let heads = match heads_of(&mut some, job, given, delta) {
+        // Few values have most of the rows, or the atoms before the first one with a variable of the head have too many: it remains unknown.
+        Err(why) if why.contains(TOO_LARGE) => return Ok(false),
+        heads => heads?,
+    };
+    let mut new = 0;
+    for (p, tables) in heads {
+        new += some.fresh(some.union(tables, 1 + job.rules.arity[p])?, &given.full[p])?.rows;
     }
-    Ok(next)
+    Ok(some.inferences as f64 > OFTEN * new as f64)
 }
 
 /// A first round has at least so many pairs before anybody asks whether there is a better way than joins.
@@ -2871,7 +2978,7 @@ fn first_round<D: Device>(
     let forced = rules.dense == Dense::Lookups;
     let joins = |run: &mut Evaluator<'_, D>, most: usize, delta: &mut BTreeMap<Symbol, Table<D>>| {
         run.most = most;
-        round_of_joins(run, job, Given { known, full, first: true, again: true }, delta)
+        round_of_joins(run, job, Given { known, full, first: true, again: true, doubt: None }, delta)
     };
     let read: usize = looked.passing.iter().map(|p| known[p].rows).sum();
     let mut next = match forced {
@@ -2936,7 +3043,7 @@ fn component<D: Device>(
         _ => None,
     };
     let mut ahead: Option<Ahead> = None;
-    let mut run = Evaluator { device, limit, inferences: 0, most: usize::MAX };
+    let mut run = Evaluator::new(device, limit);
     // Beside the delta of one such atom, a rule reads all rows of the others.
     let read_whole: BTreeSet<&Symbol> = own
         .iter()
@@ -2976,6 +3083,8 @@ fn component<D: Device>(
         lost.round(round.time, round.added.iter().map(|(_, rows)| rows).sum());
     }
     let held_by = |full: &AllRows<D>| -> usize { full.values().map(Layers::rows).sum() };
+    // How many rows were held when a sample was taken last.
+    let mut asked = 0;
     loop {
         let started = std::time::Instant::now();
         let inferences_before = run.inferences;
@@ -2990,9 +3099,18 @@ fn component<D: Device>(
         };
         // Beside another way a round of joins may have so many pairs only, and that one is too large for them is no error.
         let beside = (chains.is_some() || looked.is_some()) && rounds > 0;
-        run.most = if beside { lost.most(held_by(&full)) } else { usize::MAX };
-        let given = Given { known, full: &full, first: rounds == 0, again: beside };
-        let next = match begun.map_or_else(|| round_of_joins(&mut run, job, given, &mut delta), Ok) {
+        let held = held_by(&full);
+        run.most = if beside { lost.most(held) } else { usize::MAX };
+        // With fewer pairs it can pay already, if most of them find what is there. A sample tells, which is not taken in every round again.
+        let taken = Cell::new(false);
+        let doubt =
+            (beside && held >= 4 * asked).then(|| Doubt { pairs: lost.doubtful(held), taken: &taken });
+        let given = Given { known, full: &full, first: rounds == 0, again: beside, doubt };
+        let next = begun.map_or_else(|| round_of_joins(&mut run, job, given, &mut delta), Ok);
+        if taken.get() {
+            asked = held;
+        }
+        let next = match next {
             Err(why) if beside && why.contains(TOO_LARGE) => {
                 run.inferences = inferences_before;
                 None
@@ -3184,8 +3302,7 @@ impl Pairs {
                     return Ok(None);
                 }
                 // Its rows are no inferences.
-                let mut aside =
-                    Evaluator { device: on.device, limit: on.limit, inferences: 0, most: usize::MAX };
+                let mut aside = Evaluator::new(on.device, on.limit);
                 match aside.fire(rule, &[read(&rule.head)?])? {
                     Some(found) => columns(on.device, &aside.sorted(found)?)?,
                     None => Vec::new(),
@@ -3209,7 +3326,8 @@ impl Chained {
     }
 }
 
-/// What it takes to number a row and to put it into lists, in nanoseconds: some 50 on an Apple M3 Ultra and on an AMD Threadripper, with all threads.
+/// What it takes to number a row and to put it into lists, in nanoseconds: some 50 on an Apple M3 Ultra and on an AMD Threadripper, as long as one thread did most of it. All
+/// threads do since, and take less; but a new row of a small recursion over a large table takes more afterwards, and the rule below was weighed with this number.
 const LISTED: f64 = 50.0;
 
 /// What the joins of a recursion have lost against going by lists ([`crate::chains`], [`crate::lookups`]).
@@ -3248,7 +3366,15 @@ impl Lost {
     fn most(&self, held: usize) -> usize {
         (8 * (self.read + held)).max(1 << 16)
     }
+
+    /// The pairs from which on a join is worth a sample: half as many as rows are read or held, and not a few.
+    fn doubtful(&self, held: usize) -> usize {
+        ((self.read + held) / 2).max(DOUBTFUL).min(self.most(held))
+    }
 }
+
+/// With fewer pairs a round of joins is over before a sample has told anything.
+const DOUBTFUL: usize = if cfg!(small_pieces) { 16 } else { 1 << 17 };
 
 /// The recursive rules of the component of these predicates, if all of them are chains: the atoms lead from the first variable of the head to the
 /// second, each to the next by one variable that stands in no other atom; so an atom on the component has two distinct variables. One of another
@@ -3357,14 +3483,16 @@ fn row_by_row<D: Device>(
     held.clear();
     last.clear();
     on.device.rest();
-    let lists = |tables: &[Vec<u32>]| -> Vec<List> {
-        tables.iter().map(|table| List::of(n, domain.pairs(both(table)))).collect()
-    };
-    let (every, last) = (lists(&all), lists(&new));
-    let fixed = others.iter().map(|table| Fixed::of(n, domain.pairs(both(table)))).collect();
+    let list = |table: &Vec<u32>| List::of_parts(n, domain.parts(both(table)));
+    let every: Vec<List> = all.iter().map(list).collect();
+    // After the first round the new rows are all that there are.
+    let some = new.iter().zip(&all).map(|(new, all)| (new.len() < all.len()).then(|| list(new)));
+    let some: Vec<Option<List>> = some.collect();
+    let last: Vec<&List> = some.iter().zip(&every).map(|(some, all)| some.as_ref().unwrap_or(all)).collect();
+    let fixed = others.iter().map(|table| Fixed::of(list(table))).collect();
     drop((all, new, others));
     let mut component = Chains::new(n, &form.rules, fixed, &every, &last);
-    drop((every, last));
+    drop((every, some));
     let room = on.device.room().map_or(usize::MAX, |bytes| bytes / (5 * size_of::<u32>()));
     let most = on.limit.min(NONE as usize / 3).min(room);
     let mut inferences = on.inferences;

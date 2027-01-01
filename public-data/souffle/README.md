@@ -23,7 +23,7 @@ The last group is ours: nearly every pair is an answer there, and StreamLog mult
 - **One set of rules.** The files `*.dl` here, and Soufflé's own for its two examples. [`tools/from-souffle.py`](../../tools/from-souffle.py) makes StreamLog's programs of them; nothing is changed by hand.
 - **The same answers.** Every run prints the number of rows of each relation asked for. A time counts only if they agree.
 - **Soufflé at its best**: version 2.5, compiled to a program with `-O3 -march=native` by Ubuntu's g++ 15.2, with 32-bit numbers (the ready-made package has 64, which took twice the memory and more time), with the rules as written and with its automatic schedule from a profile of a small input. Both are tried in the pilot, and the faster one is measured.
-- **StreamLog as it is**: the released `1.0.0-beta.21`, on the processor (`cores`), and on the GPU (`cuda`) as a further column.
+- **StreamLog as it is**: a released version, on the processor (`cores`), and on the GPU (`cuda`) as a further column.
 - **Threads**: a pilot tries 8, 16, 32, 64 and 128 once for each engine and question, on one size; the best serves for all sizes of that question. Both engines are held to the same processors (`taskset`), spread over the chip, one for each core before the second.
 - **Time** is from the start of the program to its end, with reading the files. Compiling Soufflé's program is given apart.
 - **Medians of five**, the engines in turn, on a machine that does nothing else; of three where a run takes more than two minutes. A run ends after ten minutes; what does not finish is tried once and named.
@@ -41,45 +41,49 @@ limit its bulk engine. So the programs are generated with `-j` now, and `taskset
 
 ## Results
 
-31 December 2026, 17:37 to 18:20, on an AMD Threadripper PRO 9985WX (64 cores, 128 threads) with an NVIDIA RTX 4090 and Ubuntu 26.04, alone on the machine. From the start of the program to its end, medians of five (of three for the last row), and the largest memory of the process. All engines gave the same numbers of rows in every run.
+On an AMD Threadripper PRO 9985WX (64 cores, 128 threads) with an NVIDIA RTX 4090 and Ubuntu 26.04, alone on the machine. From the start of the program to its end, medians of five (of three for Soufflé in the last row), and the largest memory of the process. All engines gave the same numbers of rows in every run.
+
+Soufflé was measured on 31 December 2026, 17:37 to 18:20, beside `1.0.0-beta.21`. StreamLog's columns are of `1.0.0-beta.24`, without its changelog and number: 1 January 2027, 12:12 to 12:18, with a pilot of its own. The [first results](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.22/public-data/souffle/README.md#results) stay at their tag.
 
 | Question | Rows of the answer | Soufflé 2.5 | StreamLog, `cores` | StreamLog, `cuda` |
 | --- | ---: | ---: | ---: | ---: |
 | **Soufflé's home** | | | | |
-| `hmmer` | 2,904 | 0.77 s, 33 MiB | 0.17 s, 97 MiB | 0.40 s |
-| `lubm` | 54,487 | **0.04 s, 13 MiB** | 0.08 s, 53 MiB | 0.32 s |
+| `hmmer` | 2,904 | 0.77 s, 33 MiB | 0.17 s, 92 MiB | 0.40 s |
+| `lubm` | 54,487 | **0.04 s, 13 MiB** | 0.07 s, 43 MiB | 0.31 s |
 | **Known to all engines** | | | | |
-| `cspa`, httpd | 325 million | 21.44 s, 4,520 MiB | 2.33 s, 10,617 MiB | 10.14 s |
-| `cspa`, postgresql | 317 million | 25.22 s, 5,012 MiB | 4.13 s, 10,940 MiB | 9.88 s |
-| `cspa`, linux | 50 million | 6.63 s, 927 MiB | 4.80 s, 7,794 MiB | 3.72 s |
-| `galen` | 24 million | 13.12 s, 1,488 MiB | 2.43 s, 3,222 MiB | 4.72 s |
+| `cspa`, httpd | 325 million | 21.44 s, 4,520 MiB | 1.76 s, 5,448 MiB | 2.65 s |
+| `cspa`, postgresql | 317 million | 25.22 s, 5,012 MiB | 2.68 s, 6,148 MiB | 3.54 s |
+| `cspa`, linux | 50 million | 6.63 s, 927 MiB | 2.57 s, 2,866 MiB | 2.76 s |
+| `galen` | 24 million | 13.12 s, 1,488 MiB | 2.10 s, 2,547 MiB | 2.41 s |
 | **Tuned for by nobody** | | | | |
-| `packages`, main | 0.56 million | 0.22 s, 13 MiB | 0.08 s, 53 MiB | 0.32 s |
-| `packages`, universe | 10.1 million | 2.07 s, 163 MiB | 0.73 s, 760 MiB | 0.96 s |
-| `packages`, all | 10.7 million | 2.58 s, 173 MiB | 0.80 s, 867 MiB | 1.09 s |
+| `packages`, main | 0.56 million | 0.22 s, 13 MiB | 0.09 s, 36 MiB | 0.34 s |
+| `packages`, universe | 10.1 million | 2.07 s, 163 MiB | 0.52 s, 558 MiB | 0.78 s |
+| `packages`, all | 10.7 million | 2.58 s, 173 MiB | 0.54 s, 618 MiB | 0.81 s |
 | **StreamLog's home** | | | | |
-| `closure`, 5,000 nodes | 24.7 million | 1.91 s, 500 MiB | 0.05 s, 399 MiB | 0.36 s |
-| `closure`, 10,000 | 100 million | 6.54 s, 2,343 MiB | 0.15 s, 1,585 MiB | 0.65 s |
-| `closure`, 20,000 | 400 million | 27.20 s, 10,083 MiB | 0.51 s, 6,248 MiB | 1.76 s |
-| `samegen`, 5,000 | 24.7 million | 2.15 s, 543 MiB | 0.07 s, 400 MiB | 0.38 s |
-| `samegen`, 10,000 | 100 million | 16.42 s, 2,496 MiB | 0.19 s, 1,613 MiB | 0.68 s |
-| `samegen`, 20,000 | 400 million | 182.04 s, 9,394 MiB | 0.56 s, 6,508 MiB | 1.86 s |
+| `closure`, 5,000 nodes | 24.7 million | 1.91 s, 500 MiB | 0.03 s, 207 MiB | 0.33 s |
+| `closure`, 10,000 | 100 million | 6.54 s, 2,343 MiB | 0.07 s, 806 MiB | 0.53 s |
+| `closure`, 20,000 | 400 million | 27.20 s, 10,083 MiB | 0.24 s, 3,139 MiB | 1.36 s |
+| `samegen`, 5,000 | 24.7 million | 2.15 s, 543 MiB | 0.06 s, 205 MiB | 0.33 s |
+| `samegen`, 10,000 | 100 million | 16.42 s, 2,496 MiB | 0.12 s, 842 MiB | 0.56 s |
+| `samegen`, 20,000 | 400 million | 182.04 s, 9,394 MiB | 0.36 s, 3,447 MiB | 1.47 s |
 
-Threads that served best in the pilot, for Soufflé and for StreamLog on `cores`: `hmmer` 16 and 32, `lubm` 8 and 16, `cspa` 32 and 128, `galen` 32 (with its own schedule) and 128, `packages` 16 and 16, `closure` 128 and 16, `samegen` 128 and 32. Soufflé's programs took 7 to 12 s to compile, once for each set of rules.
+Threads that served best in the pilots, for Soufflé and for StreamLog on `cores`: `hmmer` 16 and 32, `lubm` 8 and 8, `cspa` 32 and 128, `galen` 32 (with its own schedule) and 128, `packages` 16 and 64, `closure` 128 and 32, `samegen` 128 and 64. Soufflé's programs took 7 to 12 s to compile, once for each set of rules.
+
+**That both days can stand in one table**: after StreamLog's runs each of Soufflé's questions but the longest (`samegen`, 20,000) ran once more. Eleven of the fourteen times were within about 6 % of the medians above. `hmmer` was 13 % longer, which its runs scatter more than, and two of `packages` took clearly longer than in their five runs, for a reason we do not know: main 0.55 s instead of 0.22, and universe 2.60 instead of 2.07. The table keeps the shorter ones.
 
 **What it says**
 
-- StreamLog was faster in all questions but `lubm`: 2.7 to 3.2 times for the packages, 1.4 to 9 times for `cspa`, about 5 times for `galen` and `hmmer`. The large factors of the last group come from bit matrices, which fit few questions.
-- **Soufflé needs far less memory** outside the last group: StreamLog took two to eight times as much.
-- Where the time of StreamLog goes: of the 4.8 s for `cspa`, linux, 2.3 s are the evaluation and 1.2 s reading the 9.5 million facts.
-- The GPU helped in one question of seven (`cspa`, linux).
+- StreamLog was faster in all questions but `lubm`: 2.5 to 4.7 times for the packages, 2.6 to 12 times for `cspa`, 6.3 times for `galen` and 4.4 for `hmmer`. The large factors of the last group come from bit matrices, which fit few questions.
+- **Soufflé needs less memory** outside the last group: StreamLog took 1.2 to 3.6 times as much. With `1.0.0-beta.21` it was two to eight times.
+- Where the time of StreamLog goes: for `cspa`, linux, a third of it is the evaluation; the rest includes reading the 9.5 million facts.
+- **The GPU helped in none of these questions.** With `1.0.0-beta.23` it was ahead in `cspa`, linux, and took five times as long as the processor for `cspa`, httpd. Now StreamLog leaves it in such questions as soon as the processor is better at them, and `cuda` takes 1.1 to 1.5 times as long as `cores` for `cspa` and `galen`, with more memory.
 - Soufflé's runs of `hmmer` scattered between 0.40 and 1.37 s; the others were mostly within a fifth of each other.
 
 **What it does not say.** The rules are taken as others have written them. Somebody who knows Soufflé well might order the atoms better than its own schedule does, or choose other data structures. Rules with values computed in a recursion, records or floating-point numbers do not run on StreamLog at all ([what is refused](../../docs/integrations/souffle.md#what-it-refuses)). Seven questions are few.
 
 ### What the memory limits
 
-Three rounds with 32 threads, on the machine above and on one with the same processor and faster memory (Ubuntu 24.04 under WSL 2 on Windows 11; Soufflé's programs compiled there with g++ 13.3).
+Three rounds with 32 threads (31 December 2026, StreamLog `1.0.0-beta.21`), on the machine above and on one with the same processor and faster memory (Ubuntu 24.04 under WSL 2 on Windows 11; Soufflé's programs compiled there with g++ 13.3).
 
 | 32 threads | First machine | Second machine | Ratio |
 | --- | ---: | ---: | ---: |

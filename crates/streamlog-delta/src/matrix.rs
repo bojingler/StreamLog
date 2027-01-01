@@ -12,6 +12,7 @@
 //! Large matrices are worked on by several threads, each on rows of its own; the results do not
 //! depend on their number.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use streamlog_core::threads::{at_once, parts_for, uneven_parts_for};
 
 /// So many elements of a matrix are worth one item of [`parts_for`]: they are looked at in the
@@ -522,6 +523,79 @@ impl List {
         List { starts, places }
     }
 
+    /// The same by all threads, of pairs that come in parts, one part after the other: the places of a row are in their order.
+    pub fn of_parts<P: Iterator<Item = (usize, usize)> + Clone + Send>(n: usize, parts: Vec<P>) -> List {
+        if parts.len() < 2 {
+            return List::of(n, parts.into_iter().flatten());
+        }
+        // The rows are cut into blocks. First the pairs of each block are brought together, those of each part where they belong.
+        let shift = n.div_ceil(4 * parts.len()).next_power_of_two().trailing_zeros();
+        let blocks = n.div_ceil(1 << shift);
+        let counts = at_once(parts.iter().cloned(), |part| {
+            let mut counts = vec![0; blocks];
+            part.for_each(|(i, _)| counts[i >> shift] += 1);
+            counts
+        });
+        let in_block: Vec<usize> = (0..blocks).map(|b| counts.iter().map(|counts| counts[b]).sum()).collect();
+        let count = in_block.iter().sum();
+        let mut pairs = vec![0u64; count];
+        let mut room: Vec<Vec<&mut [u64]>> = counts.iter().map(|_| Vec::with_capacity(blocks)).collect();
+        let mut left = &mut pairs[..];
+        for b in 0..blocks {
+            for (counts, room) in counts.iter().zip(&mut room) {
+                let (own, others) = std::mem::take(&mut left).split_at_mut(counts[b]);
+                room.push(own);
+                left = others;
+            }
+        }
+        at_once(parts.into_iter().zip(room), |(part, mut room)| {
+            let mut next = vec![0; blocks];
+            for (i, j) in part {
+                let b = i >> shift;
+                room[b][next[b]] = (i as u64) << 32 | j as u64;
+                next[b] += 1;
+            }
+        });
+        // Then each block puts its own into the rows.
+        let (mut starts, mut places) = (vec![0; n + 1], vec![0; count]);
+        starts[n] = count;
+        let (mut from, mut pairs_left, mut places_left) = (0, &pairs[..], &mut places[..]);
+        let work = starts[..n].chunks_mut(1 << shift).zip(&in_block).map(|(starts, count)| {
+            let (pairs, others) = pairs_left.split_at(*count);
+            pairs_left = others;
+            let (places, others) = std::mem::take(&mut places_left).split_at_mut(*count);
+            places_left = others;
+            from += count;
+            (from - count, starts, pairs, places)
+        });
+        at_once(work.collect::<Vec<_>>(), |(from, starts, pairs, places)| {
+            let row = |pair: u64| (pair >> 32) as usize & ((1 << shift) - 1);
+            let mut next = vec![0; starts.len()];
+            pairs.iter().for_each(|pair| next[row(*pair)] += 1);
+            let mut sum = 0;
+            for (start, next) in starts.iter_mut().zip(&mut next) {
+                *start = from + sum;
+                sum += std::mem::replace(next, sum);
+            }
+            for pair in pairs {
+                let next = &mut next[row(*pair)];
+                places[*next] = *pair as u32;
+                *next += 1;
+            }
+        });
+        List { starts, places }
+    }
+
+    /// Its pairs the other way round, in parts of about as many.
+    pub fn exchanged(&self) -> Vec<impl Iterator<Item = (usize, usize)> + Clone + Send + '_> {
+        let parts = parts_for(self.len());
+        // Each part but the last ends with the row before which so many pairs are.
+        let end = |k: usize| self.starts.partition_point(|start| *start < k * self.len() / parts);
+        let ends: Vec<usize> = (0..parts).map(end).chain([self.rows()]).collect();
+        let rows = ends.windows(2).map(|ends| ends[0]..ends[1]);
+        rows.map(|rows| rows.flat_map(|i| self.row(i).map(move |j| (j, i)))).collect()
+    }
+
     /// How many pairs it has.
     pub fn len(&self) -> usize {
         self.places.len()
@@ -596,22 +670,43 @@ impl Domain {
     /// The constants among these codes.
     pub fn of<'p>(codes: impl Iterator<Item = &'p [u32]> + Clone) -> Domain {
         let count = codes.clone().map(<[_]>::len).sum::<usize>();
-        let codes = || codes.clone().flatten().copied();
-        let (least, most) = codes().fold((u32::MAX, 0), |(l, m), c| (l.min(c), m.max(c)));
+        let size = count.div_ceil(parts_for(count)).max(1);
+        let parts = || codes.clone().flat_map(|codes| codes.chunks(size));
+        let bounds = |codes: &[u32]| codes.iter().fold((u32::MAX, 0), |(l, m), c| (l.min(*c), m.max(*c)));
+        let bounds = at_once(parts(), bounds).into_iter();
+        let (least, most) = bounds.fold((u32::MAX, 0), |(l, m), (least, most)| (l.min(least), m.max(most)));
         // Ranks of a dictionary do. Numbers may be far apart.
         if count > 0 && ((most - least) as usize) < 4 * count {
-            let mut places = vec![0; (most - least) as usize + 1];
-            codes().for_each(|c| places[(c - least) as usize] = 1);
+            let there: Vec<AtomicBool> = (least..=most).map(|_| AtomicBool::new(false)).collect();
+            at_once(parts(), |codes| {
+                for code in codes {
+                    // Most are there already, and what is only read the threads need not take from each other.
+                    let there = &there[(code - least) as usize];
+                    if !there.load(Relaxed) {
+                        there.store(true, Relaxed);
+                    }
+                }
+            });
             let mut constants = Vec::new();
-            for (code, place) in (least..=most).zip(&mut places) {
-                if std::mem::replace(place, constants.len() as u32) == 1 {
+            let place = |(code, there): (u32, AtomicBool)| {
+                let place = constants.len() as u32;
+                if there.into_inner() {
                     constants.push(code);
                 }
-            }
+                place
+            };
+            let places = (least..=most).zip(there).map(place).collect();
             return Domain { constants, places };
         }
-        let mut constants: Vec<u32> = codes().collect();
-        constants.sort_unstable();
+        let sorted = |codes: &[u32]| {
+            let mut constants = codes.to_vec();
+            constants.sort_unstable();
+            constants.dedup();
+            constants
+        };
+        // Several stretches that ascend: that is what this way of sorting is made for.
+        let mut constants = at_once(parts(), sorted).concat();
+        constants.sort();
         constants.dedup();
         Domain { constants, places: Vec::new() }
     }
@@ -630,6 +725,15 @@ impl Domain {
         (first, second): (&'a [u32], &'a [u32]),
     ) -> impl Iterator<Item = (usize, usize)> + Clone + 'a {
         first.iter().zip(second).map(|(a, b)| (self.place(*a), self.place(*b)))
+    }
+
+    /// The same in parts, one for each thread.
+    pub fn parts<'a>(
+        &'a self,
+        (first, second): (&'a [u32], &'a [u32]),
+    ) -> Vec<impl Iterator<Item = (usize, usize)> + Clone + Send + 'a> {
+        let size = first.len().div_ceil(parts_for(first.len())).max(1);
+        first.chunks(size).zip(second.chunks(size)).map(|columns| self.pairs(columns)).collect()
     }
 }
 
@@ -689,6 +793,57 @@ mod tests {
             let list = List::of(n, exchanged(&set));
             let m = Sum::of(Bits::of(n, exchanged(&set)));
             assert!((0..n).all(|i| list.row(i).eq(m.places(i))), "{what}");
+        }
+    }
+
+    /// In parts, of any lengths and some of them empty, and with pairs that come several times; and the other way round.
+    #[test]
+    fn a_list_of_pairs_in_parts_is_that_of_all_of_them() {
+        let listed =
+            |list: &List| -> Vec<Vec<usize>> { (0..list.rows()).map(|i| list.row(i).collect()).collect() };
+        for seed in 0..300 {
+            let rng = &mut Rng::new(seed);
+            let n = [1, 2, 7, 64, 1000, 5000][rng.below(6)];
+            let count = rng.below(4) * rng.below(900);
+            let pairs: Pairs = (0..count).map(|_| (rng.below(n), rng.below(n))).collect();
+            let mut ends: Vec<usize> = (0..rng.below(9)).map(|_| rng.below(count + 1)).collect();
+            ends.extend([0, count]);
+            ends.sort_unstable();
+            let parts: Vec<_> = ends.windows(2).map(|e| pairs[e[0]..e[1]].iter().copied()).collect();
+            let (list, whole) = (List::of_parts(n, parts), List::of(n, pairs.iter().copied()));
+            assert_eq!(listed(&list), listed(&whole), "seed {seed}");
+            let other = List::of_parts(n, list.exchanged());
+            let expected = List::of(n, (0..n).flat_map(|i| whole.row(i).map(move |j| (j, i))));
+            assert_eq!(listed(&other), listed(&expected), "seed {seed}");
+        }
+        assert_eq!(List::of_parts(3, Vec::<std::iter::Empty<(usize, usize)>>::new()).len(), 0);
+    }
+
+    /// So many pairs that several threads have a part of them.
+    #[test]
+    fn many_pairs_are_listed_and_numbered_by_several_threads() {
+        for (n, far) in [(1, 1), (90, 1), (50_000, 1), (50_000, 40_000)] {
+            let rng = &mut Rng::new(n as u64);
+            let code = |i: usize| 5 + (i * far) as u32;
+            let mut pairs: Vec<(u32, u32)> =
+                (0..300_000).map(|_| (code(rng.below(n)), code(rng.below(n)))).collect();
+            pairs.sort_unstable();
+            let (first, second): (Vec<u32>, Vec<u32>) = pairs.iter().copied().unzip();
+            let domain = Domain::of([&first[..], &second[..]].into_iter());
+            let mut constants = [&first[..], &second[..]].concat();
+            constants.sort_unstable();
+            constants.dedup();
+            assert!(domain.constants == constants, "{n}");
+            assert!(constants.iter().enumerate().all(|(i, code)| domain.place(*code) == i), "{n}");
+            let parts = domain.parts((&first, &second));
+            assert!(std::thread::available_parallelism().map_or(1, |p| p.get()) < 2 || parts.len() > 1);
+            let size = constants.len();
+            let (list, whole) =
+                (List::of_parts(size, parts), List::of(size, domain.pairs((&first, &second))));
+            assert!((0..size).all(|i| list.slice(i) == whole.slice(i)), "{n}");
+            let other = List::of_parts(size, list.exchanged());
+            let turned = List::of(size, domain.pairs((&first, &second)).map(|(i, j)| (j, i)));
+            assert!((0..size).all(|i| other.slice(i) == turned.slice(i)), "{n}");
         }
     }
 
