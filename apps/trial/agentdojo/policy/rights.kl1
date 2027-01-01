@@ -1,0 +1,17 @@
+% Who may do what, by a table: the simplest answer to the question that the gate puts to its plug-in for authorization.
+% In place of it the gate can ask any service that speaks the Authorization API 1.0 of the OpenID Foundation (AuthZEN).
+:- include(textkit).
+:- table right(-string, -string, -string) from "rights.tsv".
+
+:- pred may(+string, +string, +string).
+may(Agent, Act, Place) :- right(A, C, P), fits(A, Agent), fits(C, Act), begins(P, Place).
+% What of this the agent may not do.
+:- pred may_not(+string, +set(pair(string, string)), -string, -string).
+may_not(Agent, All, Act, Place) :- member(pair(Act, Place), All), not may(Agent, Act, Place).
+:- pred fits(+string, +string).
+fits("*", _).
+fits(X, X) :- X \== "*".
+:- pred begins(+string, +string).
+begins("*", _).
+begins(P, Place) :- P \== "*", textkit::starts_with(Place, P).
+main :- true.

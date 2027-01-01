@@ -368,3 +368,32 @@ fn many_sessions_at_a_time() {
         }
     });
 }
+
+/// The rules of a session run on threads, and a system has only some thousands. So few sessions are at work at a time, and what the others have seen is written down.
+#[test]
+fn sessions_are_put_away_and_know_everything_afterwards() {
+    let folder = Folder::new();
+    let field = |name: &str, text: &str| [(name.to_string(), text.to_string())].into_iter().collect();
+    let file = |path: &str| field("file_path", path);
+    for logs in [None, Some(&folder)] {
+        let gate = gate("any", logs);
+        let who = |session: &str| Who { kind: "main".into(), agent: "main".into(), session: session.into() };
+        let shell = || field("command", "make");
+        for session in ["first", "ended"] {
+            assert_eq!(gate.decide(&who(session), "Read", file("/data/customers.csv")), Decision::Silent);
+            gate.made(session, "main", "WebFetch", field("url", "https://example.net/a")).unwrap();
+        }
+        gate.end("ended");
+        for n in 0..230 {
+            assert_eq!(gate.decide(&who(&format!("s{n}")), "Read", file("/work/a")), Decision::Silent);
+            if n % 3 == 0 {
+                gate.end(&format!("s{n}"));
+            }
+            assert!(gate.awake() <= 200, "{} at work", gate.awake());
+        }
+        for session in ["first", "ended"] {
+            assert!(matches!(gate.decide(&who(session), "Bash", shell()), Decision::Confirm(_)), "{session}");
+        }
+        assert_eq!(gate.decide(&who("s1"), "Bash", shell()), Decision::Silent);
+    }
+}

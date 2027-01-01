@@ -263,23 +263,8 @@ pub fn serve(
             let _ = respond(&stream, &Response::error(503, "too many connections"), "");
             continue;
         }
-        let (calls, open) = (calls.clone(), open.clone());
-        std::thread::spawn(move || {
-            /// Also if the answer panics.
-            struct Done(Arc<Mutex<Open>>, u64);
-            impl Done {
-                fn heard(&self) -> std::sync::MutexGuard<'_, Open> {
-                    let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-                    open.silent.retain(|(number, _)| *number != self.1);
-                    open
-                }
-            }
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    self.heard().count -= 1;
-                }
-            }
-            let done = Done(open, number);
+        let (calls, done, caller) = (calls.clone(), Done(open.clone(), number), stream.clone());
+        let begun = std::thread::Builder::new().spawn(move || {
             let (refuse, answer) = &*calls;
             let mut incoming =
                 Incoming { stream: &stream, until: Instant::now() + PATIENCE, bytes: Vec::new() };
@@ -299,6 +284,27 @@ pub fn serve(
             incoming.until = Instant::now() + Duration::from_millis(200);
             while incoming.bytes.len() < MAX_HEAD && incoming.more().unwrap_or(false) {}
         });
+        // A system that gives no more threads is no reason to end: this request is refused, and the next may have better luck.
+        if begun.is_err() {
+            let _ = respond(&caller, &Response::error(503, "no thread for this request"), "");
+        }
+    }
+}
+
+/// A connection that counts as long as this is there: also if the answer panics, and if it got no thread.
+struct Done(Arc<Mutex<Open>>, u64);
+
+impl Done {
+    fn heard(&self) -> std::sync::MutexGuard<'_, Open> {
+        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        open.silent.retain(|(number, _)| *number != self.1);
+        open
+    }
+}
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        self.heard().count -= 1;
     }
 }
 

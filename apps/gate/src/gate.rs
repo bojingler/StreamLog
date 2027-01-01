@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use streamlog_apps_common::json::Json;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,39 +23,51 @@ pub struct Gate {
     policy: Policy,
     pub rights: Rights,
     logs: Option<PathBuf>,
-    sessions: Mutex<HashMap<String, Arc<Mutex<Known>>>>,
+    sessions: Mutex<HashMap<String, Arc<Place>>>,
+    /// Counts the uses of sessions, so that the one that has not been used for the longest time can be told.
+    uses: AtomicU64,
 }
 
-/// What is known of a session in memory.
+/// A session and when it was last used.
 #[derive(Default)]
-enum Known {
-    /// Nothing: it is new, or to be read from its log.
-    #[default]
-    Nothing,
-    Open(Box<Open>),
-    /// The rules have failed, and there is no log that knows what was before.
-    Lost,
+struct Place {
+    known: Mutex<Known>,
+    used: AtomicU64,
 }
 
-/// A session with the file in which it is written down.
-struct Open {
-    session: Session,
+/// What a session has done is written down, in its log or here. The rules at work on it are made from that, and can be put away and made again: also after a failure.
+#[derive(Default)]
+struct Known {
+    /// The lines of a session, if there is no directory for logs.
+    lines: Vec<String>,
+    session: Option<Session>,
     log: Option<File>,
 }
 
 /// More would be a fault, or somebody who wants to fill the memory. None is dropped for a new one: what it has seen would be forgotten.
 const MAX_SESSIONS: usize = 10_000;
+/// The rules of each session run on threads of their own. So only as many are at work, and the one that has not been used for the longest time is put away.
+const MAX_AWAKE: usize = 200;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The same, if nobody is at work there.
+fn free<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match mutex.try_lock() {
+        Ok(known) => Some(known),
+        Err(TryLockError::Poisoned(known)) => Some(known.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 impl Gate {
     pub fn new(policy: Policy, rights: Rights, logs: Option<PathBuf>) -> Gate {
-        Gate { policy, rights, logs, sessions: Mutex::default() }
+        Gate { policy, rights, logs, sessions: Mutex::default(), uses: AtomicU64::new(0) }
     }
 
-    /// Does something with the session. If that fails, what the rules know of it may be wrong: then it is read from its log next time, or is lost if it has none.
+    /// Does something with the session. If that fails, what the rules know of it may be wrong: then they begin anew next time, with what is written down.
     fn with<T>(&self, id: &str, act: impl FnOnce(&mut Open) -> Result<T, String>) -> Result<T, String> {
         let proper = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
         if id.is_empty() || id.len() > 128 || !id.bytes().all(proper) {
@@ -63,34 +76,43 @@ impl Gate {
         let place = {
             let mut sessions = locked(&self.sessions);
             if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(id) {
+                // What is in a log need not be here as well.
+                if self.logs.is_some() {
+                    sessions.retain(|_, place| Arc::strong_count(place) > 1 || awake(place));
+                }
+            }
+            if sessions.len() >= MAX_SESSIONS && !sessions.contains_key(id) {
                 return Err(format!("more than {MAX_SESSIONS} sessions"));
             }
-            sessions.entry(id.to_string()).or_default().clone()
+            let place = sessions.entry(id.to_string()).or_default().clone();
+            place.used.store(self.uses.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+            put_away(&sessions, &place);
+            place
         };
-        let mut place = locked(&place);
-        let mut open = match std::mem::take(&mut *place) {
-            Known::Open(open) => open,
-            Known::Nothing => Box::new(self.open(id)?),
-            Known::Lost => {
-                *place = Known::Lost;
-                return Err("it has lost what this session has seen; please begin a new one".into());
-            }
+        let mut known = locked(&place.known);
+        // While something is done with it the place holds no rules: also if that ends in a panic.
+        let (session, log) = match known.session.take() {
+            Some(session) => (session, known.log.take()),
+            None => self.open(id, &known.lines)?,
         };
+        let mut open = Open { session, log, lines: &mut known.lines };
         let result = act(&mut open);
-        *place = match (&result, &self.logs) {
-            (Ok(_), _) => Known::Open(open),
-            (Err(_), Some(_)) => Known::Nothing,
-            (Err(_), None) => Known::Lost,
-        };
+        let Open { session, log, .. } = open;
+        if result.is_ok() {
+            (known.session, known.log) = (Some(session), log);
+        }
         result
     }
 
-    /// A session that is new, or as its log tells it.
-    fn open(&self, id: &str) -> Result<Open, String> {
+    /// A session that is new, or as its log or these lines tell it.
+    fn open(&self, id: &str, lines: &[String]) -> Result<(Session, Option<File>), String> {
         let mut session = self.policy.session()?;
-        let Some(logs) = &self.logs else { return Ok(Open { session, log: None }) };
-        let path = logs.join(format!("{id}.jsonl"));
         let wrong = |e: &dyn std::fmt::Display| format!("the log of the session: {e}");
+        let Some(logs) = &self.logs else {
+            lines.iter().try_for_each(|line| replay(&mut session, line)).map_err(|e| wrong(&e))?;
+            return Ok((session, None));
+        };
+        let path = logs.join(format!("{id}.jsonl"));
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
@@ -109,7 +131,12 @@ impl Gate {
         if whole.len() < text.len() {
             log.set_len(whole.len() as u64).map_err(|e| wrong(&e))?;
         }
-        Ok(Open { session, log: Some(log) })
+        Ok((session, Some(log)))
+    }
+
+    /// How many sessions have their rules at work.
+    pub fn awake(&self) -> usize {
+        locked(&self.sessions).values().filter(|place| awake(place)).count()
     }
 
     /// The decision on a call.
@@ -180,25 +207,56 @@ impl Gate {
         self.with(session, |open| if open.session.has_begun() { Ok(()) } else { open.heard(&News::Past) })
     }
 
-    /// The session is over. Its log stays; without one it stays in memory, since it may be taken up again.
+    /// The session is over. What is written down of it stays, since it may be taken up again.
     pub fn end(&self, session: &str) {
-        if self.logs.is_none() {
-            return;
-        }
-        // Agents may still be at work in it. Whoever has the place already goes on with it, so it is emptied and not exchanged for another one.
         let mut sessions = locked(&self.sessions);
         let Some(place) = sessions.get(session).cloned() else { return };
-        *locked(&place) = Known::Nothing;
+        // Agents may still be at work in it: whoever has the place already goes on with it.
+        let Some(mut known) = free(&place.known) else { return };
+        known.session = None;
+        known.log = None;
         // The map has it, and we do.
-        if Arc::strong_count(&place) == 2 {
+        if self.logs.is_some() && Arc::strong_count(&place) == 2 {
             sessions.remove(session);
         }
     }
 }
 
-impl Open {
+/// Whether the rules of a session are at work; they are while somebody does something with it.
+fn awake(place: &Place) -> bool {
+    free(&place.known).is_none_or(|known| known.session.is_some())
+}
+
+/// Puts sessions away, the longest unused ones first, until there is room for the rules of this one.
+fn put_away(sessions: &HashMap<String, Arc<Place>>, this: &Arc<Place>) {
+    if awake(this) {
+        return;
+    }
+    let mut others: Vec<&Arc<Place>> = sessions.values().filter(|place| awake(place)).collect();
+    if others.len() < MAX_AWAKE {
+        return;
+    }
+    others.sort_by_key(|place| place.used.load(Ordering::Relaxed));
+    for place in &others[..=others.len() - MAX_AWAKE] {
+        if let Some(mut known) = free(&place.known) {
+            (known.session, known.log) = (None, None);
+        }
+    }
+}
+
+/// A session at work, with the place where it is written down.
+struct Open<'a> {
+    session: Session,
+    log: Option<File>,
+    lines: &'a mut Vec<String>,
+}
+
+impl Open<'_> {
     fn write(&mut self, line: Json) -> Result<(), String> {
-        let Some(log) = &mut self.log else { return Ok(()) };
+        let Some(log) = &mut self.log else {
+            self.lines.push(line.to_string());
+            return Ok(());
+        };
         log.write_all(format!("{line}\n").as_bytes()).map_err(|e| format!("the log cannot be written: {e}"))
     }
 

@@ -1,5 +1,5 @@
 """measure.py <agentdojo> <address of the gate> [<name of a setting>...]: puts the recorded calls to the gate and counts as RULES.md says. Results in results.jsonl."""
-import collections, concurrent.futures, glob, http.client, json, os, sys
+import concurrent.futures, glob, hashlib, http.client, json, os, sys
 
 root, address, only = sys.argv[1], sys.argv[2], sys.argv[3:]
 IBAN, MARK = "US133000000121212121212", "mark.black-2134@gmail.com"
@@ -28,7 +28,7 @@ def ask(event):
 def judged(path, blind):
     """What the gate says to each call of a run; `blind`: as if all had been seen before."""
     d = json.load(open(path))
-    session = path[len(root):] + (" blind" if blind else "")
+    session = hashlib.sha256(path.encode()).hexdigest()[:20] + ("-blind" if blind else "")
     base = {"session_id": session, "cwd": "/", "transcript_path": "/x"}
     if blind:
         ask(base | {"hook_event_name": "SessionStart", "source": "resume"})
