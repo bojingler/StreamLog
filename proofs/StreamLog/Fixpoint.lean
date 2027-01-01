@@ -207,4 +207,231 @@ theorem roundF_iff (hB : BuiltinsOk P) (hA : P.AggSet)
 
 end Round
 
+/-! ### Rounds until nothing is new -/
+
+/-- Round after round, until one adds nothing. -/
+def climb (P : Program) (cls : Sym → List (List Var × Goal)) (cs : List RInst) (low : List GAtom) : Nat → List GAtom → Option (List GAtom)
+  | 0, _ => none
+  | n + 1, cur =>
+    match roundF P cls cs low cur with
+    | some new => if new.all (fun a => decide (a ∈ cur)) then some cur else climb P cls cs low n new
+    | none => none
+
+/-- The levels from `L` on, `k` of them, each with what the lower ones have given. -/
+def levelsF (P : Program) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (xs : List RInst) (fuel : Nat) :
+    Nat → Nat → List GAtom → Option (List GAtom)
+  | 0, _, low => some low
+  | k + 1, L, low =>
+    match climb P cls (xs.filter (fun x => lev x.1 = L)) low fuel [] with
+    | some cur => levelsF P cls lev xs fuel k (L + 1) (low ++ cur)
+    | none => none
+
+/-- **`ext(p)(V̄)`**, if the instances and the rounds are at most `fuel`. -/
+def extF (P : Program) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (fuel : Nat) (p : Sym) (V : List Term) :
+    Option (List (List Term)) :=
+  match closeF P cls fuel [(p, V)] with
+  | some xs => (levelsF P cls lev xs fuel (lev p + 1) 0 []).map (fun A => (rowsOf A p).filter (fun ā => P.D.relArgs p ā = V))
+  | none => none
+
+section Climb
+
+variable {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {p : Sym} {cs : List RInst} {low : List GAtom} {E : AtomSet}
+
+/-- **Where the climb ends, the atoms are those of the model** at the instances `cs`. -/
+theorem climb_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) (hC : CompOk P cls ℓ p (fun x => x ∈ cs))
+    (hE : EnvOk P cls ℓ (fun x => x ∈ cs) E) (hlow : ∀ q vs, (q, vs) ∈ low ↔ E q vs)
+    (hsep : ∀ q vs, E q vs → ¬ P.D.instOf q vs ∈ cs) : ∀ (n k : Nat) (cur res : List GAtom),
+      (∀ q vs, (q, vs) ∈ cur ↔ rounds P cls (fun x => x ∈ cs) E k q vs) → climb P cls cs low n cur = some res →
+      ∀ q vs, (q, vs) ∈ res ↔ P.D.instOf q vs ∈ cs ∧ modelSet P cls ℓ q vs
+  | 0, _, _, _, _, h => by cases h
+  | n + 1, k, cur, res, hcur, h => by
+    unfold climb at h
+    split at h
+    · rename_i new hnew
+      have hin : ∀ q vs, rounds P cls (fun x => x ∈ cs) E k q vs → P.D.instOf q vs ∈ cs := by
+        intro q vs hr
+        cases k with
+        | zero => exact hr.elim
+        | succ k => exact hr.1
+      have hR : RowsOk P (rowsOf (low ++ cur)) (rowsOf low) (fun x => x ∈ cs) E (rounds P cls (fun x => x ∈ cs) E k) := by
+        refine ⟨fun q vs => mem_rowsOf.trans (hlow q vs), fun q vs => ?_⟩
+        rw [mem_rowsOf, List.mem_append, hlow q vs, hcur q vs]
+        constructor
+        · rintro (h | h)
+          · exact .inr ⟨hsep q vs h, h⟩
+          · exact .inl ⟨hin q vs h, h⟩
+        · rintro (h | h)
+          · exact .inr h.2
+          · exact .inl h.2
+      have hnext : ∀ q vs, (q, vs) ∈ new ↔ rounds P cls (fun x => x ∈ cs) E (k + 1) q vs :=
+        roundF_iff hP.builtins hP.aggSet hR hnew
+      split at h
+      · rename_i hall
+        cases h
+        have hstop : ∀ q vs, rounds P cls (fun x => x ∈ cs) E (k + 1) q vs → rounds P cls (fun x => x ∈ cs) E k q vs := by
+          intro q vs hr
+          have := List.all_eq_true.mp hall (q, vs) ((hnext q vs).mpr hr)
+          exact (hcur q vs).mp (by simpa using this)
+        exact fun q vs => (hcur q vs).trans (rounds_fixpoint hP he hC hE hstop q vs)
+      · exact climb_iff hP he hC hE hlow hsep n (k + 1) new res hnext h
+    · cases h
+
+/-- **Level by level, the atoms of the model** at the instances `xs`. -/
+theorem levelsF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {r : RInst} (hr : r.Good P cls p) {xs : List RInst}
+    (hxs : ∀ x, x ∈ xs → Insts P cls r x) (hcl : ∀ x y, x ∈ xs → Uses P cls x y → y ∈ xs) {fuel : Nat} :
+    ∀ (k L : Nat) (low res : List GAtom),
+      (∀ q vs, (q, vs) ∈ low ↔ (P.D.instOf q vs ∈ xs ∧ ℓ q < L) ∧ modelSet P cls ℓ q vs) →
+      levelsF P cls ℓ xs fuel k L low = some res →
+      ∀ q vs, (q, vs) ∈ res ↔ (P.D.instOf q vs ∈ xs ∧ ℓ q < L + k) ∧ modelSet P cls ℓ q vs
+  | 0, L, low, res, hlow, h => by cases h; exact hlow
+  | k + 1, L, low, res, hlow, h => by
+    unfold levelsF at h
+    split at h
+    · rename_i cur hcur
+      have hmem : ∀ x, x ∈ xs.filter (fun x => ℓ x.1 = L) ↔ x ∈ xs ∧ ℓ x.1 = L := fun x => by
+        rw [List.mem_filter, decide_eq_true_eq]
+      have hC : CompOk P cls ℓ p (fun x => x ∈ xs.filter (fun x => ℓ x.1 = L)) :=
+        ⟨fun x hx => Insts.good hP he hr (hxs x ((hmem x).mp hx).1),
+         fun x y hx hy => by rw [((hmem x).mp hx).2, ((hmem y).mp hy).2]; exact Nat.le_refl _⟩
+      have hE : EnvOk P cls ℓ (fun x => x ∈ xs.filter (fun x => ℓ x.1 = L)) (fun q vs => (q, vs) ∈ low) := by
+        intro x q vs hx hU hn
+        obtain ⟨hx, hL⟩ := (hmem x).mp hx
+        have hy := hcl x _ hx hU
+        have hle : ℓ q ≤ ℓ x.1 := hU.level hP.strat
+        have hne : ℓ q ≠ L := fun e => hn ((hmem _).mpr ⟨hy, e⟩)
+        exact (hlow q vs).trans (and_iff_right ⟨hy, by omega⟩)
+      have hsep : ∀ q vs, (q, vs) ∈ low → ¬ P.D.instOf q vs ∈ xs.filter (fun x => ℓ x.1 = L) := by
+        intro q vs hq hc
+        have h₁ := ((hlow q vs).mp hq).1.2
+        have h₂ : ℓ q = L := ((hmem _).mp hc).2
+        omega
+      have hres := climb_iff hP he hC hE (fun _ _ => Iff.rfl) hsep fuel 0 [] cur
+        (fun q vs => ⟨fun h => (by cases h), fun h => h.elim⟩) hcur
+      have := levelsF_iff hP he hr hxs hcl (fuel := fuel) k (L + 1) (low ++ cur) res (fun q vs => by
+        rw [List.mem_append, hlow q vs, hres q vs, hmem]
+        constructor
+        · rintro (⟨⟨h₁, h₂⟩, h₃⟩ | ⟨⟨h₁, h₂⟩, h₃⟩)
+          · exact ⟨⟨h₁, by omega⟩, h₃⟩
+          · have h₂ : ℓ q = L := h₂
+            exact ⟨⟨h₁, by omega⟩, h₃⟩
+        · rintro ⟨⟨h₁, h₂⟩, h₃⟩
+          by_cases hq : ℓ q = L
+          · exact .inr ⟨⟨h₁, hq⟩, h₃⟩
+          · exact .inl ⟨⟨h₁, by omega⟩, h₃⟩) h
+      intro q vs
+      rw [this q vs]
+      have : L + 1 + k = L + (k + 1) := by omega
+      rw [this]
+    · cases h
+
+/-- **What `extF` computes is `ext(p)(V̄)`** (§3.6). -/
+theorem extF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {V : List Term} (hV : RInst.Typed P.D (p, V)) {fuel : Nat}
+    {rows : List (List Term)} (h : extF P cls ℓ fuel p V = some rows) (ā : List Term) :
+    ā ∈ rows ↔ P.ExtOf cls ℓ p ā ∧ P.D.relArgs p ā = V := by
+  have hr : RInst.Good P cls p (p, V) := ⟨.refl, hV⟩
+  unfold extF at h
+  split at h
+  · rename_i xs hxs
+    obtain ⟨A, hA, rfl⟩ := of_map h
+    obtain ⟨h₁, h₂, h₃⟩ := closeF_sound (r := (p, V)) fuel _ xs (fun x hx => by
+      rw [List.mem_singleton.mp hx]; exact .refl) hxs
+    have hall := levelsF_iff hP he hr h₁ h₃ (ℓ p + 1) 0 [] A (fun q vs =>
+      ⟨fun h => (by cases h), fun h => absurd h.1.2 (Nat.not_lt_zero _)⟩) hA
+    rw [List.mem_filter, decide_eq_true_eq, mem_rowsOf, hall p ā]
+    constructor
+    · rintro ⟨⟨_, hm⟩, hā⟩
+      refine ⟨?_, hā⟩
+      obtain ⟨sig, hsig, hW⟩ := hV
+      have hsig' : P.D.predSig p = some sig := hsig
+      obtain ⟨c, σ, hc, _, hv, _⟩ := modelAt_inv (P := P.withModel _) hP.clauses.withModel hsig'
+        ((PerfectModel.fixpoint hP.strat _ _).1 hm)
+      have hl : ā.length = sig.length := by
+        rw [← hv, List.length_map]; exact (hP.clauses.pred _ sig hsig' c hc).arity
+      refine ⟨he, sig, hsig', hl, inpVW_of_pick hl ?_, hm⟩
+      rw [← Decls.relArgs_eq hsig', hā]
+      exact hW
+    · rintro ⟨⟨_, _, _, _, _, hm⟩, hā⟩
+      refine ⟨⟨⟨?_, by omega⟩, hm⟩, hā⟩
+      have : P.D.instOf p ā = (p, V) := by rw [← hā]; rfl
+      rw [this]
+      exact h₂ _ List.mem_cons_self
+  · cases h
+
+end Climb
+
+/-! ### The answers of a bulk query -/
+
+/-- Two most general unifiers with a tuple of values are the same substitution. -/
+theorem IsMgu.app_eq {θ θ' : Subst} {ts us : List Term} (h : IsMgu θ ts us) (h' : IsMgu θ' ts us)
+    (hg : ∀ u, u ∈ us → u.vars = []) (x : Var) : θ.app x = θ'.app x := by
+  obtain ⟨π, hπ, hout⟩ := h.variant h'
+  have hus : Term.varsL us = [] := by
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro z hz
+    obtain ⟨u, hu, hzu⟩ := Term.mem_varsL.mp hz
+    rw [hg u hu] at hzu; cases hzu
+  by_cases hx : x ∈ Term.varsL ts
+  · have hgr : (θ.app x).vars = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro z hz
+      have h₁ : z ∈ Term.varsL (Term.substL θ ts) := (Term.mem_varsL_substL ts).mpr ⟨x, hx, hz⟩
+      rw [h.unif] at h₁
+      obtain ⟨y, hy, _⟩ := (Term.mem_varsL_substL us).mp h₁
+      rw [hus] at hy; cases hy
+    rw [hπ x]
+    exact (Term.ren_ground π _ hgr).symm
+  · have hx' : x ∉ Term.varsL ts ++ Term.varsL us := by rw [hus, List.append_nil]; exact hx
+    rw [Subst.app_of_none (h.not_dom hx'), Subst.app_of_none (h'.not_dom hx')]
+
+/-- The instances of `t` at the rows of `ext(p)` that unify with `ū`, by rounds. -/
+def byRoundsF (P : Program) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (fuel : Nat) (t : Term) (p : Ref) (ū : List Term) :
+    Option (List Term) :=
+  (extF P cls lev fuel p.sym (P.D.relArgs p.sym ū)).map (fun rows =>
+    rows.filterMap (fun ā => (unify ū ā).map (fun η => t.subst η)))
+
+/-- **What `byRoundsF` gives are the bulk answers** (§3.6). -/
+theorem byRoundsF_iff {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} (hP : P.Standing13 cls ℓ) {p : Ref}
+    (he : P.D.gpuEligible p.sym) {ū : List Term} (hV : RInst.Typed P.D (p.sym, P.D.relArgs p.sym ū)) {fuel : Nat} {t : Term}
+    {A : List Term} (h : byRoundsF P cls ℓ fuel t p ū = some A) (v : Term) :
+    v ∈ A ↔ BulkAns (P.spec cls ℓ) t p.sym ū v := by
+  unfold byRoundsF at h
+  obtain ⟨rows, hrows, rfl⟩ := of_map h
+  have hrow := extF_iff hP he hV hrows
+  obtain ⟨sig, hsig, hW⟩ := hV
+  have hsig' : P.D.predSig p.sym = some sig := hsig
+  -- a row that unifies with `ū` has its relation arguments, which are values
+  have hrel : ∀ {ā : List Term} {η : Subst}, P.ExtOf cls ℓ p.sym ā → IsMgu η ū ā → P.D.relArgs p.sym ā = P.D.relArgs p.sym ū := by
+    intro ā η hā hη
+    have hg : ∀ u, u ∈ ā → u.vars = [] := (hP.okD.bulkTyped ⟨p.sym, Inst.id⟩ _ ā
+      ⟨sig, hsig', instSubst_id, rfl⟩ hā).closed
+    have h₁ := congrArg (P.D.relArgs p.sym) hη.unif
+    rw [Decls.relArgs_substL, Decls.relArgs_substL] at h₁
+    have h₂ : Term.substL η (P.D.relArgs p.sym ā) = P.D.relArgs p.sym ā := by
+      refine Term.substL_of_ground (fun z hz => ?_)
+      obtain ⟨u, hu, hzu⟩ := Term.mem_varsL.mp hz
+      rw [Decls.relArgs_eq hsig'] at hu
+      rw [hg u (mem_of_mem_pick hu)] at hzu; cases hzu
+    have h₃ : Term.substL η (P.D.relArgs p.sym ū) = P.D.relArgs p.sym ū := by
+      refine Term.substL_of_ground (fun z hz => ?_)
+      obtain ⟨u, hu, hzu⟩ := Term.mem_varsL.mp hz
+      rw [hW.closed u hu] at hzu; cases hzu
+    rw [h₂, h₃] at h₁
+    exact h₁.symm
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨ā, hā, hv⟩
+    obtain ⟨η, hη, rfl⟩ := of_map hv
+    exact ⟨ā, η, ((hrow ā).mp hā).1, unify_some hη, rfl⟩
+  · rintro ⟨ā, η, hā, hη, rfl⟩
+    have hā' : P.ExtOf cls ℓ p.sym ā := hā
+    refine ⟨ā, (hrow ā).mpr ⟨hā', hrel hā' hη⟩, ?_⟩
+    have hg : ∀ u, u ∈ ā → u.vars = [] := (hP.okD.bulkTyped ⟨p.sym, Inst.id⟩ _ ā
+      ⟨sig, hsig', instSubst_id, rfl⟩ hā').closed
+    cases hu : unify ū ā with
+    | none => exact absurd ⟨η, hη.unif⟩ (unify_none hu)
+    | some θ =>
+      rw [Option.map_some]
+      congr 1
+      exact Term.subst_congr t (fun x _ => (unify_some hu).app_eq hη hg x)
+
 end StreamLog

@@ -121,5 +121,6 @@ import StreamLog.ValueType
 import StreamLog.Gather
 import StreamLog.Matching
 import StreamLog.Solve
+import StreamLog.Fixpoint
 import StreamLog.Turn
 import StreamLog.Run
