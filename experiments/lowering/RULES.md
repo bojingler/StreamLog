@@ -46,4 +46,8 @@ SHA-256 of `hidden.tsv`, our verdicts with their reasons: `6c2d6cc310fd0c85b4973
 
 ## Changed later
 
-Nothing.
+**1 January 2027, 13:37: two controls are added.** At that time the first of the three implementations (A) was finished, and its checksum was taken (`check.py` `b6063105ea3a7a64e2b7193800e127ab33f9f6dbe19f96cecfa2aa585da84dc8`). Nobody had run it on the hidden programs, and no result was known but its own count on the required cases.
+
+The reason: Grynets and others (2026) found that implementers *without* a specification agreed almost as often as those with one. So agreement may come from what the model knows of such languages in general. Two more agents of the same model therefore get `TASK-CONTROL.md`: a description of the language in one paragraph, the neutral form, and the same 83 programs without their verdicts, but not the specification.
+
+Counted for them: the required cases, the agreement with each other, with our checker and with the three others. What we will say: the specification is what makes the three agree only if the controls agree with each other and with our checker **clearly less often** than the three do. If the controls come within two percentage points of the three, the agreement of the three is no evidence for the specification, whatever its height. Since 45 % of the hidden programs are accepted, a checker that always says the same would be right in 45 or 55 % of them.
