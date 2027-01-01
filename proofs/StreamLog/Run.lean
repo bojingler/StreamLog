@@ -313,14 +313,14 @@ end Sound
 /-! ### The setting of the specification -/
 
 /-- Searches below at most `depth` deep and with `fuel` steps each, and the inputs that `okIn` lets in. -/
-def standard (P : Program) (rank : Sym → Nat) (cls : Sym → List (List Var × Goal)) (fuel depth : Nat)
+def standard (P : Program) (cons : List Sym) (rank : Sym → Nat) (cls : Sym → List (List Var × Goal)) (fuel depth : Nat)
     (okIn : Name → Term → Bool) (lev : Sym → Nat := fun _ => 0) (low : Nat := 0) : Setting where
   rank := rank
   cls := cls
   neg := (outs P cls fuel depth).1
   col := (outs P cls fuel depth).2
   okIn := okIn
-  rounds := byRoundsF P cls lev fuel
+  rounds := byRoundsF P cons cls lev fuel
   fuel := fuel
   low := low
 
@@ -351,13 +351,13 @@ theorem outs_congr {P Q : Program} (hD : Q.D = P.D) (hc : Q.completions = P.comp
 /-- **The standard setting is right for every program that satisfies the standing hypotheses**, if its order is that of `rank`, its levels
 those of the stratification, and the inputs that it lets in are values of their channels. -/
 theorem standard_ok {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {rank : Sym → Nat}
-    (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
-    (fuel depth low : Nat) (Δ : NCtx) : (standard P rank cls fuel depth okIn ℓ low).Ok (P.spec cls ℓ) Δ where
+    (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {cons : List Sym}
+    (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) {okIn : Name → Term → Bool} (hin : InOk P okIn) (fuel depth low : Nat) (Δ : NCtx) : (standard P cons rank cls fuel depth okIn ℓ low).Ok (P.spec cls ℓ) Δ where
   lt := hlt
   clauses := hP.preds
   procs := hP.procs
   input := hin
-  rounds := fun _ _ _ _ he hV h => byRoundsF_iff hP he hV h
+  rounds := fun _ _ _ _ he hV h => byRoundsF_iff hP hcons he hV h
   knows := by
     have hW := hP.wf
     have hV : ((P.withExt (P.ExtOf cls ℓ)).withOutcomes (fun _ _ => .infinite) (fun _ _ _ => .infinite)).VariantsOf cls :=
@@ -371,26 +371,26 @@ theorem standard_ok {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ :
 /-- **The theorem in one piece.** For a program that satisfies the standing hypotheses of §4, with the order of §1.2, and a well-typed
 initial process: if the checker accepts a trace, for whatever choices and bounds, the trace is one that the specification allows. -/
 theorem trace_checked {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {rank : Sym → Nat}
-    (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {okIn : Name → Term → Bool} (hin : InOk P okIn)
-    {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
+    (hP : P.Standing13 cls ℓ) (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {cons : List Sym}
+    (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) {okIn : Name → Term → Bool} (hin : InOk P okIn) {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
     {fuel depth low : Nat} {chs : List Choice} {trace : List Label13} {e : End}
-    (h : checkTrace P (standard P rank cls fuel depth okIn ℓ low) P₀ chs trace e = true) :
+    (h : checkTrace P (standard P cons rank cls fuel depth okIn ℓ low) P₀ chs trace e = true) :
     IsTrace (P.spec cls ℓ) P₀ trace e :=
-  checkTrace_sound hP (standard_ok hP hlt hin fuel depth low) ht hc hv h
+  checkTrace_sound hP (standard_ok hP hlt hcons hin fuel depth low) ht hc hv h
 
 /-! ### Values that may come in -/
 
 /-- What may come in on a channel of the environment. -/
-def okValue (D : Decls) (c : Name) (v : Term) : Bool :=
+def okValue (D : Decls) (cons : List Sym) (c : Name) (v : Term) : Bool :=
   match D.ext c with
-  | some (.ch τ) => valueTy D v τ
+  | some (.ch τ) => valueTy D cons v τ
   | _ => false
 
-theorem okValue_ok (P : Program) : InOk P (okValue P.D) := by
+theorem okValue_ok (P : Program) {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) : InOk P (okValue P.D cons) := by
   intro c v h
   unfold okValue at h
   split at h
-  · rename_i τ he; exact ⟨τ, he, valueTy_sound v τ h⟩
+  · rename_i τ he; exact ⟨τ, he, valueTy_sound hcons v τ h⟩
   · cases h
 
 end StreamLog

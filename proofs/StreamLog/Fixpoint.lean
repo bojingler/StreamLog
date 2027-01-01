@@ -105,18 +105,18 @@ theorem closeF_sound {P : Program} {cls : Sym → List (List Var × Goal)} {r : 
 /-! ### One round -/
 
 /-- The atoms that the clause `c` gives at the instance `x`. -/
-def clauseF (P : Program) (rows low : Sym → List (List Term)) (x : RInst) (sig : List (IO × Ty)) (c : List Var × Goal) :
+def clauseF (P : Program) (cons : List Sym) (rows low : Sym → List (List Term)) (x : RInst) (sig : List (IO × Ty)) (c : List Var × Goal) :
     Option (List GAtom) :=
-  (solve P rows low c.2 c.1 ((relParams sig c.1).zip x.2)).bind (allOf (fun e' =>
+  (solve P cons rows low c.2 c.1 ((relParams sig c.1).zip x.2)).bind (allOf (fun e' =>
     match valsOf e' c.1 with
     | some vs =>
-      if valueTyL P.D vs (sig.map Prod.snd) ∧ vs.length = sig.length ∧ P.D.relArgs x.1 vs = x.2 then some [(x.1, vs)] else none
+      if valueTyL P.D cons vs (sig.map Prod.snd) ∧ vs.length = sig.length ∧ P.D.relArgs x.1 vs = x.2 then some [(x.1, vs)] else none
     | none => none))
 
 /-- The atoms that follow at the instances `cs` from those that are there. -/
-def roundF (P : Program) (cls : Sym → List (List Var × Goal)) (cs : List RInst) (low cur : List GAtom) : Option (List GAtom) :=
+def roundF (P : Program) (cons : List Sym) (cls : Sym → List (List Var × Goal)) (cs : List RInst) (low cur : List GAtom) : Option (List GAtom) :=
   (allOf (fun x => match P.D.predSig x.1 with
-    | some sig => allOf (clauseF P (rowsOf (low ++ cur)) (rowsOf low) x sig) (cls x.1)
+    | some sig => allOf (clauseF P cons (rowsOf (low ++ cur)) (rowsOf low) x sig) (cls x.1)
     | none => none) cs).map List.eraseDups
 
 theorem lookup_zip_map {σ : Subst} : ∀ {ys : List Var} {W : List Term}, ys.map σ.app = W → Agrees (ys.zip W) σ
@@ -131,7 +131,7 @@ theorem lookup_zip_map {σ : Subst} : ∀ {ys : List Var} {W : List Term}, ys.ma
       rw [this] at hx
       exact lookup_zip_map rfl x v hx
 
-theorem tyL_of_valueTyL {D : Decls} {Γ : Ctx} : ∀ {ts : List Term} {τs : List Ty}, ts.length = τs.length → valueTyL D ts τs = true →
+theorem tyL_of_valueTyL {D : Decls} {cons : List Sym} (hcons : ∀ g, D.conSig g ≠ none → g ∈ cons) {Γ : Ctx} : ∀ {ts : List Term} {τs : List Ty}, ts.length = τs.length → valueTyL D cons ts τs = true →
     TyL D NCtx.empty Γ ts τs
   | [], [], _, _ => .nil
   | [], _ :: _, h, _ => by simp at h
@@ -139,15 +139,15 @@ theorem tyL_of_valueTyL {D : Decls} {Γ : Ctx} : ∀ {ts : List Term} {τs : Lis
   | t :: ts, τ :: τs, hl, h => by
     unfold valueTyL at h
     rw [Bool.and_eq_true] at h
-    exact .cons (valueTy_sound t τ h.1) (tyL_of_valueTyL (by simpa using hl) h.2)
+    exact .cons (valueTy_sound hcons t τ h.1) (tyL_of_valueTyL hcons (by simpa using hl) h.2)
 
 section Round
 
 variable {P : Program} {cls : Sym → List (List Var × Goal)} {cs : List RInst} {low cur new : List GAtom} {E I : AtomSet}
 
 /-- **`roundF` is `T_C`**, for the component of the instances `cs`. -/
-theorem roundF_iff (hB : BuiltinsOk P) (hA : P.AggSet)
-    (hR : RowsOk P (rowsOf (low ++ cur)) (rowsOf low) (fun x => x ∈ cs) E I) (h : roundF P cls cs low cur = some new) (q : Sym)
+theorem roundF_iff {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) (hB : BuiltinsOk P) (hA : P.AggSet)
+    (hR : RowsOk P (rowsOf (low ++ cur)) (rowsOf low) (fun x => x ∈ cs) E I) (h : roundF P cons cls cs low cur = some new) (q : Sym)
     (vs : List Term) : (q, vs) ∈ new ↔ Conseq P cls (fun x => x ∈ cs) E I q vs := by
   unfold roundF at h
   obtain ⟨all, hall, rfl⟩ := of_map h
@@ -170,8 +170,8 @@ theorem roundF_iff (hB : BuiltinsOk P) (hA : P.AggSet)
           obtain ⟨hty, hl, hrel⟩ := hchk
           have hinst : P.D.instOf x.1 vs = x := by unfold Decls.instOf; rw [hrel]
           refine ⟨by rw [hinst]; exact hx, sig, c, e'.sub, hsig, hc, valsOf_eq (Agrees.sub e') hws, ?_, ?_⟩
-          · exact tyL_of_valueTyL (by rw [hl, List.length_map]) hty
-          · exact (solve_sound hB hA hR _ _ _ _ hes e' he').2 _ (Agrees.sub e')
+          · exact tyL_of_valueTyL hcons (by rw [hl, List.length_map]) hty
+          · exact (solve_sound hcons hB hA hR _ _ _ _ hes e' he').2 _ (Agrees.sub e')
         · cases hd
       · cases hd
     · cases hf
@@ -210,27 +210,27 @@ end Round
 /-! ### Rounds until nothing is new -/
 
 /-- Round after round, until one adds nothing. -/
-def climb (P : Program) (cls : Sym → List (List Var × Goal)) (cs : List RInst) (low : List GAtom) : Nat → List GAtom → Option (List GAtom)
+def climb (P : Program) (cons : List Sym) (cls : Sym → List (List Var × Goal)) (cs : List RInst) (low : List GAtom) : Nat → List GAtom → Option (List GAtom)
   | 0, _ => none
   | n + 1, cur =>
-    match roundF P cls cs low cur with
-    | some new => if new.all (fun a => decide (a ∈ cur)) then some cur else climb P cls cs low n new
+    match roundF P cons cls cs low cur with
+    | some new => if new.all (fun a => decide (a ∈ cur)) then some cur else climb P cons cls cs low n new
     | none => none
 
 /-- The levels from `L` on, `k` of them, each with what the lower ones have given. -/
-def levelsF (P : Program) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (xs : List RInst) (fuel : Nat) :
+def levelsF (P : Program) (cons : List Sym) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (xs : List RInst) (fuel : Nat) :
     Nat → Nat → List GAtom → Option (List GAtom)
   | 0, _, low => some low
   | k + 1, L, low =>
-    match climb P cls (xs.filter (fun x => lev x.1 = L)) low fuel [] with
-    | some cur => levelsF P cls lev xs fuel k (L + 1) (low ++ cur)
+    match climb P cons cls (xs.filter (fun x => lev x.1 = L)) low fuel [] with
+    | some cur => levelsF P cons cls lev xs fuel k (L + 1) (low ++ cur)
     | none => none
 
 /-- **`ext(p)(V̄)`**, if the instances and the rounds are at most `fuel`. -/
-def extF (P : Program) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (fuel : Nat) (p : Sym) (V : List Term) :
+def extF (P : Program) (cons : List Sym) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (fuel : Nat) (p : Sym) (V : List Term) :
     Option (List (List Term)) :=
   match closeF P cls fuel [(p, V)] with
-  | some xs => (levelsF P cls lev xs fuel (lev p + 1) 0 []).map (fun A => (rowsOf A p).filter (fun ā => P.D.relArgs p ā = V))
+  | some xs => (levelsF P cons cls lev xs fuel (lev p + 1) 0 []).map (fun A => (rowsOf A p).filter (fun ā => P.D.relArgs p ā = V))
   | none => none
 
 section Climb
@@ -238,10 +238,10 @@ section Climb
 variable {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} {p : Sym} {cs : List RInst} {low : List GAtom} {E : AtomSet}
 
 /-- **Where the climb ends, the atoms are those of the model** at the instances `cs`. -/
-theorem climb_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) (hC : CompOk P cls ℓ p (fun x => x ∈ cs))
+theorem climb_iff {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) (hC : CompOk P cls ℓ p (fun x => x ∈ cs))
     (hE : EnvOk P cls ℓ (fun x => x ∈ cs) E) (hlow : ∀ q vs, (q, vs) ∈ low ↔ E q vs)
     (hsep : ∀ q vs, E q vs → ¬ P.D.instOf q vs ∈ cs) : ∀ (n k : Nat) (cur res : List GAtom),
-      (∀ q vs, (q, vs) ∈ cur ↔ rounds P cls (fun x => x ∈ cs) E k q vs) → climb P cls cs low n cur = some res →
+      (∀ q vs, (q, vs) ∈ cur ↔ rounds P cls (fun x => x ∈ cs) E k q vs) → climb P cons cls cs low n cur = some res →
       ∀ q vs, (q, vs) ∈ res ↔ P.D.instOf q vs ∈ cs ∧ modelSet P cls ℓ q vs
   | 0, _, _, _, _, h => by cases h
   | n + 1, k, cur, res, hcur, h => by
@@ -264,7 +264,7 @@ theorem climb_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) (hC : Com
           · exact .inr h.2
           · exact .inl h.2
       have hnext : ∀ q vs, (q, vs) ∈ new ↔ rounds P cls (fun x => x ∈ cs) E (k + 1) q vs :=
-        roundF_iff hP.builtins hP.aggSet hR hnew
+        roundF_iff hcons hP.builtins hP.aggSet hR hnew
       split at h
       · rename_i hall
         cases h
@@ -273,15 +273,15 @@ theorem climb_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) (hC : Com
           have := List.all_eq_true.mp hall (q, vs) ((hnext q vs).mpr hr)
           exact (hcur q vs).mp (by simpa using this)
         exact fun q vs => (hcur q vs).trans (rounds_fixpoint hP he hC hE hstop q vs)
-      · exact climb_iff hP he hC hE hlow hsep n (k + 1) new res hnext h
+      · exact climb_iff hcons hP he hC hE hlow hsep n (k + 1) new res hnext h
     · cases h
 
 /-- **Level by level, the atoms of the model** at the instances `xs`. -/
-theorem levelsF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {r : RInst} (hr : r.Good P cls p) {xs : List RInst}
+theorem levelsF_iff {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {r : RInst} (hr : r.Good P cls p) {xs : List RInst}
     (hxs : ∀ x, x ∈ xs → Insts P cls r x) (hcl : ∀ x y, x ∈ xs → Uses P cls x y → y ∈ xs) {fuel : Nat} :
     ∀ (k L : Nat) (low res : List GAtom),
       (∀ q vs, (q, vs) ∈ low ↔ (P.D.instOf q vs ∈ xs ∧ ℓ q < L) ∧ modelSet P cls ℓ q vs) →
-      levelsF P cls ℓ xs fuel k L low = some res →
+      levelsF P cons cls ℓ xs fuel k L low = some res →
       ∀ q vs, (q, vs) ∈ res ↔ (P.D.instOf q vs ∈ xs ∧ ℓ q < L + k) ∧ modelSet P cls ℓ q vs
   | 0, L, low, res, hlow, h => by cases h; exact hlow
   | k + 1, L, low, res, hlow, h => by
@@ -305,9 +305,9 @@ theorem levelsF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {r : RI
         have h₁ := ((hlow q vs).mp hq).1.2
         have h₂ : ℓ q = L := ((hmem _).mp hc).2
         omega
-      have hres := climb_iff hP he hC hE (fun _ _ => Iff.rfl) hsep fuel 0 [] cur
+      have hres := climb_iff hcons hP he hC hE (fun _ _ => Iff.rfl) hsep fuel 0 [] cur
         (fun q vs => ⟨fun h => (by cases h), fun h => h.elim⟩) hcur
-      have := levelsF_iff hP he hr hxs hcl (fuel := fuel) k (L + 1) (low ++ cur) res (fun q vs => by
+      have := levelsF_iff hcons hP he hr hxs hcl (fuel := fuel) k (L + 1) (low ++ cur) res (fun q vs => by
         rw [List.mem_append, hlow q vs, hres q vs, hmem]
         constructor
         · rintro (⟨⟨h₁, h₂⟩, h₃⟩ | ⟨⟨h₁, h₂⟩, h₃⟩)
@@ -325,8 +325,8 @@ theorem levelsF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {r : RI
     · cases h
 
 /-- **What `extF` computes is `ext(p)(V̄)`** (§3.6). -/
-theorem extF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {V : List Term} (hV : RInst.Typed P.D (p, V)) {fuel : Nat}
-    {rows : List (List Term)} (h : extF P cls ℓ fuel p V = some rows) (ā : List Term) :
+theorem extF_iff {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {V : List Term} (hV : RInst.Typed P.D (p, V)) {fuel : Nat}
+    {rows : List (List Term)} (h : extF P cons cls ℓ fuel p V = some rows) (ā : List Term) :
     ā ∈ rows ↔ P.ExtOf cls ℓ p ā ∧ P.D.relArgs p ā = V := by
   have hr : RInst.Good P cls p (p, V) := ⟨.refl, hV⟩
   unfold extF at h
@@ -335,7 +335,7 @@ theorem extF_iff (hP : P.Standing13 cls ℓ) (he : P.D.gpuEligible p) {V : List 
     obtain ⟨A, hA, rfl⟩ := of_map h
     obtain ⟨h₁, h₂, h₃⟩ := closeF_sound (r := (p, V)) fuel _ xs (fun x hx => by
       rw [List.mem_singleton.mp hx]; exact .refl) hxs
-    have hall := levelsF_iff hP he hr h₁ h₃ (ℓ p + 1) 0 [] A (fun q vs =>
+    have hall := levelsF_iff hcons hP he hr h₁ h₃ (ℓ p + 1) 0 [] A (fun q vs =>
       ⟨fun h => (by cases h), fun h => absurd h.1.2 (Nat.not_lt_zero _)⟩) hA
     rw [List.mem_filter, decide_eq_true_eq, mem_rowsOf, hall p ā]
     constructor
@@ -384,19 +384,19 @@ theorem IsMgu.app_eq {θ θ' : Subst} {ts us : List Term} (h : IsMgu θ ts us) (
     rw [Subst.app_of_none (h.not_dom hx'), Subst.app_of_none (h'.not_dom hx')]
 
 /-- The instances of `t` at the rows of `ext(p)` that unify with `ū`, by rounds. -/
-def byRoundsF (P : Program) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (fuel : Nat) (t : Term) (p : Ref) (ū : List Term) :
+def byRoundsF (P : Program) (cons : List Sym) (cls : Sym → List (List Var × Goal)) (lev : Sym → Nat) (fuel : Nat) (t : Term) (p : Ref) (ū : List Term) :
     Option (List Term) :=
-  (extF P cls lev fuel p.sym (P.D.relArgs p.sym ū)).map (fun rows =>
+  (extF P cons cls lev fuel p.sym (P.D.relArgs p.sym ū)).map (fun rows =>
     rows.filterMap (fun ā => (unify ū ā).map (fun η => t.subst η)))
 
 /-- **What `byRoundsF` gives are the bulk answers** (§3.6). -/
-theorem byRoundsF_iff {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} (hP : P.Standing13 cls ℓ) {p : Ref}
+theorem byRoundsF_iff {P : Program} {cls : Sym → List (List Var × Goal)} {ℓ : Sym → Nat} (hP : P.Standing13 cls ℓ) {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) {p : Ref}
     (he : P.D.gpuEligible p.sym) {ū : List Term} (hV : RInst.Typed P.D (p.sym, P.D.relArgs p.sym ū)) {fuel : Nat} {t : Term}
-    {A : List Term} (h : byRoundsF P cls ℓ fuel t p ū = some A) (v : Term) :
+    {A : List Term} (h : byRoundsF P cons cls ℓ fuel t p ū = some A) (v : Term) :
     v ∈ A ↔ BulkAns (P.spec cls ℓ) t p.sym ū v := by
   unfold byRoundsF at h
   obtain ⟨rows, hrows, rfl⟩ := of_map h
-  have hrow := extF_iff hP he hV hrows
+  have hrow := extF_iff hcons hP he hV hrows
   obtain ⟨sig, hsig, hW⟩ := hV
   have hsig' : P.D.predSig p.sym = some sig := hsig
   -- a row that unifies with `ū` has its relation arguments, which are values

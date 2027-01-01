@@ -189,10 +189,40 @@ def mode (j : Json) : Read IO := do if (← text j "mode") == "+" then return .i
 
 /-- A program as it is read: what the functions that run need, and `Program` from it. -/
 structure Source where
+  /-- The constructors with arguments, those of the prelude with them. -/
+  constructors : List Sym
   rank : Sym → Nat
+  /-- The level of each predicate (§1.6): above those of the predicates that its clauses negate or aggregate, and not below those that they call. -/
+  level : Sym → Nat
   clauses : Sym → List (List Var × Goal)
   program : Program
   main : Proc
+
+/-- The predicates that a goal calls, and how far above them its own has to be. -/
+def calledBy : Goal → List (Sym × Nat)
+  | .nil => []
+  | .unify _ _ G => calledBy G
+  | .ex _ _ G => calledBy G
+  | .call q _ G => here q 0 ++ calledBy G
+  | .neg q _ G => here q 1 ++ calledBy G
+  | .agg _ _ _ q _ G => here q 1 ++ calledBy G
+where
+  here : PredSym → Nat → List (Sym × Nat)
+    | .user r, n => [(r.sym, n)]
+    | .builtin _, _ => []
+
+/-- The levels, raised until nothing changes; a program that is stratified has no more of them than predicates. -/
+def levels (cs : List (Sym × List (List Var × Goal))) : List (Sym × Nat) :=
+  (List.range (cs.length + 2)).foldl (fun l _ => cs.map (fun (p, cls) =>
+    (p, (cls.flatMap (fun c => calledBy c.2)).foldl (fun n (q, k) => max n ((l.lookup q).getD 0 + k)) 0))) []
+
+/-- The predicates of the bulk queries of a process. -/
+partial def asked : Proc → List Sym
+  | .act (.all kd _ _ (.user p) _) Q => if kd == .dfs then asked Q else p.sym :: asked Q
+  | .act _ Q => asked Q
+  | .ite _ _ P Q | .par P Q | .on _ _ _ P Q => asked P ++ asked Q
+  | .newc _ _ _ P | .newf _ _ P | .ex _ _ P | .recvc _ _ _ P | .newce _ _ _ _ _ P => asked P
+  | .nil => []
 
 /-- The clauses of each predicate; the rows of a table are clauses without variables (§1.6, §3.6). -/
 def clauses (j : Json) : Read (List (Sym × List (List Var × Goal))) := do
@@ -236,11 +266,13 @@ def source (j : Json) : Read Source := do
         (d.2.2.find? (fun c => c.1 == g && (!c.2.isEmpty || bare g))).map (fun c => (c.2, d.1)))
       predSig := fun p => sigs.lookup p
       procSig := fun q => (procs.lookup q).map Prod.fst
-      gpuEligible := fun _ => False
+      -- The checker has found those eligible for which there is a bulk query; no function looks at it.
+      gpuEligible := fun p => p ∈ asked main ++ procs.flatMap (fun q => asked q.2.2.2)
       ext := fun c => ext.lookup c
       procClause := fun q => (procs.lookup q).map Prod.snd
       builtinSig := tableSig rank }
-  return { rank, clauses := cls, main
+  let levs := levels cs
+  return { constructors := datas.flatMap (fun d => d.2.2.map Prod.fst), rank, level := fun p => (levs.lookup p).getD 0, clauses := cls, main
            program :=
             { D, predVariants := clauseVariants D cls, procVariant := procVariants D, lt := Term.Prec rank,
               bulkExt := fun _ _ => False, interp := tableInterp rank, completions := tableRun rank,

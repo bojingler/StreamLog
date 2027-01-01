@@ -5,7 +5,7 @@
 //! the checker gives to the tasks: 0 for the first, and each new one the next above all that are there.
 
 use super::runs::accepted;
-use super::{bulk, list, lowered, q, read, term};
+use super::{list, lowered, q, read, term};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,6 +26,9 @@ use streamlog_syntax::{Syntax, parse_value, split_input};
 const STEPS: usize = 1_000;
 
 type Inputs = Vec<(Symbol, Term)>;
+
+/// Programs with relations so large that the reference machine, which computes them as the definition says, takes minutes: they are left out.
+const LARGE: [&str; 2] = ["contract/C14.sl", "references/choosing-a-form.md"];
 
 /// Programs for the rules that the suite and the generators hardly reach, in the KL1-flavoured syntax.
 const OWN: [(&str, &str); 11] = [
@@ -302,9 +305,6 @@ struct Effort {
     steps: usize,
 }
 
-/// How many programs were left out for a bulk query.
-static BULK: AtomicUsize = AtomicUsize::new(0);
-
 /// The line of a program, if it is accepted and has runs that end: of the reference machine one for each trace, and those of the parallel runtime that differ in a
 /// step; at most eight of each.
 fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Option<String> {
@@ -315,11 +315,6 @@ fn line(text: &str, syntax: Syntax, id: &str, effort: Effort, seed: u64) -> Opti
 fn line_of(p: Program, text: &str, id: &str, effort: Effort, seed: u64) -> Option<String> {
     let form = lowered(p)?;
     if form.len() > 60_000 {
-        return None;
-    }
-    // The checker of traces does not compute them yet, and the reference machine takes its time for them.
-    if bulk(&form) {
-        BULK.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     let p = accepted(read::program(&form).ok()?).ok()?;
@@ -443,7 +438,13 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
     let mut sources = conformance(cases);
     sources.extend(fenced(skills));
     let syntax = |s: &Source| if s.kl1 { Syntax::Kl1 } else { Syntax::Formal };
-    let corpus: Vec<_> = sources.iter().filter(|s| !s.includes_files() && !s.is_rejection()).collect();
+    let large = |s: &Source| LARGE.iter().any(|l| s.name.contains(l));
+    let corpus: Vec<_> =
+        sources.iter().filter(|s| !s.includes_files() && !s.is_rejection() && !large(s)).collect();
+    eprintln!(
+        "note: {} programs with large relations are left out",
+        sources.iter().filter(|s| large(s)).count()
+    );
     // The programs of `examples/`, beside the suite.
     let mut files: Vec<_> = std::fs::read_dir(cases.join("../examples"))
         .into_iter()
@@ -499,5 +500,4 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
         };
         line(&text, syntax, &format!("random {n}"), Effort { reference: 12, parallel: 4, steps: 600 }, n)
     });
-    eprintln!("note: {} programs with a bulk query are left out", BULK.load(Ordering::Relaxed));
 }

@@ -45,26 +45,26 @@ def tuplesF (P : Program) (low : Sym → List (List Term)) (xs : List Var) (q : 
   else none
 
 /-- The environments in which the goal holds, from `e` on. `av` holds the variables that may not be bound again. -/
-def solve (P : Program) (rows low : Sym → List (List Term)) : Goal → List Var → Env → Option (List Env)
+def solve (P : Program) (cons : List Sym) (rows low : Sym → List (List Term)) : Goal → List Var → Env → Option (List Env)
   | .nil, _, e => some [e]
   | .unify t₁ t₂ G, av, e =>
     match valT e t₁ with
-    | some v => match matchT t₂ v e with | some e' => solve P rows low G av e' | none => some []
+    | some v => match matchT t₂ v e with | some e' => solve P cons rows low G av e' | none => some []
     | none => match valT e t₂ with
-      | some v => match matchT t₁ v e with | some e' => solve P rows low G av e' | none => some []
+      | some v => match matchT t₁ v e with | some e' => solve P cons rows low G av e' | none => some []
       | none => none
   | .ex x τ G, av, e =>
     if x ∈ av ∨ (e.lookup x).isSome then none
-    else (solve P rows low G (x :: av) e).bind (fun es =>
-      if es.all (fun e' => match e'.lookup x with | some v => valueTy P.D v τ && decide (v.vars = []) | none => false)
+    else (solve P cons rows low G (x :: av) e).bind (fun es =>
+      if es.all (fun e' => match e'.lookup x with | some v => valueTy P.D cons v τ && decide (v.vars = []) | none => false)
       then some es else none)
-  | .call q ū G, av, e => (atomsF P rows q ū e).bind (fun es => allOf (solve P rows low G av) es)
+  | .call q ū G, av, e => (atomsF P rows q ū e).bind (fun es => allOf (solve P cons rows low G av) es)
   | .neg q ū G, av, e =>
     match valL e ū with
     | some vs =>
       if Term.varsL vs = [] then
         match atomsF P low q ū e with
-        | some [] => solve P rows low G av e
+        | some [] => solve P cons rows low G av e
         | some _ => some []
         | none => none
       else none
@@ -72,7 +72,7 @@ def solve (P : Program) (rows low : Sym → List (List Term)) : Goal → List Va
   | .agg k d zs q ū G, av, e =>
     match tuplesF P low (zs.map Prod.fst) q ū e with
     | some S => match P.aggregate k S with
-      | some v => match matchT d v e with | some e' => solve P rows low G av e' | none => some []
+      | some v => match matchT d v e with | some e' => solve P cons rows low G av e' | none => some []
       | none => some []
     | none => none
 
@@ -273,8 +273,8 @@ theorem negHolds_iff {q : PredSym} {ū : List Term} {σ : Subst} (hg : Term.vars
   exact (and_iff_right hg).trans Program.negatesIn_exhausted
 
 /-- **What `solve` finds holds.** -/
-theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low C E I) :
-    ∀ (G : Goal) (av : List Var) (e : Env) (es : List Env), solve P rows low G av e = some es →
+theorem solve_sound {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons) (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low C E I) :
+    ∀ (G : Goal) (av : List Var) (e : Env) (es : List Env), solve P cons rows low G av e = some es →
       ∀ e', e' ∈ es → e.Ext e' ∧ ∀ σ, Agrees e' σ → G.BodyIn P C E I σ
   | .nil, av, e, es, h, e', he => by
     cases h
@@ -287,7 +287,7 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
       split at h
       · rename_i e₁ hm
         obtain ⟨hx, ht⟩ := matchT_sound _ _ _ _ hm
-        obtain ⟨hx', hG⟩ := solve_sound hB hA hR G av e₁ es h e' he
+        obtain ⟨hx', hG⟩ := solve_sound hcons hB hA hR G av e₁ es h e' he
         exact ⟨hx.trans hx', fun σ hσ => ⟨(valT_eq (hσ.of_ext (hx.trans hx')) hv).trans (ht σ (hσ.of_ext hx')).symm, hG σ hσ⟩⟩
       · cases h; cases he
     · split at h
@@ -295,7 +295,7 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
         split at h
         · rename_i e₁ hm
           obtain ⟨hx, ht⟩ := matchT_sound _ _ _ _ hm
-          obtain ⟨hx', hG⟩ := solve_sound hB hA hR G av e₁ es h e' he
+          obtain ⟨hx', hG⟩ := solve_sound hcons hB hA hR G av e₁ es h e' he
           exact ⟨hx.trans hx', fun σ hσ => ⟨(ht σ (hσ.of_ext hx')).trans (valT_eq (hσ.of_ext (hx.trans hx')) hv).symm, hG σ hσ⟩⟩
         · cases h; cases he
       · cases h
@@ -307,12 +307,12 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
       split at h
       · rename_i hall
         cases h
-        obtain ⟨hx, hG⟩ := solve_sound hB hA hR G (x :: av) e es hes e' he
+        obtain ⟨hx, hG⟩ := solve_sound hcons hB hA hR G (x :: av) e es hes e' he
         have hv := List.all_eq_true.mp hall e' he
         split at hv
         · rename_i v hl
           rw [Bool.and_eq_true, decide_eq_true_eq] at hv
-          refine ⟨hx, fun σ hσ => ⟨v, ⟨fun z hz => (by rw [hv.2] at hz; cases hz), valueTy_sound v τ hv.1⟩, hG _ (fun y w hy => ?_)⟩⟩
+          refine ⟨hx, fun σ hσ => ⟨v, ⟨fun z hz => (by rw [hv.2] at hz; cases hz), valueTy_sound hcons v τ hv.1⟩, hG _ (fun y w hy => ?_)⟩⟩
           by_cases hyx : y = x
           · subst hyx; rw [hl] at hy; cases hy; simp [Subst.app, Subst.upd]
           · rw [← hσ y w hy]; simp [Subst.app, Subst.upd, hyx]
@@ -323,7 +323,7 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
     obtain ⟨es₁, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨e₁, bs, he₁, hbs, hb⟩ := ((allOf_mem h₂).1 e').mp he
     obtain ⟨hx, hq⟩ := atomsF_sound hB (M := readIn P C E I) (fun r vs h => (hR.rows r.sym vs).mp h) h₁ he₁
-    obtain ⟨hx', hG⟩ := solve_sound hB hA hR G av e₁ bs hbs e' hb
+    obtain ⟨hx', hG⟩ := solve_sound hcons hB hA hR G av e₁ bs hbs e' hb
     obtain ⟨sch, hsch⟩ := atomsF_builtin h₁
     exact ⟨hx.trans hx', fun σ hσ => (bodyIn_call hsch).mpr ⟨hq σ (hσ.of_ext hx'), hG σ hσ⟩⟩
   | .neg q ū G, av, e, es, h, e', he => by
@@ -334,7 +334,7 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
       · rename_i hg
         split at h
         · rename_i h₁
-          obtain ⟨hx, hG⟩ := solve_sound hB hA hR G av e es h e' he
+          obtain ⟨hx, hG⟩ := solve_sound hcons hB hA hR G av e es h e' he
           refine ⟨hx, fun σ hσ => ⟨?_, hG σ hσ⟩⟩
           have hv := valL_eq (hσ.of_ext hx) hvs
           refine (negHolds_iff (by rw [hv]; exact hg)).mpr (fun hq => ?_)
@@ -354,7 +354,7 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
         split at h
         · rename_i e₁ hm
           obtain ⟨hx, hd⟩ := matchT_sound _ _ _ _ hm
-          obtain ⟨hx', hG⟩ := solve_sound hB hA hR G av e₁ es h e' he
+          obtain ⟨hx', hG⟩ := solve_sound hcons hB hA hR G av e₁ es h e' he
           refine ⟨hx.trans hx', fun σ hσ => ⟨(aggHolds_iff hB hA hR.low (hσ.of_ext (hx.trans hx')) hS).mpr ?_, hG σ hσ⟩⟩
           rw [hv, hd σ (hσ.of_ext hx')]
         · cases h; cases he
@@ -363,8 +363,8 @@ theorem solve_sound (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low 
 
 /-- **Nothing that holds is missing**: if the body holds under `σ`, `solve` has found an environment that gives the variables of `av` the same
 values. -/
-theorem solve_complete (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low C E I) :
-    ∀ (G : Goal) (av : List Var) (e : Env) (es : List Env) (σ : Subst), solve P rows low G av e = some es → Agrees e σ →
+theorem solve_complete {cons : List Sym} (hB : BuiltinsOk P) (hA : P.AggSet) (hR : RowsOk P rows low C E I) :
+    ∀ (G : Goal) (av : List Var) (e : Env) (es : List Env) (σ : Subst), solve P cons rows low G av e = some es → Agrees e σ →
       G.BodyIn P C E I σ → ∃ e' σ', e' ∈ es ∧ Agrees e' σ' ∧ ∀ x, x ∈ av → σ'.app x = σ.app x
   | .nil, av, e, es, σ, h, ha, _ => by cases h; exact ⟨e, σ, List.mem_cons_self, ha, fun _ _ => rfl⟩
   | .unify t₁ t₂ G, av, e, es, σ, h, ha, hb => by

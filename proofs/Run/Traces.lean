@@ -10,7 +10,7 @@ choices that `checkTrace` asks for. Then `checkTrace` computes the run anew, by 
 that the specification allows; the names of the rules in the file only say how many steps a search takes, and prove nothing.
 
 The theorem speaks of programs that satisfy the standing hypotheses of §4, well-typed ones above all. That these do is the judgement of
-the Rust checker, which accepted them. Not proven is this reader, too. Bulk queries are not computed yet: a run with one is left out.
+the Rust checker, which accepted them. Not proven is this reader, too. Of a bulk query the file says nothing: its answers are computed here.
 -/
 import Reader
 
@@ -110,17 +110,14 @@ def line (l : String) : Except String Counts := do
       let over ← match ← text r "end" with
         | "ok" => pure End.ok | "dead" => pure .dead
         | other => throw s!"no end: {other}"
-      if steps.any (fun (_, rule, _) => isBulk rule) then
-        c := { c with bulk := c.bulk + 1 }
-        continue
       -- Every name that was read has a number below this.
       let low := (← get).size
-      let σ := standard src.program src.rank src.clauses 5000 6 (okValue src.program.D) low
+      let σ := standard src.program src.constructors src.rank src.clauses 5000 6 (okValue src.program.D src.constructors) src.level low
       match choices src.program σ src.main steps with
       | .error why => c := { c with wrong := c.wrong ++ [s!"{id}: {why}"] }
       | .ok chs =>
         if checkTrace src.program σ src.main chs.toList trace over then
-          c := c.add { accepted := 1, parallel := if (← text r "machine") == "parallel" then 1 else 0, steps := chs.size, rules := steps.map (fun s => (s.2.1, 1)) }
+          c := c.add { accepted := 1, bulk := if steps.any (fun (_, rule, _) => isBulk rule) then 1 else 0, parallel := if (← text r "machine") == "parallel" then 1 else 0, steps := chs.size, rules := steps.map (fun s => (s.2.1, 1)) }
         else
           let ours := match runsF src.program σ (FState.initial src.main) chs.toList with
             | some (ls, S) => s!"{(ls.filter Label13.visible).map shown} {repr S.endsF}"
@@ -139,6 +136,6 @@ def main (args : List String) : IO UInt32 := do
       for w in d.wrong do IO.println w
       c := c.add d
   let rules := (c.rules.map Prod.fst).mergeSort (· ≤ ·)
-  IO.println s!"{c.programs} programs: {c.accepted} runs accepted, {c.parallel} of them by the parallel runtime, with {c.steps} steps; {c.wrong.length} refused; {c.bulk} with a bulk query left out; {unread} lines not read"
+  IO.println s!"{c.programs} programs: {c.accepted} runs accepted, {c.parallel} of them by the parallel runtime, with {c.steps} steps; {c.wrong.length} refused; {c.bulk} of the accepted with a bulk query; {unread} lines not read"
   IO.println s!"rules: {", ".intercalate (rules.map (fun r => s!"{r} {(c.rules.lookup r).getD 0}"))}"
   return if c.wrong.isEmpty ∧ unread = 0 ∧ c.accepted > 0 then 0 else 1
