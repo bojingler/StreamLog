@@ -21,10 +21,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (246 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (256 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (10804 constants, among them 5414 theorems and 4233
+with `Lean.collectAxioms` (11224 constants, among them 5629 theorems and 4435
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
@@ -86,7 +86,7 @@ cargo run --release -p lowering -- schedules conformance .claude/skills 3000 1 >
 cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../schedules.jsonl
 ```
 
-On 2027-01-01 it accepted **every one of 7,244 runs, 3,456 of them of the parallel runtime** on one to four threads, with 125,223 steps: runs of 2,898 programs, among them the cases of the specification, six programs of `examples/` and some 2,500 random ones. 1,700 of the runs ask bulk queries, which the parallel runtime gives to its bulk
+On 2027-01-01 it accepted **every one of 7,244 runs, 3,456 of them of the parallel runtime** on one to four threads, with 125,223 steps: runs of 2,898 programs, among them the cases of the specification, six programs of `examples/` and 2,610 random ones. 1,700 of the runs ask bulk queries, which the parallel runtime gives to its bulk
 engine. Every rule was used. Ten programs with large relations were left out, since the reference machine, which has to find the steps, takes minutes for them. Twenty faults were planted
 in the reference machine, four of them in its computation of `ext(p)`; nineteen were noticed, and the other one changes nothing that can be seen. One of the nineteen had gone unnoticed at first, for want of a program that reaches the rule, so eleven programs were written for the rare rules. And the runs found a fault of a released version: the record of a run could say of a member of a group that
 it had ended when a failure from above had come first, and `streamlog replay` refused a run that the specification allows.
