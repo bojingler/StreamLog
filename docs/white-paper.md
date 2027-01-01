@@ -2,7 +2,7 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.26, specification v0.13.14
+The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.29, specification v0.13.14
 
 *The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
@@ -316,13 +316,16 @@ Theorem 4(a) holds by construction, since the two rules were written to coincide
 
 ### 4.1 What is there
 
-The [development](../proofs/README.md) is written in Lean 4 [49], version 4.36.0, with Lean's core and standard library only. It has 111 files and some 59,000 lines. The last change to it is of 24 December 2026. In the build of that day a scan over all 9,109
-constants, 4,501 of them theorems, auxiliary ones included, found no `sorry` and no axiom but the three standard ones of Lean (`propext`, `Classical.choice`, `Quot.sound`).
+The [development](../proofs/README.md) is written in Lean 4 [49], version 4.36.0, with Lean's core and standard library only. It has 129 files and some 66,000 lines, as of 1 January 2027. In the build of that day a scan over all 11,224
+constants, 5,628 of them theorems, auxiliary ones included, found no `sorry` and no axiom but the three standard ones of Lean (`propext`, `Classical.choice`, `Quot.sound`).
 
 Theorems 1 to 5 and Corollary 1.1 are proved for the language of v0.13, with channel ends, promises in messages and groups. They rest on one structure of hypotheses, `Program.Standing13`; most of them need only
 a part of it. The structure says what the specification presupposes: the declarations are well-formed, the clauses are well-typed as written, negation is stratified, the order on values is a strict total order,
 the built-ins satisfy four conditions, and what is declared relational has the form that §3.6 asks for. It assumes nothing about reachable states or about the results of searches. One concrete program, with recursion, an aggregate and a procedure, is shown to satisfy all
 of it, so the hypotheses do not contradict each other.
+
+A part of the development can be run. The order of values, the 34 built-ins, unification, the search with negation and aggregates, `ext(p)` by rounds, and the steps of a state are functions, each with a proof that it does what the specification defines. They make up a **checker of runs**: if it accepts a recorded run, the specification allows the trace that the run showed
+(`trace_checked`). This holds for every rule and for every well-typed program under the same hypotheses. What the checker accepts, and what it does not show, is in Section 6.
 
 ### 4.2 How to read the proofs
 
@@ -330,15 +333,15 @@ A mechanized theorem is about its definitions. These were written from the text 
 
 - **Syntax is raw.** Variables are numbers and binders have names. Where the text says "rename if necessary", a Lean statement has a premise on freshness. Theorem 2 is stated up to renaming of the binders of new channels
   and futures; without that it is false, and the development contains the counterexample.
-- **Built-ins and aggregate functions are parameters.** Of `count`, `sum`, `min` and `max` it is assumed that their values are typed, that they depend only on the set, and that `min` and `max` are elements of it. The results hold for every table of built-in predicates that meets the conditions of §1.8. That the complete table of the language meets them is not proved. It is checked for `member` and for a few others in test
-  programs.
+- **Built-ins and aggregate functions are parameters.** Of `count`, `sum`, `min` and `max` it is assumed that their values are typed, that they depend only on the set, and that `min` and `max` are elements of it. The results hold for every table of built-in predicates that meets the conditions of §1.8. That the
+  complete table of the language meets them is proved, since 1 January 2027.
 - **Eligibility goes one way.** The theorems on bulk queries assume that what is declared relational has the right form. They do not say that the checker decides this correctly.
 - **The instance of a call is recorded at the call.** The specification leaves it to the typing of a state.
 
 ### 4.3 What is not covered
 
 - **Any of the Rust code**: checker, machines, engine, devices. That includes the translation of the concrete syntax, with its operators, patterns and clause sets, into the core language of the theorems. The examples of this paper are written in the concrete syntax.
-- That `ext(p)` is *computable*. Lean has that finitely many rounds reach it, not a statement about algorithms.
+- That the program which reads a program and its run for the checker of runs reads them rightly, and that a program is well-typed: the second is the judgement of the checker in Rust.
 - The second half of the lifting argument for Corollary 1.1 (L2: two ways of tracking one call differ by a renaming). The corollary does not need it.
 - The rule by which the checker rejects a call whose type instance is not determined (§2.7), and the well-formedness of written types, but for one case.
 - That every finite program has a numbering of its recursive groups, as the hypothesis on relational predicates asks. It is standard, but it is assumed.
@@ -486,6 +489,7 @@ No proof reaches the code. Instead there is a chain, in which each part is compa
 | **Exhaustive exploration** | Every interleaving of the concurrent cases and of small programs | Small programs only |
 | **Runs as executions** | Generated well-typed programs run on the parallel runtime; the reference machine must find an execution with the same events and end | Programs that the generators do not make; schedules that did not occur |
 | **Record and replay** | Any program can be recorded and followed by the reference machine step by step | Slow; for small runs |
+| **A proven checker of runs** | Recorded runs of both machines. Functions in Lean that are proved to take only steps of the rules compute each run anew. They accepted all of 7,244 runs, 3,456 of them of the parallel runtime | Only runs that somebody checks; ten programs with large relations are left out. And a proof that what is accepted is allowed cannot show that the definition of "allowed" allows too much |
 | **Model checking** of the wake protocol, halting, closing, reclaiming and or-parallel hand-over, with loom [54] | The runtime's own code, 28 tests with tiny programs, mostly on two workers | Interleavings with a bounded number of preemptions [53], three in most tests and fewer in some; and loom itself does not cover every behaviour that the memory model of C11 allows |
 | **Differential tests of relations** | Random rules on every way of evaluation, against the definition of the least model on small inputs and against the joins | Random rules are not real analyses |
 | **Device checks** | Every primitive against `cpu`, bit for bit | Only hardware that we have |
@@ -501,6 +505,9 @@ passed them all. Cases C1 to C12 were added for that. For recent versions the ch
 program did not have, if a group failed. Releases 0.3.0, 0.4.0 and 0.4.7 crashed if a predicate took a set of lists or trees. Version 1.0.0-beta.3 could lose the end of a text sent over TCP. **The explorer itself was wrong**: up to version 0.4.20 it could leave traces out and still
 say that every run was explored. And from 0.3.0 to 1.0.0-beta.11 the workspace server `streamlog mcp` read tables from outside the directory to which it is confined. The first of these errors is exactly what Theorem 4(b) and Lemma 7 exclude for the language, while 4(a), that the two forms agree, held all the time.
 It shows how far a theorem about the language is from one about the code.
+
+**The proofs had an error of their own.** Up to 1.0.0-beta.28 the definition in Lean of a variant of a clause let a renaming exchange two channels of the environment of one type. So a procedure that sends on the one could also be taken as sending on the other, and the theorems about runs spoke of more traces than the specification allows. No program behaved
+differently. It came out in a proof of the other direction, that a task has only one step up to names. All theorems hold with the right definition.
 
 **A promise over time.** The specification was closed on 24 December 2026 and reopened on 1 January 2027 to correct E10; the promise does not depend on that. A program that is accepted stays accepted and keeps its meaning, with one exception: a program that was accepted by mistake, against the specification. Version 1.0.0 is to follow six months after the language was first used by somebody outside the project, if the last six months brought no erratum and no change of meaning. That day has not come yet.
 
@@ -684,7 +691,7 @@ language by tests rather than proofs. Three things would change this assessment 
 
 ## Appendix: how to check the claims
 
-Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.25` or a build.
+Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.29` or a build.
 
 | Claim | Where, or how |
 | --- | --- |

@@ -22,7 +22,7 @@ to the same commit, as a fast-forward, once they are green there; since `0.1.16`
 does not run them again, since the checks belong to the commit.
 
 ```
-cargo install streamlog --version 1.0.0-beta.25   # the command line from crates.io, without a clone
+cargo install streamlog --version 1.0.0-beta.29   # the command line from crates.io, without a clone
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
 cargo test -p streamlog-check     # the type-checking cases N1–N70 and the fixtures

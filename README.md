@@ -18,7 +18,7 @@ that are themselves checked. What went wrong on the way is published with the re
 (Apple silicon), Linux (x86-64 and ARM64) or Windows (x86-64); or build it with Rust 1.85 or later:
 
 ```
-cargo install streamlog --version 1.0.0-beta.25
+cargo install streamlog --version 1.0.0-beta.29
 ```
 
 ## A taste
@@ -178,7 +178,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.29`, a beta, and young (the last release is `1.0.0-beta.25`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.29`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
 **The language is settled**, in [specification](spec/foundation_specification.md) v0.13.14. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.
@@ -193,7 +193,7 @@ It runs on macOS on Apple silicon, and on Linux and Windows 11 on x86-64; [`docs
 | learn the language | [First steps](docs/guides/first-steps.md), or the guides for those who know [Prolog](docs/guides/from-prolog.md), [KL1 and GHC](docs/guides/from-kl1.md), [actors](docs/guides/from-actors.md) or [Datalog](docs/guides/from-datalog.md) |
 | see programs | [`examples/`](examples/README.md), each with the trace it is tested against |
 | run, test and query programs | [`docs/guides/running.md`](docs/guides/running.md), and for speed [choosing a form](docs/performance/choosing-a-form.md) |
-| use it with something else | [a program in Rust](docs/integrations/rust.md) (`streamlog-host = "=1.0.0-beta.25"`), [Claude Code](docs/integrations/claude-code.md), [rules written for Soufflé](docs/integrations/souffle.md) |
+| use it with something else | [a program in Rust](docs/integrations/rust.md) (`streamlog-host = "=1.0.0-beta.29"`), [Claude Code](docs/integrations/claude-code.md), [rules written for Soufflé](docs/integrations/souffle.md) |
 | look something up | [`docs/README.md`](docs/README.md), all pages by topic; the [syntax](docs/language/syntax.md) |
 | build it, or find your way in the source | [building](docs/implementation/building.md), [layout](docs/implementation/layout.md) |
 | judge it as a researcher would | the [white paper](docs/white-paper.md), [how it is checked](docs/verification/README.md), [what is proved](proofs/README.md), [whose ideas it rests on](docs/credits.md) |

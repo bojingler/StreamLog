@@ -632,7 +632,7 @@ None of this changes the language. In this order:
 
    **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 6; that a record shows everything that a run did outside; that every run of the runtime is right, since only those that are checked are,
    or that a run goes on when it should; the program that reads the neutral form; and Lean's own compiler and everything below it. The Rust code is tested against a better judge and not proven.
-8. **Applications of its own.** Built for the version after `1.0.0-beta.25`: a gate for the tool calls of AI agents, and authorization models of OpenFGA with reasons ([`apps/`](apps/README.md)). To come, in this order: a trial of the gate in real work; conditions, which 14 of the 18 sample stores need that are
+8. **Applications of its own.** Built, and part of `1.0.0-beta.29`: a gate for the tool calls of AI agents, and authorization models of OpenFGA with reasons ([`apps/`](apps/README.md)). To come, in this order: a trial of the gate in real work; conditions, which 14 of the 18 sample stores need that are
    refused today, and modules; the gate beside an OpenFGA server and beside Cedar, over the Authorization API that both speak; and the gate before the servers of the Model Context Protocol, for agents other than Claude Code.
 9. **What an assessment suggested.** On 1 January 2027 an AI agent that had been told nothing of the project judged the repository, as another had before `1.0.0-beta.14` (*Decided*, item 55). Its corrections to the
    README, the measurements and the [credits](docs/credits.md) are made. These suggestions of it are taken into the plan, in the order of their value as we see it:
