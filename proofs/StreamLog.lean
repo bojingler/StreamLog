@@ -114,3 +114,8 @@ import StreamLog.Mgu
 import StreamLog.Aggregates
 import StreamLog.Step
 import StreamLog.Walk
+import StreamLog.Finite
+import StreamLog.Aside
+import StreamLog.Local
+import StreamLog.Turn
+import StreamLog.Run
