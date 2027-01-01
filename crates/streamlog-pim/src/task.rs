@@ -671,7 +671,7 @@ fn raise(task: Box<Task>, rt: &Shared, e: ErrorValue) -> Ran {
         }
         groups::wake_doomed(rt, &marked);
         drop(task);
-        groups::leave(rt, &group);
+        groups::leave(rt, &group, None);
         rt.gone();
         return Ran::Failed;
     }
@@ -706,7 +706,7 @@ fn kill(task: Box<Task>, rt: &Shared) -> Ran {
     let group = task.group.clone();
     drop(task);
     if let Some(group) = group {
-        groups::leave(rt, &group);
+        groups::leave(rt, &group, None);
     }
     rt.gone();
     Ran::Ended
@@ -878,13 +878,11 @@ pub fn run_within(mut task: Box<Task>, rt: &Shared, mode: Mode, budget: &mut u32
             CProc::Nil => match task.frames.pop() {
                 Some(frame) => (task.node, task.base) = (frame.ret, frame.base),
                 None => {
-                    rt.did(&task);
                     unbook(&task, rt, None, None);
-                    let group = task.group.take();
-                    lanes::end_task(task);
-                    if let Some(group) = group {
-                        groups::leave(rt, &group);
+                    if let Some(group) = task.group.take() {
+                        groups::leave(rt, &group, Some(&task.path));
                     }
+                    lanes::end_task(task);
                     rt.gone();
                     return Ran::Ended;
                 }

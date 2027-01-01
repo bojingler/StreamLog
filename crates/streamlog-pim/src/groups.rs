@@ -22,6 +22,7 @@
 //! before the failure. Suspended members are woken when their group is marked, and removed at their
 //! next step.
 
+use crate::path::Path;
 use crate::rt::{Resource, Shared, lock};
 use crate::sync::{AtomicBool, Latch, Ordering};
 use crate::task::{Status, Task};
@@ -75,23 +76,50 @@ impl Group {
 }
 
 /// A member leaves its group: it ended, failed or was removed. A group whose count reaches
-/// zero ends and resolves its future, and leaves the group above it.
-pub fn leave(rt: &Shared, group: &Arc<Group>) {
-    let mut current = Arc::clone(group);
-    loop {
-        let mark = {
-            let mut inner = lock(&current.inner);
-            inner.members -= 1;
-            if inner.members > 0 {
-                return;
-            }
-            inner.mark.clone()
-        };
-        rt.resolve(current.future, FutState::Some(ErrorValue::outcome(mark.as_ref())));
-        match current.parent.clone() {
-            Some(parent) => current = parent,
-            None => return,
+/// zero ends and resolves its future, and leaves the group above it, which may end in turn: all
+/// that is one step (§3.1: a state is settled after every rule), so the locks of these groups are
+/// held together, and no failure comes between the end of a group and that of the one above it.
+///
+/// `ended` is the identity of a member that has come to its end (R-END). The step is counted for the
+/// record ([`Shared::did`]) if its group has no mark: a member of a marked group is removed
+/// (R-KILL), which at its end differs in nothing that can be seen.
+pub fn leave(rt: &Shared, group: &Arc<Group>, ended: Option<&Path>) {
+    let count = |inner: &GroupInner| {
+        if let Some(path) = ended.filter(|_| inner.mark.is_none()) {
+            rt.did_as(path);
         }
+    };
+    {
+        let mut inner = lock(&group.inner);
+        if inner.members > 1 || group.parent.is_none() {
+            count(&inner);
+            inner.members -= 1;
+            if inner.members == 0 {
+                let mark = inner.mark.clone();
+                drop(inner);
+                rt.resolve(group.future, FutState::Some(ErrorValue::outcome(mark.as_ref())));
+            }
+            return;
+        }
+    }
+    // The last member of a group within a group: the locks from the top down, as everywhere.
+    let mut chain = vec![Arc::clone(group)];
+    while let Some(parent) = chain.last().and_then(|g| g.parent.clone()) {
+        chain.push(parent);
+    }
+    let mut inners: Vec<_> = chain.iter().rev().map(|g| lock(&g.inner)).collect();
+    count(inners.last().expect("the group itself"));
+    let mut outcomes = Vec::new();
+    for (group, inner) in chain.iter().zip(inners.iter_mut().rev()) {
+        inner.members -= 1;
+        if inner.members > 0 {
+            break;
+        }
+        outcomes.push((group.future, ErrorValue::outcome(inner.mark.as_ref())));
+    }
+    drop(inners);
+    for (future, outcome) in outcomes {
+        rt.resolve(future, FutState::Some(outcome));
     }
 }
 

@@ -1776,13 +1776,20 @@ impl Shared {
         self.shown(events);
     }
 
-    /// Notes, in a recorded run, that `task` has bound a future, made a task or a group, or
-    /// ended, if it is a member of a group. A failure in the group cuts such steps off, so the
-    /// replay must know how many of them came before it. Called in the critical section of the
-    /// group's lock that the step holds.
+    /// Notes, in a recorded run, that `task` has bound a future or made a task or a group, if
+    /// it is a member of a group. A failure in the group cuts such steps off, and the end of a
+    /// task ([`crate::groups::leave`]), so the replay must know how many of them came before it.
+    /// Called in the critical section of the group's lock that the step holds.
     pub fn did(&self, task: &Task) {
-        if self.config.recording && task.group.is_some() {
-            *lock(&self.effects).entry(task.path.id()).or_default() += 1;
+        if task.group.is_some() {
+            self.did_as(&task.path);
+        }
+    }
+
+    /// As [`Shared::did`], for the member `path` of a group.
+    pub fn did_as(&self, path: &crate::path::Path) {
+        if self.config.recording {
+            *lock(&self.effects).entry(path.id()).or_default() += 1;
         }
     }
 
