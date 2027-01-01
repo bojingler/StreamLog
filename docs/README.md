@@ -21,6 +21,7 @@
 | run StreamLog inside a program in Rust | [`integrations/rust.md`](integrations/rust.md) |
 | write StreamLog with Claude Code | [`integrations/claude-code.md`](integrations/claude-code.md), [`integrations/workspace-server.md`](integrations/workspace-server.md) |
 | try rules written for Soufflé | [`integrations/souffle.md`](integrations/souffle.md) |
+| use an application made with StreamLog | [`apps/`](../apps/README.md): a gate for AI agents, and who may do what and why, for models of OpenFGA |
 | run it in the browser | [`integrations/browser.md`](integrations/browser.md) |
 | have programs coloured in an editor | [`integrations/editor.md`](integrations/editor.md) |
 | build it, test it, find your way in the source | [`implementation/building.md`](implementation/building.md), [`implementation/layout.md`](implementation/layout.md) |

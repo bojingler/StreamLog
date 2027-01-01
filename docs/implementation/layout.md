@@ -20,6 +20,8 @@
 | `conformance/` | Every normative example and case of the specification as a file, with this implementation's contract and notation cases; see its README |
 | `corpus/` | The compatibility corpus: accepted programs with the traces they may show, to which every version from Beta on is held; see its README |
 | `examples/` | The classic programs of 0.2 and the programs of 0.4, and in `knowledge/` those of 0.3 and 0.4 with their data, each with its trace; see its README |
+| `apps/` | Applications that use StreamLog as somebody outside would: a gate for the tool calls of AI agents, and authorization models of OpenFGA with reasons; see its README |
+| `experiments/` | `lowering/`: type checkers written from the specification alone; `outside-check/`: a check of StreamLog by another model |
 | `public-data/` | Three programs of 0.3 on public data sets at pinned releases, and the script that fetches those whose licences keep them out of the repository |
 | `lib/tests/` | The tests that hold the standard library to its answers; its modules lie in `crates/streamlog-syntax/lib/` |
 | `proofs/` | The Lean 4 development; its README maps §4 of the specification to the proofs |

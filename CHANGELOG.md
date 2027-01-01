@@ -18,6 +18,11 @@ the commit message and in this file as it stood at that commit.
 
 ### Added
 
+- **Two applications** ([`apps/`](apps/README.md)), made with the Rust interface that everybody has, and ready to run as containers:
+  - **A gate for AI agents.** It remembers what the agents of a session have read, written and told each other, and objects before a call of a tool that would send something out after private content and foreign text have come together. It speaks the hooks of Claude Code. Held against 22,940
+    recorded runs of AgentDojo it stopped 94 % of the 1,178 attacks that had sent something out, and came between the person and harmless work in 16 % of the tasks ([results](apps/trial/agentdojo/RESULTS.md), with what speaks against them).
+  - **Who may do what, and why**, for authorization models of OpenFGA. It gives the expected answer in all 1,745 tests of the 36 sample stores that it can read; it has no conditions and no modules, which the other 18 need. The gate can ask it, or any service that speaks the Authorization API 1.0.
+
 - **Which check stands behind which sentence** ([`conformance/coverage`](conformance/coverage/README.md)). The normative sections of the specification are cut into 1,179 numbered units, and a table says for each what would fail if an implementation
   violated it, or that nothing would. Two agents who did not know the program judged them apart from each other; the weaker judgement stands. For 29 units at least one of them found no check, nearly all about what the type checker must refuse. Programs were written for those that a program can reach.
   **The implementation was right in all of them.** A test holds the table to the text, to the checks that exist, and to what its page says; and it fails if a rule of execution is used by no case any more.

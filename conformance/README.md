@@ -4,9 +4,10 @@ Every normative example and test case of the specification, transcribed into fil
 the test suites of every machine read. The specification is the source; where a file and
 the specification differ, the file is wrong.
 
-Two directories are not from the specification: `contract/` holds cases of this
-implementation on the contract of §5, and `notation/` the cases of its operator and list
-notation (see below).
+Three directories are not from the specification: `contract/` holds cases of this
+implementation on the contract of §5, `notation/` the cases of its operator and list
+notation (see below), and [`coverage/`](coverage/README.md) a table that says for each sentence of the specification
+which check holds it, with programs for those that nothing held.
 
 | Directory | Specification | Contents |
 | --- | --- | --- |

@@ -631,7 +631,9 @@ None of this changes the language. In this order:
 
    **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 6; that a record shows everything that a run did outside; that every run of the runtime is right, since only those that are checked are,
    or that a run goes on when it should; the program that reads the neutral form; and Lean's own compiler and everything below it. The Rust code is tested against a better judge and not proven.
-8. **What an assessment suggested.** On 1 January 2027 an AI agent that had been told nothing of the project judged the repository, as another had before `1.0.0-beta.14` (*Decided*, item 55). Its corrections to the
+8. **Applications of its own.** Built for the version after `1.0.0-beta.25`: a gate for the tool calls of AI agents, and authorization models of OpenFGA with reasons ([`apps/`](apps/README.md)). To come, in this order: a trial of the gate in real work; conditions, which 14 of the 18 sample stores need that are
+   refused today, and modules; the gate beside an OpenFGA server and beside Cedar, over the Authorization API that both speak; and the gate before the servers of the Model Context Protocol, for agents other than Claude Code.
+9. **What an assessment suggested.** On 1 January 2027 an AI agent that had been told nothing of the project judged the repository, as another had before `1.0.0-beta.14` (*Decided*, item 55). Its corrections to the
    README, the measurements and the [credits](docs/credits.md) are made. These suggestions of it are taken into the plan, in the order of their value as we see it:
    - *`streamlog query` for relations.* It searches as Prolog does, so a rule that calls itself first goes round for ever, also where `tabled all` and `explain` answer at once. It should say so, or compute the relation when asked to.
    - *Tasks that are stuck while others go on* are to be reported without `--inspect`.
@@ -1072,7 +1074,7 @@ user and, where it reached the language, by specification v0.11:
     the processor.
 54. **Conformance to the specification is measured, and comes first**, decided by the owner on 2027-01-01 on their own question whether the checks cover it (*The beta period*, item 5), together with a package by
     which another model can check StreamLog.
-55. **The README follows an independent assessment, and the credits stand in three groups**, *built on*, *inspired by* and *earlier work*, for the release after `1.0.0-beta.25`; the owner left it to the implementer on 2027-01-01 whether to keep this (*The beta period*, item 8), and it is kept for the errors that it found.
+55. **The README follows an independent assessment, and the credits stand in three groups**, *built on*, *inspired by* and *earlier work*, for the release after `1.0.0-beta.25`; the owner left it to the implementer on 2027-01-01 whether to keep this (*The beta period*, item 9), and it is kept for the errors that it found.
 56. **A checker of recorded runs, proven in Lean, comes before the whole proven machine.** The owner proposed it on 2027-01-01 and left the order to the implementer, so that it is reasonable and avoids additional work (*The beta period*, item 7).
 
 ## Standing work

@@ -105,7 +105,7 @@ Little in the language is new by itself: [whose work it rests on](docs/credits.m
 - learning or teaching concurrent logic programming, and what became of the ideas of the Fifth Generation;
 - language research: a specification, a reference machine, machine-checked proofs and tests of one language, kept together;
 - Datalog of middle size in the memory of one machine, if a new language is not too high a price;
-- trying out exact decisions by rules that can be explained: permissions, dependencies, what an AI agent may do ([`agent.kl1`](examples/knowledge/agent.kl1), so far with a stand-in for the model).
+- trying out exact decisions by rules that can be explained. There are two [applications](apps/README.md) of this kind, young and used by nobody yet: a gate that stops AI agents from leaking what they have read, and who may do what, and why, for models of OpenFGA.
 
 **It is not for** production, clusters, numerical work, constraint solving, shortest paths and other aggregates inside a recursion, or programs that exist in Prolog or KL1. For these there is something better:
 
