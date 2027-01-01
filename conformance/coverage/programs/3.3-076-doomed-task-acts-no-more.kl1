@@ -1,0 +1,10 @@
+% unit: 3.3:076
+% If a doomed task could go on, `caught(fail) out!5 ✓` would be possible as well.
+:- ext out : ch(int).
+:- proc pair_of(+int).
+pair_of(N) :- spawn late(N), 1 = 2.
+:- proc late(+int).
+late(N) :- new C : ch(int, 1), C ! N, C ? X, C ! X, C ? Y, out ! Y.
+% events: caught(fail) ✓
+% events: out!5 caught(fail) ✓
+main :- new W : fut(std::outcome), group W! pair_of(5).

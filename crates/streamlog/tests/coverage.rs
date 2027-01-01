@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use streamlog_core::{Symbol, Term, Ty};
 use streamlog_gen::sources::conformance;
-use streamlog_psi::{Environment, Fired, Machine, Schedule, Silent, State, run, show_trace};
+use streamlog_psi::{
+    Environment, Exploration, Fired, Machine, Schedule, Silent, State, every_run, run, show_trace,
+};
 use streamlog_syntax::Syntax;
 
 fn repo() -> PathBuf {
@@ -208,7 +210,24 @@ fn the_programs_that_close_gaps_do_what_the_specification_says() {
                 assert_eq!(Some(show_trace(&trace).as_str()), line(&text, "% shows:"), "{name}");
                 assert_eq!(end, streamlog_psi::End::Budget, "{name} ends");
             }
-            _ => with_events.push(path),
+            _ => {
+                // Without inputs, the reference machine shows exactly the traces that the file names.
+                if line(&text, "% input:").is_none() {
+                    let p = program.unwrap_or_else(|e| panic!("{name}: {e}"));
+                    let machine = Machine::new(&p).unwrap();
+                    let options = Exploration { max_states: 20_000, ..Exploration::default() };
+                    let runs = every_run(&machine, machine.initial(), &[], &options).unwrap();
+                    assert!(runs.incomplete.is_none() && !runs.more, "{name} has too many runs");
+                    let shown: BTreeSet<String> = runs.traces.iter().map(|t| show_trace(t)).collect();
+                    let named: BTreeSet<String> = text
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("% events:"))
+                        .map(|l| l.trim().to_string())
+                        .collect();
+                    assert_eq!(shown, named, "{name}");
+                }
+                with_events.push(path);
+            }
         }
     }
     // Both machines, over every order of steps.

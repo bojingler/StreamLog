@@ -33,6 +33,9 @@ the program and the tests.
 
 For 29 units at least one of them found no check at all, apart from mathematical claims. Nearly all were about what the type checker must refuse. A program was written for each that a program can reach, and the implementation did the right thing in all of them.
 
+**The table was tested.** From the entries that are *direct* and about programs or runs, 14 were drawn by chance, and for 12 of them the program was broken so that it violated the unit. In 10 cases a check that the table names failed. In the other two (1.4:010 and 2.4:016) another rule still refused the
+same programs, rightly, so the language was not violated.
+
 ## What it does not show
 
 That a check exists does not mean that it is strong, and that a unit is held does not mean that it was understood. Where the program and its tests share a mistake, the table says *direct*. Against this there are

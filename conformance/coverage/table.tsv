@@ -662,7 +662,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.3:009	1c3583c70b47e047	R	direct	case:S2,case:B42,test:x1_errors_change_the_status_to_1_or_3,case:C8	
 3.3:010	a981c86e643fe621	R	direct	case:C3,case:B46,case:C4,case:B40	
 3.3:011	39e7dd9251d2c4bc	R	direct	case:B40,case:C4,case:C5	
-3.3:012	6111619dc929d410	R	direct	case:B39,case:B46,test:a_blocked_sender_is_woken_when_its_channel_is_abandoned,test:a_send_with_room_on_an_abandoned_channel_fails	
+3.3:012	6111619dc929d410	R	direct	program:3.3-012-send-to-nobody-in-reach,case:B39,case:B46,test:a_blocked_sender_is_woken_when_its_channel_is_abandoned,test:a_send_with_room_on_an_abandoned_channel_fails	
 3.3:013	e8ecbecd57379f30	R	direct	case:B2,case:B20,test:examples_have_one_trace_under_every_interleaving,test:a_value_is_written_the_same_wherever_it_is_shown	
 3.3:014	47c5594c3969c375	R	direct	case:C3,test:a_capability_travels_in_a_message,case:C6	
 3.3:015	fe7f314c05f5dd54	R	direct	case:C6,case:B35,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:x1_a_deadlock_exits_with_2_and_is_reported	
@@ -726,7 +726,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.3:073	8538789db71f8704	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model,test:the_silent_mark_of_a_removed_member_waits_for_the_others,test:a_removed_member_takes_no_wake_with_it	a caught failure leaves the futures of the member unresolved for tasks outside the group
 3.3:074	65ee225a4ab2ea69	R	direct	case:B42,test:a_group_below_a_failed_group_reports_aborted,case:B45,test:errors_and_outcomes_are_events	
 3.3:075	6bb5b5ab1478b0a8	D	-		
-3.3:076	9024772ae74fc6fd	R	direct	test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_searches_for_ever_is_removed_after_a_failure,case:B44,test:a_member_that_only_computes_is_removed_after_a_failure	
+3.3:076	9024772ae74fc6fd	R	direct	program:3.3-076-doomed-task-acts-no-more,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_searches_for_ever_is_removed_after_a_failure,case:B44,test:a_member_that_only_computes_is_removed_after_a_failure	
 3.3:077	7cc068d6f4bd0d5c	R	direct	case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_group_below_a_failed_group_reports_aborted	
 3.3:078	c9ba8051ccb55c55	R	direct	case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_only_computes_is_removed_after_a_failure	
 3.3:079	89cad5b80adfccdb	R	compared	program:3.3-079-aborted-outcome,test:a_group_below_a_failed_group_reports_aborted,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	reports `std::done`, or `std::failed(std::fail)`, for a group below a failed group

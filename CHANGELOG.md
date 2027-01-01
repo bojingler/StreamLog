@@ -21,6 +21,8 @@ the commit message and in this file as it stood at that commit.
 - **Which check stands behind which sentence** ([`conformance/coverage`](conformance/coverage/README.md)). The normative sections of the specification are cut into 1,179 numbered units, and a table says for each what would fail if an implementation
   violated it, or that nothing would. Two agents who did not know the program judged them apart from each other; the weaker judgement stands. For 29 units at least one of them found no check, nearly all about what the type checker must refuse. Programs were written for those that a program can reach.
   **The implementation was right in all of them.** A test holds the table to the text, to the checks that exist, and to what its page says; and it fails if a rule of execution is used by no case any more.
+- **A second reference machine, written from the specification alone** ([trial](experiments/outside-check/TRIAL.md)), by an agent that had seen nothing of ours. Both allow exactly the same traces for 135 required cases and 300 hidden programs, over every order of steps. It found two sentences that
+  version 0.13 of the specification had left behind ([E11 and E12](spec/ERRATA.md)); no rule changes.
 - **A check by another model** ([`experiments/outside-check`](experiments/outside-check/owner/README.md)): tasks, hidden programs and the evaluation for a person, or for a model of another family, who wants to check StreamLog from the text of its specification alone.
 
 ### Changed

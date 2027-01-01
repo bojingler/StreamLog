@@ -29,7 +29,7 @@ flowchart TB
 | Link | What holds it | What it does not show |
 | --- | --- | --- |
 | Specification to Lean | The rules are definitions there, and Theorems 1 to 5 are proved about them, with no axiom of our own. [`proofs/README.md`](../../proofs/README.md) says what each result assumes and how each rule is read | That the definitions say what the text says. The model that wrote them has compared them with the text, and the regression cases of §4.5 are examples there. No person has compared them |
-| Specification to the reference machine | One function for each rule. After every step the state is checked for the typing that Theorem 1 speaks of. The [cases of the specification](../../conformance/README.md) pass, small ones under every interleaving | That no rule is misread in a way that no case shows |
+| Specification to the reference machine | One function for each rule. After every step the state is checked for the typing that Theorem 1 speaks of. The [cases of the specification](../../conformance/README.md) pass, small ones under every interleaving | That no rule is misread in a way that no case shows. A [second machine](../../experiments/outside-check/TRIAL.md), written from the text alone by a model of the same family, allows the same traces for 435 small programs |
 | Reference machine to the parallel runtime | The same cases on 1 to 16 workers. Runs of generated programs are followed on the reference machine, each step an allowed one. The protocol by which tasks sleep and wake is model-checked with loom, on tiny programs and with at most three preemptions in most tests | Programs of a kind that the generators don't make, and schedules that didn't come up |
 | Reference machine to the bulk engine | The same cases on every device, and generated programs whose relations must be those of the definition. Each primitive of a GPU gives bit for bit what the reference device gives | The same, and devices that we don't have |
 | Specification to the checker | The cases of §2.6. And **three more checkers, each written from the specification alone** by an agent that had seen nothing of this one: they give the same verdict on almost 26,000 different generated programs ([experiment](../../experiments/lowering/RESULTS.md)) | That the four are not wrong together: all were written by models of one family, and the programs come from our generators |
@@ -61,8 +61,10 @@ The controls were often wrong at the same programs, 2,379 times where chance wou
 to share. The three also noticed what nobody had who knew the program, erratum E10. And where programs were altered so that no front end of ours would write them, it showed three rules of our concrete syntax that no page had named. The programs, the rules and the limits are in
 [`experiments/lowering`](../../experiments/lowering/RESULTS.md).
 
-For the reference machine and the runtime nobody has done this yet. It is [next](../../ROADMAP.md#the-beta-period), and so is a reference machine written in Lean and **proven** to take exactly the
-steps of the rules. Today no theorem speaks of a program that runs.
+The same was done for the **reference machine** on the same day, in the [trial](../../experiments/outside-check/TRIAL.md) of a package that is meant for other readers: an agent wrote a second one from the text alone. It allows exactly the same traces as ours
+for 135 required cases and 300 hidden programs, over every order of steps. It also found two errata, E11 and E12, and nine errors in the key with which we had wanted to judge it. The same limits hold: one family of models, small programs, our generators.
+
+What is still to come is a reader from [outside](../../experiments/outside-check/owner/README.md), and something **proven** that runs. Today no theorem speaks of a program that runs ([roadmap](../../ROADMAP.md#the-beta-period)).
 
 ## Evaluations of the skills
 

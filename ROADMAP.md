@@ -604,8 +604,8 @@ None of this changes the language. In this order:
 6. **Readers who do not know the program.** The specification was lowered a second, third and fourth time: three agents wrote type checkers from its text
    alone, and agreed with ours on almost 26,000 different programs, while two controls without the text did not ([results](experiments/lowering/RESULTS.md),
    *Decided*, item 52). It is the best means that we have found against errors that code and tests share, and it found an erratum besides. What follows from it:
-   - *The same for the machines.* A reference machine written from §3 alone, compared with ours on small programs over every order of events. There a shared
-     misreading would weigh most: the runtime, the devices and the corpus are all held to this one machine.
+   - *The same for the machines.* **Done once**: a reference machine written from the text alone allows exactly the same traces as ours for 435 small programs, over every order of steps
+     ([trial](experiments/outside-check/TRIAL.md)). There a shared misreading would weigh most: the runtime, the devices and the corpus are all held to this one machine. Still to do: larger programs, and the second machine as a standing judge beside ours.
    - *The same for a part of the bulk layer*, §3.6: an evaluator of eligible predicates from the text alone, on numbers and sets of every size, since the longest-lived fault of a
      release was there.
    - *By others.* A model of another family, and best of all people. Nothing that one family of models writes can show what it takes for granted.
