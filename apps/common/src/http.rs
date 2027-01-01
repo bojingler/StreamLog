@@ -12,8 +12,9 @@ const MAX_HEAD: usize = 32 << 10;
 /// The content of a file that is to be written comes in the request.
 const MAX_BODY: usize = 32 << 20;
 /// From so many on the oldest that says nothing is ended, and nobody gets in beyond the second number. A program may have 256 files open on a Mac, and each connection is one.
-const MAX_CONNECTIONS: usize = 100;
-const MOST_CONNECTIONS: usize = 160;
+/// Windows has no such limit, and takes longer to begin a thread and to end one ([`Incoming::read`]).
+const MAX_CONNECTIONS: usize = if cfg!(windows) { 400 } else { 100 };
+const MOST_CONNECTIONS: usize = if cfg!(windows) { 1000 } else { 160 };
 /// A request has to be there within this time, as a whole.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -68,11 +69,40 @@ impl Incoming<'_> {
         if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        self.stream.set_read_timeout(Some(left))?;
         let mut some = [0; 16 << 10];
-        let n = self.stream.read(&mut some)?;
+        let n = self.read(left, &mut some)?;
         self.bytes.extend_from_slice(&some[..n]);
         Ok(n > 0)
+    }
+
+    /// Waits for bytes, at most this long, or until another thread ends the connection.
+    #[cfg(not(windows))]
+    fn read(&mut self, left: Duration, some: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(some)
+    }
+
+    /// The same for Windows, where whoever waits in `read` is not woken when another thread calls `shutdown`: it waits to the end of its time, and its connection counts as long.
+    /// So this one looks, pauses, and looks again, at first after half a millisecond and then less often. After `shutdown` the next look fails.
+    #[cfg(windows)]
+    fn read(&mut self, left: Duration, some: &mut [u8]) -> io::Result<usize> {
+        let (until, mut pause) = (Instant::now() + left, Duration::from_micros(500));
+        self.stream.set_nonblocking(true)?;
+        let read = loop {
+            match self.stream.read(some) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                read => break read,
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(pause.min(left));
+            pause = (pause * 2).min(Duration::from_millis(16));
+        };
+        // Answers are written as a whole.
+        self.stream.set_nonblocking(false)?;
+        read
     }
 
     /// The lines before the empty one; what follows stays in `bytes`.

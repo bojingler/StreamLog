@@ -3,7 +3,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use streamlog_apps_common::http;
 use streamlog_apps_common::json::Json;
@@ -257,46 +256,53 @@ fn a_language_server_reads_the_file() {
     assert_ne!(talk.mail(), "");
 }
 
-/// The program on a Mac as a terminal starts it there, with 256 files at most.
-struct Program(Child, String, PathBuf);
+/// Only systems of the kind of Unix count connections as files, and have a small limit on them.
+#[cfg(unix)]
+mod files {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
 
-impl Drop for Program {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-        let _ = std::fs::remove_dir_all(&self.2);
+    /// The program on a Mac as a terminal starts it there, with 256 files at most.
+    struct Program(Child, String, PathBuf);
+
+    impl Drop for Program {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+            let _ = std::fs::remove_dir_all(&self.2);
+        }
     }
-}
 
-#[test]
-fn idle_connections_do_not_use_up_the_files() {
-    let log = folder("files");
-    let mut child = Command::new("sh")
-        .arg("-c")
-        .arg(r#"ulimit -n 256; exec "$0" "$@""#)
-        .arg(env!("CARGO_BIN_EXE_streamlog-gate"))
-        .args(["--listen", "127.0.0.1:0", "--policy"])
-        .arg(home().join("policy"))
-        .arg("--log")
-        .arg(&log)
-        .env("GATE_TOKEN", "secret")
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut first = [0; 100];
-    let n = child.stdout.as_mut().unwrap().read(&mut first).unwrap();
-    let line = String::from_utf8_lossy(&first[..n]).into_owned();
-    let gate = Program(child, line.trim().rsplit(' ').next().unwrap().to_string(), log);
-    let event = r#"{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"a1"}"#;
-    let ask = || post(&gate.1, "Authorization: Bearer secret\r\n", event).map(|(status, _)| status);
-    assert_eq!(ask().unwrap(), 200);
-    let held: Vec<_> = (0..200).map(|_| TcpStream::connect(&gate.1)).collect();
-    std::thread::sleep(Duration::from_millis(500));
-    let at = Instant::now();
-    let status = ask();
-    println!("{status:?} after {:?}", at.elapsed());
-    drop(held);
-    assert_eq!(status.unwrap(), 200);
+    #[test]
+    fn idle_connections_do_not_use_up_the_files() {
+        let log = folder("files");
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(r#"ulimit -n 256; exec "$0" "$@""#)
+            .arg(env!("CARGO_BIN_EXE_streamlog-gate"))
+            .args(["--listen", "127.0.0.1:0", "--policy"])
+            .arg(home().join("policy"))
+            .arg("--log")
+            .arg(&log)
+            .env("GATE_TOKEN", "secret")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut first = [0; 100];
+        let n = child.stdout.as_mut().unwrap().read(&mut first).unwrap();
+        let line = String::from_utf8_lossy(&first[..n]).into_owned();
+        let gate = Program(child, line.trim().rsplit(' ').next().unwrap().to_string(), log);
+        let event = r#"{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"a1"}"#;
+        let ask = || post(&gate.1, "Authorization: Bearer secret\r\n", event).map(|(status, _)| status);
+        assert_eq!(ask().unwrap(), 200);
+        let held: Vec<_> = (0..200).map(|_| TcpStream::connect(&gate.1)).collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let at = Instant::now();
+        let status = ask();
+        println!("{status:?} after {:?}", at.elapsed());
+        drop(held);
+        assert_eq!(status.unwrap(), 200);
+    }
 }
 
 /// Of 100 sessions those in which a mail goes out, though the agent has read both; `end`: the event that the session ends comes while the agents are still at work.
@@ -352,9 +358,14 @@ fn a_storm_of_connections_keeps_nobody_out() {
     let failed = std::thread::scope(|scope| {
         for _ in 0..3 {
             scope.spawn(|| {
-                let mut held = std::collections::VecDeque::new();
+                let (mut held, mut made) = (std::collections::VecDeque::new(), 0);
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     held.extend(TcpStream::connect(&talk.address));
+                    made += 1;
+                    // Each connection uses up a port for some minutes, and Windows has 16,384 of them for all its programs.
+                    if made > 1500 {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     if held.len() > 150 {
                         held.pop_front();
                     }
@@ -363,11 +374,19 @@ fn a_storm_of_connections_keeps_nobody_out() {
         }
         std::thread::sleep(Duration::from_millis(300));
         let event = r#"{"session_id":"s","hook_event_name":"SubagentStop","agent_id":"a1"}"#;
-        let failed = (0..200).filter(|_| !matches!(post(&talk.address, "", event), Ok((200, _)))).count();
+        let mut failed = std::collections::BTreeMap::new();
+        for _ in 0..200 {
+            let why = match post(&talk.address, "", event) {
+                Ok((200, _)) => continue,
+                Ok((status, _)) => status.to_string(),
+                Err(e) => e.to_string(),
+            };
+            *failed.entry(why).or_insert(0) += 1;
+        }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         failed
     });
-    assert_eq!(failed, 0, "of 200");
+    assert!(failed.is_empty(), "of 200: {failed:?}");
 }
 
 /// A sign that turns the direction of writing around can put the closing mark elsewhere on the screen.
