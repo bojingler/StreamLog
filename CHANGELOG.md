@@ -16,6 +16,16 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.28`
+
+**The proven checker of runs covers every rule: bulk queries, too.** Nothing changed in the language, in the program or in the libraries.
+
+#### Added
+
+- **The extension of a bulk query, computed in Lean and proven** (`extF_iff`, [what runs](proofs/README.md#what-runs)): the immediate-consequence operator of §3.6 as a function, round after round until one adds nothing, level by level, with recursion over cycles, negated calls and aggregates. It is the relation of the specification, no
+  row too many and none missing. So the checker of runs computes the answers of `tabled all` and `@gpu all` itself, and its theorem `trace_checked` holds for every rule.
+- **The bulk engine is held against it**: 7,244 runs were accepted, 3,456 of them of the parallel runtime, and 1,700 with bulk queries, none refused. Four faults planted in the computation of extensions were all noticed.
+
 ### `1.0.0-beta.27`
 
 **A checker of runs that is proven: if it accepts a trace, the specification allows this trace.** Nothing changed in the language. One fault in the records of runs is repaired.

@@ -33,7 +33,7 @@ statement at present (see "Open").
 
 ## What runs
 
-Twelve modules are functions that compute, each with the proof that it is what the specification defines. Together they are **a checker of runs: if it accepts a trace, the specification allows this trace**.
+Seventeen modules are functions that compute, each with the proof that it is what the specification defines. Together they are **a checker of runs: if it accepts a trace, the specification allows this trace**.
 
 | Module | Computes | Proven |
 | --- | --- | --- |
@@ -46,13 +46,17 @@ Twelve modules are functions that compute, each with the proof that it is what t
 | `Walk` | the traversal of a query, with a limit on its steps; negated calls and aggregates by traversals of the levels below | `search_correct`: for a well-typed, stratified program the answers that it finds are those of the reference traversal, and if it ends, no traversal finds others or another order. If the steps are not enough, it says so |
 | `Finite` | states as lists; what is reachable, closed, abandoned (§3.1); **settling** | `FState.reachF_iff`, `closedF_iff`, `abandonedF_iff`, `membersF_iff`; `settleF_den`: it is the settling of the rules, where that leaves no choice |
 | `Aside` | which names may be allocated, what an error poisons and marks (R-ERROR) | `unallocF_sound`, `poisonF_den`, `markMF_den`, `markGF_den` |
-| `Local` | the step of one task by itself: every rule of §3.3 and §3.5 but the bulk queries | `runF_sound`, `wakeF_sound`, `searchF_sound`: it is a step by the rule |
-| `Turn` | the step of a state: errors, new tasks, groups, and settling after it | `stepF_sound`: it is a step of §3.3, in every well-typed state |
+| `Local` | the step of one task by itself: the rules of §3.3 and §3.5 | `runF_sound`, `wakeF_sound`, `searchF_sound`: it is a step by the rule |
+| `ValueType` | whether no name occurs in the values of a type (§1.2), and whether a term is a value of a type | `Ty.freeB_sound`, `valueTy_sound` |
+| `Gather` | the answers of a bulk query by its depth-first search, if that ends | `bulkF_sound`, by Theorem 4(b) |
+| `Matching`, `Solve` | the instances of a flat clause body that hold (§3.6), from left to right, with values only; negated calls and aggregates from the levels below | `solve_sound`: what it finds holds; `solve_complete`: nothing that holds is missing |
+| `Fixpoint` | **`ext(p)(V̄)`**: the relation instances that a query reaches, the operator `T_C` round after round until one adds nothing, level by level | `roundF_iff`: a round is `T_C`; `extF_iff`: the result is the extension of the specification, with recursion over cycles, negation and aggregates; `byRoundsF_iff`: the answers of `tabled all` and `@gpu all` |
+| `Turn` | the step of a state: errors, new tasks, groups, bulk queries, and settling after it | `stepF_sound`: it is a step of §3.3, in every well-typed state |
 | `Run` | a whole run, compared with a trace; the ends `✓` and `δ`; whether an input is a value of its type | `endsF_sound`: where it says `δ`, no step is possible; `trace_checked`, below |
 
-**`trace_checked`**, for every program that satisfies the standing hypotheses of §4 (`Program.Core13`), with the order of §1.2, and every well-typed initial process: if `checkTrace` accepts a trace, for whatever choices, the trace is that of an execution by the rules
-that has come to its end. A *choice* says which task goes on, and the little that the rules leave open: whether a send that could do both goes through or fails, and the value of an input. Everything else the checker computes itself, so whoever looks for the choices need not be trusted. Two things are still
-missing: `tabled all` and `@gpu all`, whose answers need a certificate that no row is missing ([roadmap](../ROADMAP.md#the-beta-period)), and a proven type checker, since that a program is well-typed is an assumption of the theorem.
+**`trace_checked`**, for every program that satisfies the standing hypotheses of §4 (`Program.Standing13`), with the order of §1.2, and every well-typed initial process: if `checkTrace` accepts a trace, for whatever choices, the trace is that of an execution by the rules
+that has come to its end. A *choice* says which task goes on, and the little that the rules leave open: whether a send that could do both goes through or fails, and the value of an input. Everything else the checker computes itself, the answers of bulk queries included, so whoever looks for the choices need not be trusted. **Every rule of the specification is covered.** Where it cannot
+decide, because a limit on the steps was too low, it does not accept. What is still missing is a proven type checker: that a program is well-typed and stratified is an assumption of the theorem.
 
 ### The Rust programs held against them
 
@@ -82,8 +86,9 @@ cargo run --release -p lowering -- schedules conformance .claude/skills 3000 1 >
 cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../schedules.jsonl
 ```
 
-On 2027-01-01 it accepted **every one of 6,614 runs, 3,115 of them of the parallel runtime** on one to four threads, with 127,185 steps: runs of 2,625 programs, among them the cases of the specification, six programs of `examples/` and 2,422 random ones. Every rule was used but the four for bulk queries. Sixteen faults were planted
-in the reference machine; fifteen were noticed, and the sixteenth changes nothing that can be seen. One of the fifteen had gone unnoticed at first, for want of a program that reaches the rule, so eleven programs were written for the rare rules. And the runs found a fault of a released version: the record of a run could say of a member of a group that
+On 2027-01-01 it accepted **every one of 7,244 runs, 3,456 of them of the parallel runtime** on one to four threads, with 125,223 steps: runs of 2,898 programs, among them the cases of the specification, six programs of `examples/` and some 2,500 random ones. 1,700 of the runs ask bulk queries, which the parallel runtime gives to its bulk
+engine. Every rule was used. Ten programs with large relations were left out, since the reference machine, which has to find the steps, takes minutes for them. Twenty faults were planted
+in the reference machine, four of them in its computation of `ext(p)`; nineteen were noticed, and the other one changes nothing that can be seen. One of the nineteen had gone unnoticed at first, for want of a program that reaches the rule, so eleven programs were written for the rare rules. And the runs found a fault of a released version: the record of a run could say of a member of a group that
 it had ended when a failure from above had come first, and `streamlog replay` refused a run that the specification allows.
 
 A run of your own is checked in the same way:
