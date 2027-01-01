@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-apps-common"
-version = "1.0.0-beta.24"
+version = "1.0.0-beta.25"
 
 [[package]]
 name = "streamlog-check"
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-fga"
-version = "1.0.0-beta.24"
+version = "1.0.0-beta.25"
 dependencies = [
  "streamlog-apps-common",
  "streamlog-gate",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "streamlog-gate"
-version = "1.0.0-beta.24"
+version = "1.0.0-beta.25"
 dependencies = [
  "streamlog-apps-common",
  "streamlog-host",

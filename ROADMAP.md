@@ -604,6 +604,21 @@ None of this changes the language. In this order:
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
+6. **A proven reference machine.** Today no theorem reaches a program that runs: the proofs are about the rules, and the Rust programs are held to the rules by tests, all of them in the end by
+   one reference machine that is itself only tested. A machine written *in Lean*, as a function that computes, can be proven to take exactly the steps that the rules allow (*Decided*, item 53). Then
+   the judge is proven, and what it judges is tested against it. In Lean the rules are relations now, which say what is a step and do not find one. In this order, each part of use by itself:
+   - *The values.* The order `≺`, unification, and the complete table of the built-ins of §1.8 as functions, with the proof that they meet the conditions (B1) to (B4). So far these conditions are
+     assumed of the table as a whole.
+   - *The search* (§3.4). A function that takes the next step of a traversal, and the proof that it takes this one and no other; on it rests Lemma 6, that there is only one. Negated calls and aggregates
+     by traversals of the levels below. A search may never end, so it gets a number of steps, and says so if they were not enough.
+   - *The extension* `ext(p)` (§3.6), computed in rounds. That finitely many rounds reach it is proven (Lemma 7(a)); that it is *computable* would be, then.
+   - *The tasks* (§3.3). For each state the list of all steps that are possible, with the proof that each of them is one by the rules (*sound*) and that none is missing (*complete*), up to the
+     names of new channels and futures. Settling, which is no function that computes in Lean today, becomes one.
+   - *The door.* Programs come in the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven. Out come the traces.
+   - *Its use.* The required cases; every order of events of small programs, its traces against those of the Rust reference machine, both ways; and runs of the parallel runtime, followed step by step.
+
+   **What it will not prove**: that the rules in Lean are those of the text, for which there are the regression cases and the readers of item 5; the program that reads the neutral form; Lean's own compiler
+   and everything below it; and anything about the Rust code, which is tested against a better judge and not proven. The machine will be slow, and replaces none that we have.
 
 **Engines that scale** opens bulk queries over public graphs of hundreds of millions of rows, and every
 core of a large machine. Every primitive still returns what `cpu` returns. The work was moved here
@@ -1032,6 +1047,9 @@ user and, where it reached the language, by specification v0.11:
     group counts as a use of the procedure (§1.9). No rule and no required trace changed, and no program that was accepted is refused, since the checker had always counted it. What Beta
     promises to programs stands. The six quiet months that `1.0.0` asks for begin anew with this day.
 52. **What the experiment with independent type checkers showed goes into the plan and the documents**, asked for by the owner on 2027-01-01 (*The beta period*, item 5).
+53. **The reference machine is to be proven**, decided by the owner on 2027-01-01 (*The beta period*, item 6). The occasion was a comparison with Axon, a compiler written in Lean by an agent (M. Rinard,
+    [Testing, Credible Compilation, and Verification in the Axon Verified Compiler](https://arxiv.org/abs/2605.01660), 2026): its theorem is about a program that runs, ours are about rules. Neither reaches
+    the processor.
 
 ## Standing work
 

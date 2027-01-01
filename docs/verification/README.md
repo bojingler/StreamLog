@@ -61,7 +61,8 @@ The controls were often wrong at the same programs, 2,379 times where chance wou
 to share. The three also noticed what nobody had who knew the program, erratum E10. And where programs were altered so that no front end of ours would write them, it showed three rules of our concrete syntax that no page had named. The programs, the rules and the limits are in
 [`experiments/lowering`](../../experiments/lowering/RESULTS.md).
 
-For the reference machine and the runtime nobody has done this yet. It is [next](../../ROADMAP.md#the-beta-period).
+For the reference machine and the runtime nobody has done this yet. It is [next](../../ROADMAP.md#the-beta-period), and so is a reference machine written in Lean and **proven** to take exactly the
+steps of the rules. Today no theorem speaks of a program that runs.
 
 ## Evaluations of the skills
 
