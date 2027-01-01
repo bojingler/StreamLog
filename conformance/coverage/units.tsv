@@ -536,7 +536,7 @@ unit	fingerprint	kind	line	text
 3.1:018	170caae4069f8dfe	sentence	688	`𝔾` and `grp` belong to the state.
 3.1:019	87fe217db0775be0	sentence	688	A rule that does not mention them leaves them unchanged, and `⟨Φ, M, T⟩` is written for a state as before.
 3.1:020	374d28d83ee4dce2	sentence	688	Group names `h` are not names in the sense of terms: they occur in no process, value or label.
-3.1:021	f596a8e2620176ca	sentence	690	Every transition except R-HALT is performed by exactly one task occurrence, its **actor**: the task that is rewritten, split, removed or, for R-WAKE, woken; for R-SPAWN it is the spawner.
+3.1:021	da52a61ef793e082	sentence	690	Every transition except R-HALT is performed by exactly one task occurrence, its **actor**: the task that is rewritten, split, removed or, for R-WAKE, woken; for R-SPAWN and R-GROUP it is the maker of the new task.
 3.1:022	eb5679ca3789e0c8	sentence	690	A transition is formally `S —ℓ→ᵢ S'` with actor `i`, and an **execution** is a sequence of such transitions, so it records which occurrence took each step.
 3.1:023	eb259992eb7be149	sentence	690	*R-WAKE for `i` is enabled in `S`* and *`i` has an enabled transition in `S`* refer to transitions with actor `i`.
 3.1:024	86f3074dc1af4544	sentence	692	**Identity freshness belongs to executions, not to states.** "Never used before in the execution" cannot be checked in a state `⟨Φ, M, T⟩`, which shows only the identities of the tasks that exist now.
@@ -544,11 +544,11 @@ unit	fingerprint	kind	line	text
 3.1:026	b5b083c8a5ae4802	sentence	692	It is enforced one level up, by a bookkeeping component.
 3.1:027	eece3985abf736f9	sentence	692	An **identified configuration** is a pair `⟨S ; U⟩` of a state and a finite set `U` of **used identities** that contains the identity of every task of `S`.
 3.1:028	5b08d7d520747c64	sentence	692	Its transitions are those of `S`, with `U` updated:
-3.1:029	ef51bac5c6ecf971	sentence	694	- R-PAR and R-SPAWN choose their new identities **outside `U`**, and add them to `U`;
+3.1:029	91d48af3d7b1dd8d	sentence	694	- R-PAR, R-SPAWN and R-GROUP choose their new identities **outside `U`**, and add them to `U`;
 3.1:030	b8a79bf6614b133e	sentence	695	- every other rule leaves `U` unchanged; in particular R-END and R-ERROR remove a task and keep its identity in `U`.
 3.1:031	094967da5155e537	sentence	697	So `U` only grows, and it is exactly the set of identities that have occurred so far.
 3.1:032	b824f3f79ed57f26	sentence	697	An **execution** is a path of this transition system, and an execution of a program starts at `⟨S₀ ; {i₀}⟩`, with `i₀` the identity of the initial task.
-3.1:033	27b77243a2b1b120	sentence	697	Equivalently, an execution is a sequence of state transitions in which no identity introduced by R-PAR or R-SPAWN occurs in any earlier state; `U` is the finite information about the past that this condition needs, and an executable semantics may implement it as a counter.
+3.1:033	081cbd942a71a9a8	sentence	697	Equivalently, an execution is a sequence of state transitions in which no identity introduced by R-PAR, R-SPAWN or R-GROUP occurs in any earlier state; `U` is the finite information about the past that this condition needs, and an executable semantics may implement it as a counter.
 3.1:034	55d65e2ba2d374e3	sentence	697	`U` is proof-only: it is not part of `S`, no rule's applicability depends on it except through the choice of a new identity, which always succeeds because `U` is finite, and it does not enter typing (§4.1), labels, traces or the equivalences of §3.2.
 3.1:035	ba5cbb6ef4bc3a3f	sentence	699	Renaming of identities is likewise applied to an execution as a whole: one bijection on identities, applied to every state and to `U` throughout.
 3.1:036	13de7899484cc398	sentence	699	Executions are identified up to such a renaming.
@@ -559,7 +559,7 @@ unit	fingerprint	kind	line	text
 3.1:041	65e5831aff48c47b	sentence	701	Erasing identities and actors maps every transition to a transition of the multiset reading of `T` with the same label, and every multiset transition arises this way; hence traces, `Tr`, and the equivalences `∼`, `≈`, `≈ₜᵣ` of §3.2 are exactly what they would be without identities.
 3.1:042	17970591c3fe3841	sentence	701	Identities exist for one purpose: to state properties of executions that refer to a particular task over time, namely fairness (§3.7), "a task stays suspended forever" (Theorem 3(c)) and "that task's own steps" (Corollary 1.1).
 3.1:043	0d72a7aac3329dd4	sentence	701	The sequence of states and labels does not determine these: see the example in §3.7.
-3.1:044	e525bcf6f1c724ce	sentence	703	**Task population.** `T` is finite in every state, but its size is not bounded by the program text: R-PAR and R-SPAWN each add one task, and R-SPAWN can occur inside a recursive procedure, so the number of tasks created in an execution, and the number alive at one time, may grow without bound (§3.10).
+3.1:044	937a591a8a5458e1	sentence	703	**Task population.** `T` is finite in every state, but its size is not bounded by the program text: R-PAR, R-SPAWN and R-GROUP each add one task, and R-SPAWN and R-GROUP can occur inside a recursive procedure, so the number of tasks created in an execution, and the number alive at one time, may grow without bound (§3.10).
 3.1:045	2f12dd34e6c956b8	sentence	703	Nothing in the semantics depends on a bound.
 3.1:046	96eb75517cc7acc2	sentence	703	(Before v0.7 only `|` created tasks, and since `|` cannot occur in a procedure body, the occurrences of `|` in `P₀` bounded the number of tasks.)
 3.1:047	aa0f6a27d53f1ffe	sentence	705	A state is **closed** if every **free** name of the state is allocated or external: `fn(S) ⊆ dom Φ ∪ dom M ∪ Ext`, an end `c⁺` or `c⁻` counting as allocated when `c ∈ dom M`.

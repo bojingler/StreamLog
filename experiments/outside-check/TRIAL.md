@@ -13,7 +13,7 @@ and a first reading, and no substitute for a check from outside.
 ## What it found
 
 - **Nine errors, all ours, in the key.** At the first comparison 134 of 135 and 292 of 300 agreed. The machine was right in all nine: the program that makes the key had left ascriptions, `(t : τ)`, in programs that were run, which the front end never does. StreamLog itself was not concerned. The key was repaired and both sets made anew with the same seeds.
-- **Two errata of the specification**, [E11 and E12](../../spec/ERRATA.md): two places did not know yet what v0.13 had added. Neither changes a rule.
+- **Two errata of the specification**, [E11 and E12](../../spec/ERRATA.md): two places did not know yet what v0.13 had added. Neither changes a rule, and both were corrected the same day, in v0.13.14.
 - **Two open places**: how strings and sets are written in a trace, and that the box of rules leaves out that a doomed task takes none of them.
 - **Two gaps in the cases**: nothing told apart whether a doomed task may go on, and nothing showed both outcomes of a send to a receive end that nobody can reach. Both have a [program](../../conformance/coverage/programs) now.
 

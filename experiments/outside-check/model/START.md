@@ -4,7 +4,7 @@ StreamLog is a small concurrent logic language with a formal specification. Its 
 
 **You will not see the implementation.** Everything you need lies in this folder:
 
-- `spec.md`: the specification, version 0.13.13. It is the only authority. It is long (some 2,600 lines), so read it in parts, and read what matters to your part completely and not by searching for words.
+- `spec.md`: the specification, version 0.13.14. It is the only authority. It is long (some 2,600 lines), so read it in parts, and read what matters to your part completely and not by searching for words.
 - `FORMAT.md`: programs as JSON, the abstract syntax of Section 1, so that nobody has to learn a notation.
 - `part1/` to `part4/`: four tasks. Each has a `TASK.md`, and can be done alone. You will be told which one is yours. Write your results into the folder of the part.
 

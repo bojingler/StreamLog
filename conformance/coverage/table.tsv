@@ -536,7 +536,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.1:018	170caae4069f8dfe	D	-		
 3.1:019	87fe217db0775be0	D	-		
 3.1:020	374d28d83ee4dce2	D	-		
-3.1:021	f596a8e2620176ca	D	-		
+3.1:021	da52a61ef793e082	D	-		
 3.1:022	eb5679ca3789e0c8	D	-		
 3.1:023	eb259992eb7be149	D	-		
 3.1:024	86f3074dc1af4544	D	-		
@@ -544,11 +544,11 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.1:026	b5b083c8a5ae4802	D	-		
 3.1:027	eece3985abf736f9	D	-		
 3.1:028	5b08d7d520747c64	D	-		
-3.1:029	ef51bac5c6ecf971	D	-		
+3.1:029	91d48af3d7b1dd8d	D	-		
 3.1:030	b8a79bf6614b133e	D	-		
 3.1:031	094967da5155e537	D	-		
 3.1:032	b824f3f79ed57f26	D	-		
-3.1:033	27b77243a2b1b120	D	-		
+3.1:033	081cbd942a71a9a8	D	-		
 3.1:034	55d65e2ba2d374e3	M	direct	lean:fresh_ident	
 3.1:035	ba5cbb6ef4bc3a3f	D	-		
 3.1:036	13de7899484cc398	D	-		
@@ -559,7 +559,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.1:041	65e5831aff48c47b	M	none		
 3.1:042	17970591c3fe3841	D	-		
 3.1:043	0d72a7aac3329dd4	D	-		
-3.1:044	e525bcf6f1c724ce	I	direct	test:a_tree_of_a_million_tasks_sums_its_leaves,test:a_run_reaches_the_limit_on_tasks_and_does_not_pass_it_by_much	
+3.1:044	937a591a8a5458e1	I	direct	program:3.1-044-groups-in-a-recursion,test:a_tree_of_a_million_tasks_sums_its_leaves,test:a_run_reaches_the_limit_on_tasks_and_does_not_pass_it_by_much	
 3.1:045	2f12dd34e6c956b8	D	-		
 3.1:046	96eb75517cc7acc2	D	-		
 3.1:047	aa0f6a27d53f1ffe	D	-		
@@ -572,7 +572,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.1:054	337839d2ead969fa	R	direct	case:B35,test:a_stream_with_many_producers_ends_once_after_every_message,case:B38,test:r35_an_end_in_a_queue_is_reachable_only_through_a_receiver	
 3.1:055	a0432e6b49baff29	R	partly	test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:a_future_and_its_channel_reachable_only_through_a_queue_survive,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	closes a channel whose send end is the value of a future that a task still holds
 3.1:056	430eff00079b1e00	R	direct	test:an_end_received_in_a_message_keeps_its_channel_open,test:an_end_only_in_its_own_queue_is_not_reachable,test:r35_an_end_in_a_queue_is_reachable_only_through_a_receiver	
-3.1:057	88e2451ab1422383	R	direct	case:B35,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,case:B37,test:an_end_received_in_a_message_keeps_its_channel_open	
+3.1:057	88e2451ab1422383	R	direct	program:3.10-server-with-ends,case:B35,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,case:B37,test:an_end_received_in_a_message_keeps_its_channel_open	
 3.1:058	5ec0b49152fe0b5f	R	direct	case:B39,case:B38,test:an_end_only_in_its_own_queue_is_not_reachable,test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach	
 3.1:059	2491cd842b735814	R	direct	case:B46,test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach	
 3.1:060	cf8f616038392f2a	M	none		
@@ -667,7 +667,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.3:014	47c5594c3969c375	R	direct	case:C3,test:a_capability_travels_in_a_message,case:C6	
 3.3:015	fe7f314c05f5dd54	R	direct	case:C6,case:B35,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:x1_a_deadlock_exits_with_2_and_is_reported	
 3.3:016	8d4e6f38c1667fd8	R	partly	case:B37,test:the_silent_mark_of_a_removed_member_waits_for_the_others,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:a_drop_without_a_send_ends_a_receive_on_a_channel_nothing_was_sent_to	the parallel runtime raises `closed` for a plain receive at the end of a marked stream
-3.3:017	2636c27481ff6bcc	R	partly	case:B35,case:B36,test:a_drop_without_a_send_wakes_a_receiver_on_a_channel_nothing_was_sent_to	`on` at a channel of `Ext` takes its else-branch when the input has ended
+3.3:017	2636c27481ff6bcc	R	partly	program:3.10-server-with-ends,case:B35,case:B36,test:a_drop_without_a_send_wakes_a_receiver_on_a_channel_nothing_was_sent_to	`on` at a channel of `Ext` takes its else-branch when the input has ended
 3.3:018	2878f539ea34ea77	R	direct	case:S1,test:inputs_are_read_at_the_payload_type_rationals_included,test:inputs_are_read_at_quiescence_and_x4_reports_the_end_of_input	
 3.3:019	46d887b61df76008	R	direct	case:S1,case:S5,case:C1,test:theorems_1_2_3_preservation_progress_and_ownership	
 3.3:020	8ad49bca4fb8a137	R	direct	test:examples_have_one_trace_under_every_interleaving,case:S5,case:S1,case:C1	

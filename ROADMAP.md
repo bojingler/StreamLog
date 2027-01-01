@@ -8,7 +8,7 @@ done.
 
 The versions, the order of the releases and the decisions listed under *Decided* are
 agreed. The language is defined by the specification, which its author closed at v0.13.12 on
-2026-12-24 and reopened on 2027-01-01 for corrections; v0.13.13 is in force. The implementation does not edit it: what comes after 1.0 names what a later version of
+2026-12-24 and reopened on 2027-01-01 for corrections; v0.13.14 is in force. The implementation does not edit it: what comes after 1.0 names what a later version of
 the specification would have to take up, and its text is for its author to write. Where the implementation disagrees with a verdict of the specification,
 the finding goes to `spec/ERRATA.md`.
 
@@ -366,7 +366,7 @@ The alpha releases were `0.1.0`, `0.2.0`, `0.3.0` and `0.4.0`, and within the la
 with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. A `0.5.0` was
 planned for closing the language; its work went into the pushes `0.4.11` to `0.4.23`.
 
-The specification has versions of its own and stands at v0.13.13 (2027-01-01: erratum E10 corrected in v0.13.12 of 2026-12-24, which was v0.13 of 2026-12-17
+The specification has versions of its own and stands at v0.13.14 (2027-01-01: errata E11 and E12 corrected in v0.13.13 of the same day, which was erratum E10 corrected in v0.13.12 of 2026-12-24, which was v0.13 of 2026-12-17
 with errata E5 to E9 corrected, depth-first search fixed as the meaning of the forms that search, a
 rule for what a later version may take from a program, one for library modules and their open types,
 and one written form for every value). v0.13 brought channels that close, promises carried by
@@ -1065,9 +1065,10 @@ user and, where it reached the language, by specification v0.11:
     that somebody who has no part in the project wrote a program of their own with it, or built it into one, and that this can be seen: in an issue,
     in a discussion, in a repository. Downloads do not count, since machines make them, too, and StreamLog itself reports nothing to anybody.
     The day of the first use will be written down here. So far we know of none.
-51. **The specification is reopened**, by its author on 2027-01-01, for corrections. v0.13.13 corrects erratum E10 in the wording that the implementation suggested: the call of a
+51. **The specification is reopened**, by its author on 2027-01-01, for corrections. v0.13.13 corrects erratum E10, and v0.13.14 errata E11 and E12, in the sense that the implementation suggested: the call of a
     group counts as a use of the procedure (§1.9). No rule and no required trace changed, and no program that was accepted is refused, since the checker had always counted it. What Beta
-    promises to programs stands. The six quiet months that `1.0.0` asks for begin anew with this day.
+    promises to programs stands. The six quiet months that `1.0.0` asks for begin anew with this day. It **stays open for some days** (the owner, the same evening), so that what the check by another
+    model and the next proofs find can go into one version together. The six quiet months before `1.0.0` begin when it is closed again.
 52. **What the experiment with independent type checkers showed goes into the plan and the documents**, asked for by the owner on 2027-01-01 (*The beta period*, item 6).
 53. **The reference machine is to be proven**, decided by the owner on 2027-01-01 (*The beta period*, item 7). The occasion was a comparison with Axon, a compiler written in Lean by an agent (M. Rinard,
     [Testing, Credible Compilation, and Verification in the Axon Verified Compiler](https://arxiv.org/abs/2605.01660), 2026): its theorem is about a program that runs, ours are about rules. Neither reaches

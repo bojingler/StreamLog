@@ -2,7 +2,7 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.25, specification v0.13.13
+The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.26, specification v0.13.14
 
 *The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
@@ -40,7 +40,7 @@ StreamLog takes up this line. From our point of view the project left four thing
 - **A language design** that combines encapsulated search, concurrent tasks, linear promises that can travel in messages, groups that report failure as a value, and Datalog with stratified
   negation and aggregates. Each of these exists elsewhere, and some languages join several: Flix has Datalog, channels and structured concurrency [40, 58], and the Verse calculus has the first and all
   answers of a search as expressions [57]. We know of none that has them all.
-- **A specification**, v0.13.13, with typing rules, an operational semantics, theorems with proof sketches, and test cases whose verdicts were derived by hand.
+- **A specification**, v0.13.14, with typing rules, an operational semantics, theorems with proof sketches, and test cases whose verdicts were derived by hand.
 - **A mechanization in Lean 4** of the specification's theorems, with a list of what each result assumes and how each rule was read (Section 4). The proofs, the checker and the machines found nine errors
   in the specification, and independent readers a tenth.
 - **An implementation** with a reference machine that is slow and literal, and a parallel runtime and a bulk engine that are neither (Section 5).
@@ -345,7 +345,7 @@ A mechanized theorem is about its definitions. These were written from the text 
 
 ### 4.4 What proofs and machines found
 
-Twelve errors of the specification are [on record](../spec/ERRATA.md). Ten were corrected by its author, and two sentences that version 0.13 had left behind (E11, E12) are reported. Five of them (E1, E7, E8, E9, E10) made a lemma or theorem false as it was written. The others were a missing premise, wrong or inconsistent test cases, and a disagreement between two sections.
+Twelve errors of the specification are [on record](../spec/ERRATA.md). All were corrected by its author. Five of them (E1, E7, E8, E9, E10) made a lemma or theorem false as it was written. The others were a missing premise, wrong or inconsistent test cases, and a disagreement between two sections.
 
 | Found by | Errata | Example |
 | --- | --- | --- |

@@ -6,7 +6,7 @@ connects the code with the language is tests.
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
-    spec["<b>Specification</b> v0.13.13<br/>rules, theorems, required cases"]
+    spec["<b>Specification</b> v0.13.14<br/>rules, theorems, required cases"]
     lean["<b>Lean 4</b><br/>the rules as definitions,<br/>the theorems proved"]
     psi["<b>Reference machine</b> (Rust)<br/>one function for each rule"]
     pim["<b>Parallel runtime</b> (Rust)"]
@@ -40,7 +40,7 @@ changelog says for each version how many there were and which were not found.
 
 The [white paper](../white-paper.md) has all this in more detail, with the errors that escaped (Section 6), and what the proofs assume (Section 4).
 
-Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): twelve so far. Ten are corrected in the text by its author, and the last two, which change no rule, are reported.
+Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): twelve so far, all corrected in the text by its author.
 
 ## Errors that code and tests share
 

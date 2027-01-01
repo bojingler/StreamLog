@@ -1,7 +1,7 @@
 # StreamLog proofs (Lean 4)
 
-Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.13.13; the modules say v0.13.12, and the correction between the two, E10, touches no statement
-of the development, as *Lemma 10(c)* below says). The
+Machine-checked proofs for §4 of `spec/foundation_specification.md` (v0.13.14; the modules say v0.13.12, and the corrections since, E10 to E12, touch no statement
+of the development: for E10 *Lemma 10(c)* below says why, and the rule for the task of a group has asked for a new identity from the beginning). The
 development grew with the specification, and the header of a module names the version whose
 text its statements were checked against: the modules whose names contain `13`, and `Lemma11`, are
 the calculus of v0.13, with ends, groups and settling; the static layer (`Syntax`, `Typing` and

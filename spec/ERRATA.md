@@ -287,7 +287,9 @@ R-SPAWN for identities.
 **Suggested correction.** Name R-GROUP beside R-PAR and R-SPAWN in these three places. It is the gap of
 E10 again: a list from before v0.13 that the groups should have entered.
 
-**Status.** Reported to the author on 2027-01-01.
+**Status.** Reported to the author on 2027-01-01, and **corrected in v0.13.14** the same day (Appendix A,
+*Corrections in v0.13.14*): the three places name R-GROUP. The author found two more of the kind and
+corrected them as well, which the report had missed: the actor of a step (§3.1), and the last sentence of Theorem 3(c).
 
 ## E12 (v0.13 to v0.13.13, §3.10): the example speaks of a version without ends
 
@@ -307,4 +309,7 @@ server uses the channel through its one name, which closes nothing (§5, *Closin
 whose clients hold send ends ends by itself (§3.1, `on`), while this one, which uses one name for both
 directions, has to be stopped by a message.
 
-**Status.** Reported to the author on 2027-01-01.
+**Status.** Reported to the author on 2027-01-01, and **corrected in v0.13.14** the same day. The section now
+says that the program sends no write capability, and describes the variant with the ends of the channel,
+which ends with `✓`. The author had derived that by hand; both machines show `out!7 out!7 ✓`, over every
+order of steps (`conformance/coverage/programs/3.10-server-with-ends.sl`).

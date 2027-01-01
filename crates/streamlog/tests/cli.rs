@@ -369,7 +369,7 @@ fn the_version_names_the_build() {
         Some(_) => panic!("no stage is known for the version {version}"),
     };
     assert!(first.starts_with(&format!("streamlog {version} {stage}")), "{first}");
-    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13.13"), "{first}");
+    assert!(first.contains(", commit ") && first.ends_with(", specification v0.13.14"), "{first}");
     assert!(ran.stdout.contains("devices built in: cpu"), "{}", ran.stdout);
     assert_eq!(streamlog(&["-V"], "").stdout, ran.stdout);
 }

@@ -1,0 +1,10 @@
+% unit: 3.1:044
+% A procedure that calls itself through a group makes a task each time (§3.1, since v0.13.14 by name).
+:- ext out : ch(int).
+:- proc down(+int).
+down(N) :-
+    if ord::lt(0, N)
+    then once int::sub(N, 1, M), new W : fut(std::outcome), group W! down(M), wait(W, _), out ! N
+    else out ! 0.
+% events: out!0 out!1 out!2 out!3 out!4 ✓
+main :- down(4).

@@ -29,12 +29,14 @@ the commit message and in this file as it stood at that commit.
 - **Which check stands behind which sentence** ([`conformance/coverage`](conformance/coverage/README.md)). The normative sections of the specification are cut into 1,179 numbered units, and a table says for each what would fail if an implementation
   violated it, or that nothing would. Two agents who did not know the program judged them apart from each other; the weaker judgement stands. For 29 units at least one of them found no check, nearly all about what the type checker must refuse. Programs were written for those that a program can reach.
   **The implementation was right in all of them.** A test holds the table to the text, to the checks that exist, and to what its page says; and it fails if a rule of execution is used by no case any more.
-- **A second reference machine, written from the specification alone** ([trial](experiments/outside-check/TRIAL.md)), by an agent that had seen nothing of ours. Both allow exactly the same traces for 135 required cases and 300 hidden programs, over every order of steps. It found two sentences that
-  version 0.13 of the specification had left behind ([E11 and E12](spec/ERRATA.md)); no rule changes.
+- **A second reference machine, written from the specification alone** ([trial](experiments/outside-check/TRIAL.md)), by an agent that had seen nothing of ours. Both allow exactly the same traces for 135 required cases and 300 hidden programs, over every order of steps. It found two places
+  of the specification that did not know yet what version 0.13 had added.
 - **A check by another model** ([`experiments/outside-check`](experiments/outside-check/owner/README.md)): tasks, hidden programs and the evaluation for a person, or for a model of another family, who wants to check StreamLog from the text of its specification alone.
 
 #### Changed
 
+- **Specification v0.13.14** corrects errata [E11 and E12](spec/ERRATA.md): R-GROUP makes a task, and §3.1 and Theorem 3(c) name it now where they named only R-PAR and R-SPAWN; and the server of §3.10 knows that channels can be closed. No rule and no required trace changes, and nothing changes for programs. The variant of
+  that server which the section describes now is among our cases.
 - **The README is rewritten after an independent assessment.** How StreamLog was made comes early, what is behind the state of the art is said with numbers, and how to get ready-made programs is there.
 - **The [credits](docs/credits.md) stand in three groups**: *built on*, *inspired by*, *earlier work*. Added are, among others, *Linear Promises* (Rau, Voss and Sarkar, 2021), which has the heart of our typing of promises and should have been named from the beginning; GLP, a concurrent logic language of today;
   Cedar's way to develop with proofs; and Warshall and Warren for closures by bit matrices.

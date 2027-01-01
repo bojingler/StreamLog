@@ -15,7 +15,7 @@ The syntax and the host interface of StreamLog were one document until `1.0.0-be
   exit statuses.
 
 **Normative since Beta**, that is since `1.0.0-beta.1`, for which the specification was closed at
-v0.13.12. It was reopened on 2027-01-01 for corrections, and v0.13.13 corrected an omission (erratum E10) without changing what is accepted; what is promised below does
+v0.13.12. It was reopened on 2027-01-01 for corrections, and v0.13.13 and v0.13.14 corrected omissions (errata E10 to E12) without changing what is accepted; it stays open for some days, for corrections of this kind; what is promised below does
 not depend on whether it is open or closed. Where the implementation does something else than this document says, the implementation is
 wrong and is repaired. In an alpha version (`0.x`) this document described the implementation, and both
 could change.
