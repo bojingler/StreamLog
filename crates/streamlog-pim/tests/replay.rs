@@ -5,6 +5,7 @@
 //!
 //! That every record of a generated run replays is held by `differential.rs`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 use streamlog_check::elaborate;
@@ -12,6 +13,7 @@ use streamlog_core::{Label, Outcome, Program, Term};
 use streamlog_gen::{Rng, concurrent_v013};
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, Event, Machine as Pim};
+use streamlog_psi::Machine;
 use streamlog_psi::replay::{Effort, HEADER, Memory, replay_counted};
 
 fn runs() -> u64 {
@@ -362,5 +364,58 @@ P₀ = (νc:int, 1) (νw:std::outcome) group w! crew(c⁺) . spawn bad(c⁺) . s
         );
         let (verdict, _) = replay(&prog, &record, 10_000, Memory::default());
         assert_eq!(verdict.is_ok(), accepted, "{verdict:?}\n{record}");
+    }
+}
+
+/// Groups within groups, one of which fails while the last member of an inner one ends: in the
+/// specification the end of a group and of the groups above it is one step, and a failure comes
+/// before it or after it. The record must say which: every run replays, and the steps that the replay
+/// finds lead the reference machine to the same end.
+#[test]
+fn a_failure_comes_before_the_end_of_an_inner_group_or_after_it() {
+    let sources = [
+        // The outer member fails while the inner one shows its outputs and ends.
+        "ext out : ch(int)\next end : ch(std::outcome)\n\
+         proc outer : prom(std::outcome)\nouter(v) :- group v inner(0) . 1 = 2 . 0\n\
+         proc inner : +int\ninner(n) :- out⟨1⟩ . out⟨2⟩ . 0\n\
+         main = (νw:std::outcome) (νv:std::outcome) group w! outer(v!) . wait w(x) . end⟨x⟩ .\n\
+                wait v(y) . end⟨y⟩ . 0\n",
+        // Three groups: the innermost one ends, and with it the middle one, while the outer one fails.
+        "ext out : ch(int)\next end : ch(std::outcome)\n\
+         proc one : prom(std::outcome) × prom(std::outcome)\none(v, u) :- group v two(u) . out⟨1⟩ . 1 = 2 . 0\n\
+         proc two : prom(std::outcome)\ntwo(u) :- group u three(0) . 0\n\
+         proc three : +int\nthree(n) :- out⟨3⟩ . 0\n\
+         main = (νw:std::outcome) (νv:std::outcome) (νu:std::outcome) group w! one(v!, u!) .\n\
+                wait w(x) . end⟨x⟩ . wait v(y) . end⟨y⟩ . wait u(z) . end⟨z⟩ . 0\n",
+    ];
+    for src in sources {
+        let mut prog = streamlog_syntax::load_formal(src).unwrap_or_else(|d| panic!("{d:?}\n{src}"));
+        elaborate(&mut prog).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
+        let code = streamlog_pim::load(&prog).unwrap();
+        let input = |v: &str| Err(format!("no input is expected: {v}"));
+        let mut ends = BTreeSet::new();
+        // With an end of the inner group and one of the group above it that are two steps, one run in
+        // some 270 of the second program does not replay (measured with such a runtime).
+        for seed in first()..first() + 8 * runs() {
+            let workers = 2 + seed as usize % 3;
+            let config = Config { workers, quantum: 1, jitter: Some(seed), ..Config::traced() };
+            let record = record(&code, config, &[]);
+            let steps = streamlog_psi::replay::steps(&prog, &record, 10_000, &input)
+                .unwrap_or_else(|why| panic!("seed {seed}: {why}\n{record}"));
+            let machine = Machine::new(&prog).unwrap();
+            let mut s = machine.initial();
+            let mut shown = Vec::new();
+            for (id, rule, _) in &steps {
+                shown.push(machine.step_with(&mut s, id, *rule).unwrap().label);
+            }
+            assert_eq!(machine.halt(&s), Some(Outcome::Completed), "seed {seed}\n{record}");
+            let shown: Vec<String> =
+                shown.iter().filter(|l| l.is_visible()).map(ToString::to_string).collect();
+            let events = record.lines().filter_map(|l| l.strip_prefix("event ")?.split_once(' '));
+            assert_eq!(shown, events.map(|(_, l)| l.to_string()).collect::<Vec<_>>(), "seed {seed}");
+            ends.insert(shown);
+        }
+        // Without runs of both kinds the test would show nothing.
+        assert!(ends.iter().any(|t| t.iter().any(|l| l.contains("std::aborted"))), "{ends:?}");
     }
 }
