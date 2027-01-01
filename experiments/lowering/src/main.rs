@@ -6,6 +6,7 @@
 //!        lowering builtins <number for each> <seed>: calls of every built-in and 20 times as many problems of unification, for what is proven in Lean
 //!        lowering searches <conformance directory> <skills directory> <number of random programs> <seed>: queries of programs with their answers, for the search that is proven in Lean
 //!        lowering schedules <conformance directory> <skills directory> <number of random programs> <seed>: runs with their steps, for the checker of traces that is proven in Lean
+//!        lowering explored <conformance directory> <skills directory> <number of random programs> <seed>: programs with every trace that they may show, for the explorer that is proven in Lean
 //!        lowering record <program> <record>: a run of the parallel runtime that `streamlog run --record` wrote down, for the same checker
 //!        lowering traces <directory>: every trace of each case of it; lowering probe <directory>: whether programs of somebody else do what their writer expects
 
@@ -69,8 +70,12 @@ fn var(x: &Var) -> String {
     q(&if x.id == 0 { x.base.to_string() } else { format!("{}#{}", x.base, x.id) })
 }
 
+/// A binder inside another one of the same name is another channel or future, and has its number in writing, as a variable has.
 fn name(n: &Name) -> String {
-    q(&n.to_string())
+    match n {
+        Name::Bound(base, id) if *id > 0 => q(&format!("{base}#{id}")),
+        n => q(&n.to_string()),
+    }
 }
 
 fn term(t: &Term) -> String {
@@ -336,9 +341,13 @@ fn main() {
         built::calls(args[2].parse().unwrap(), args[3].parse().unwrap());
         return built::problems(20 * args[2].parse::<u64>().unwrap(), args[3].parse().unwrap());
     }
-    if args[1] == "searches" || args[1] == "schedules" {
+    if ["searches", "schedules", "explored"].contains(&args[1].as_str()) {
         let n = |i: usize| args[i].parse::<u64>().unwrap();
-        let set = if args[1] == "searches" { searches::set } else { schedules::set };
+        let set = match args[1].as_str() {
+            "searches" => searches::set,
+            "schedules" => schedules::set,
+            _ => schedules::explored,
+        };
         return set(Path::new(&args[2]), Path::new(&args[3]), n(4), n(5));
     }
     if args[1] == "record" {

@@ -80,10 +80,10 @@ decisions, and some passages of the specification were taken from its proposals.
 
 - **The specification decides.** The model may not change it. Where the two disagree, the program is wrong, or there is an [erratum](spec/ERRATA.md): twelve so far, found by proofs, by programs, and by readers.
 - **Proofs in Lean** of the specification's theorems. **They are about the language, not about the Rust code.** What connects the two is tests: required cases, and generated programs whose runs a simple reference machine follows step by step. Since `1.0.0-beta.27` a checker that is itself proven
-  [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows.
+  [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows. Of small programs it names *all* traces, and in 8,381 programs the reference machine showed exactly these.
 - **Checks of the checks.** Faults are planted to see whether the tests notice. Three agents who had only the specification wrote type checkers of their own, which agree with ours on [almost 26,000 programs](experiments/lowering/RESULTS.md); two without it did not.
   A [table](conformance/coverage/README.md) says for each sentence of the specification what would fail if the program violated it.
-- **What got through is on record.** Sixteen faults reached a release, and none was found by a required case or a planted fault. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
+- **What got through is on record.** Sixteen faults reached a release, and none was found by a required case; to one a planted fault led, by going unnoticed. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
@@ -91,7 +91,8 @@ flowchart TB
     spec["Specification"] -- "its theorems proved" --> lean["Lean 4"]
     spec -- "its rules, one by one" --> psi["Reference machine (Rust)"]
     psi -- "tests compare every step" --> pim["Parallel runtime (Rust)"]
-    lean -- "a proven checker computes single runs anew" --> pim
+    lean -- "a proven checker names all traces of small programs" --> psi
+    lean -- "and computes single runs anew" --> pim
     psi -- "tests compare the answers" --> delta["Bulk engine, GPUs (Rust)"]
 ```
 
@@ -135,7 +136,7 @@ Not as a whole. Each of these is ahead in its own field; what is unusual here is
 - **Concurrency: one machine only.** When no task can move any more, the run ends and says of every task what it waits for; tasks that are stuck while others go on are not reported (`run --inspect` shows them). Every interleaving of a program with few
   states can be explored. We have not compared the runtime with Erlang's or Go's.
 - **Verification: more than most young languages have, and less than the best.** [Cedar](https://arxiv.org/abs/2407.01688) tests its program against the very model that its proofs are about. Here the rules in Lean and the reference machine are two
-  transcriptions of one text. A proven checker joins them for the runs that it is given; a whole machine that is proven is [planned](ROADMAP.md#the-beta-period).
+  transcriptions of one text. A proven checker joins them for the runs that it is given, and for all runs of small programs without input; what is missing is on the [roadmap](ROADMAP.md#the-beta-period).
 
 The measurements, their conditions and what they do not show are in [`docs/performance/measurements.md`](docs/performance/measurements.md).
 
@@ -178,7 +179,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.29`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.30`, a beta, and young (the last release is `1.0.0-beta.29`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
 **The language is settled**, in [specification](spec/foundation_specification.md) v0.13.14. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.

@@ -126,3 +126,11 @@ import StreamLog.Solve
 import StreamLog.Fixpoint
 import StreamLog.Turn
 import StreamLog.Run
+import StreamLog.Iso13
+import StreamLog.RenProc
+import StreamLog.Change13
+import StreamLog.SearchNames
+import StreamLog.Mates13
+import StreamLog.Alike13
+import StreamLog.Asleep13
+import StreamLog.Explore13

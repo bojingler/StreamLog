@@ -21,10 +21,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (260 jobs)
+State of the build (2027-01-01, specification v0.13.14): `lake build` succeeds (276 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (11231 constants, among them 5633 theorems and 4438
+with `Lean.collectAxioms` (12403 constants, among them 6346 theorems and 4858
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
@@ -33,7 +33,7 @@ statement at present (see "Open").
 
 ## What runs
 
-Seventeen modules are functions that compute, each with the proof that it is what the specification defines. Together they are **a checker of runs: if it accepts a trace, the specification allows this trace**.
+Nineteen modules are functions that compute, each with the proof that it is what the specification defines. Together they are **a checker of runs: if it accepts a trace, the specification allows this trace**, and **a judge of explorations: where it says which traces a program has, these are exactly those that the specification allows**.
 
 | Module | Computes | Proven |
 | --- | --- | --- |
@@ -53,10 +53,15 @@ Seventeen modules are functions that compute, each with the proof that it is wha
 | `Fixpoint` | **`ext(p)(V̄)`**: the relation instances that a query reaches, the operator `T_C` round after round until one adds nothing, level by level | `roundF_iff`: a round is `T_C`; `extF_iff`: the result is the extension of the specification, with recursion over cycles, negation and aggregates; `byRoundsF_iff`: the answers of `tabled all` and `@gpu all` |
 | `Turn` | the step of a state: errors, new tasks, groups, bulk queries, and settling after it | `stepF_sound`: it is a step of §3.3, in every well-typed state |
 | `Run` | a whole run, compared with a trace; the ends `✓` and `δ`; whether an input is a value of its type | `endsF_sound`: where it says `δ`, no step is possible, however the binders are named (`AtEnd`); `IsTrace.suspended`: a run that ends with `δ` ends with every task suspended; `trace_checked`, below |
+| `Alike13`, `Explore13` | whether two states are the same up to names; **all traces of a program**, from an exploration that somebody hands over | `FState.alike_sound`; `chartF_reached`: each state is reached; `step_covered`: no step leads to a state that is not there; `traces_exact`, below |
 
 **`trace_checked`**, for every program that satisfies the standing hypotheses of §4 (`Program.Standing13`), with the order of §1.2, and every well-typed initial process: if `checkTrace` accepts a trace, for whatever choices, the trace is that of an execution by the rules
 that has come to its end. A *choice* says which task goes on, and the little that the rules leave open: whether a send that could do both goes through or fails, and the value of an input. Everything else the checker computes itself, the answers of bulk queries included, so whoever looks for the choices need not be trusted. **Every rule of the specification is covered.** Where it cannot
 decide, because a limit on the steps was too low, it does not accept. What is still missing is a proven type checker: that a program is well-typed and stratified is an assumption of the theorem.
+
+**`traces_exact`** is the other direction, under the same hypotheses. Somebody explores a program, by whatever means, and hands over an *atlas*: how each state came about, and where each step leads, with the names of the one state in the other. `tracesF` computes every state anew and compares. It wants that each task of each state sleeps, or that its
+step leads to a state of the atlas, both ways for a send that could do both. If it accepts, it names the traces, and **these are exactly the traces that the specification allows**, of those without an input. So not only is nothing wrong among them, nothing is missing. This rests on a theorem of its own, `Twins'.step`: a task has only *one* step, up to
+the names of new channels, futures, tasks and variables. Two things are asked besides. Where a negated call or an aggregate comes next in a search, it must not get a channel that the run has made, since its outcome is that of another search; `tracesF` looks at this itself and does not accept such a program yet. All other predicates may. And the instances at the calls change only type parameters that are listed (`Program.InstOn`).
 
 ### The Rust programs held against them
 
@@ -91,6 +96,16 @@ engine. Every rule was used. Ten programs with large relations were left out, si
 in the reference machine, four of them in its computation of `ext(p)`; nineteen were noticed, and the other one changes nothing that can be seen. One of the nineteen had gone unnoticed at first, for want of a program that reaches the rule, so eleven programs were written for the rare rules. And the runs found a fault of a released version: the record of a run could say of a member of a group that
 it had ended when a failure from above had come first, and `streamlog replay` refused a run that the specification allows.
 
+`Run/Explore.lean` does it for **all runs of a program**. The Rust side writes programs with every trace that its explorer finds, over every order of steps. The Lean side explores each program with the proven steps, hands its atlas to `tracesF`, and compares the two sets:
+
+```sh
+cargo run --release -p lowering -- explored conformance .claude/skills 100 1 > explored.jsonl
+cd proofs && lake build Reader StreamLog.Explore13 && lake env lean --run Run/Explore.lean ../explored.jsonl
+```
+
+On 2027-01-01 `tracesF` accepted **all of 8,381 explorations**, with 401,104 states and 1,019,163 steps, and named 13,718 traces: **the explorer of the Rust reference machine had found exactly the same ones**. Among the programs are 277 of the specification, of the skills and of our own for rare steps, and 8,104 random ones of up to 1,500 states.
+Of fourteen faults planted in the steps and in the merging of states eleven were noticed, and the other three change nothing that can be seen. Three of the eleven had got through at first, for want of a program that reaches such a state, or in which two such states meet. Before that, the question whether the Rust explorer may take two states for one that differ only in what nobody can reach had led to a real fault in it, which the comparison notices, too, now that there is a program for it ([`1.0.0-beta.29`](../CHANGELOG.md)).
+
 A run of your own is checked in the same way:
 
 ```sh
@@ -102,7 +117,7 @@ cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../bank.js
 Continuous integration repeats a smaller part of all this with every push.
 
 **What this does not show.** Nothing is proven of the Rust code: a run that nobody checks may be wrong, and a checked one says nothing of the next. That a record shows all that a run did outside is not proven either, nor that a run goes on when it should. The program that writes the files and the one that
-reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there could turn one program into another. The functions are executed by Lean's interpreter, not by its kernel. And that the programs are well-typed and stratified, as the theorems ask, is the judgement of the Rust checker.
+reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there could turn one program into another. At a call of a polymorphic predicate or procedure the file does not name the type, and the reader leaves it open; no function that computes looks at it, but that is not proven. The functions are executed by Lean's interpreter, not by its kernel. And that the programs are well-typed and stratified, as the theorems ask, is the judgement of the Rust checker.
 
 ## Conventions of the development
 
@@ -210,6 +225,12 @@ reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there 
 | `Theorems13` | `Program.WF13`, `WTS13`; Theorems 1 to 3 of v0.13 for them (`theorem1_13_spec`, `theorem2_13_spec`, `theorem3_a_13_spec` to `theorem3_c_13_spec`); `OutcomesTyped` from the prelude, `ExtInhabited` from external types, `AggTyped` for the program of its own traversals (`Program.reference_okC`) |
 | `RegressionVariants` | a variant of a clause keeps each channel of the environment (§1.7): `p :- 1!7` is none of `p :- 0!7`. Until `1.0.0-beta.28` it was one, if the two channels had the same type: `procVariants` asked for a renaming `ν` with `Ext ν = Ext`, which an exchange satisfies. It now asks for `ν(n) = n` at every name of `Ext` |
 | `RegressionEnds` | a program does not end with `δ` because two of its tasks write their new channels alike (§1.4, §3.7; `twin_not_dead`). Until `1.0.0-beta.28` `IsTrace` asked only that the last state has no step as it is written; `AtEnd` asks it of every choice of names. The rule R-HALT-δ of `Step13` is still about the state as written, and Theorem 4 speaks of these steps |
+| `Iso13` | states that are the same up to the names of tasks, groups, channels, futures and variables (`Iso`, with the maps `Maps`; `Task.Same`, each branch of a search with variables of its own): an equivalence (`Iso.symm`, `Iso.trans`); reachable, closed, abandoned and doomed are the same in both (`Iso.reach_iff`, `Iso.closed_iff`, `Iso.abandoned_iff`, `Iso.doomed_iff`), and so is settling (`Iso.settle`) |
+| `RenProc`, `Change13` | renaming of variables and names together, through substitutions, unifiers, `expand` and received messages (`Proc.subst_ren₂`, `IsMgu.ren₂`); what a rule changes in the stores, in both states (`setAt_mates`) |
+| `SearchNames` | a search does not look at the names that it carries: the step of a search with other names is the step with these names (`SStep.renN`), but for negated calls and aggregates, whose arguments have to be names of the environment (`Goal.Tame`); the inputs of built-ins have no names (`WM.builtin_in_names`) |
+| `Mates13` | **a task has only one step up to names**: in two states that are the same up to names, the steps of corresponding tasks have the same label and lead to states that are the same up to names (`Twins'.step`), for all rules but inputs, where no negated call or aggregate that comes next gets a name of the run (`Task.Tame`), and both steps raise an error or neither does |
+| `Alike13` | whether two states are the same up to given maps, decided (`FState.alike_sound`); type instances are compared on the parameters that they change, which the steps keep (`step13_instOn`) |
+| `Asleep13` | a task that sleeps has no step, a suspended one without a step sleeps, and that does not depend on names (`AsleepAt.no_step`, `suspended_asleep`, `Iso.asleep`); only a send can both go on and fail (`Twins'.only_send`), and the function finds both ways (`Twins'.send_computed`, `Twins'.gone_computed`) |
 | `RegressionWF13` | a program with `WF13`; a well-typed state with two equal pending binders has no step (`twin_stuck`), and Theorem 2 up to α-conversion applies to it (`twin_progress`) |
 | `Extension` | Lemma 7(a), finiteness (`flat_finite`), with relation positions, `member`, computing built-ins, negation and aggregates, from `FlatFor`: the part of the definition of *flat* (§3.6) that finiteness needs, a numbering of the groups and no value created in a recursive group. The eligible predicates of v0.11 satisfy it (`Eligible.flat`) |
 | `Flat13` | the definition of *flat* of §3.6 as it is written (`Flat36`): row types (`Ty.IsRow`), relation positions, the seven forms of goals (`Goal.FlatBody`), row patterns (`Term.RowPattern`), and the forms that create values only outside recursive groups. It implies `FlatFor` (`Flat36.flatFor`) and holds of the eligible predicates of v0.11 (`Eligible.flat36`) |

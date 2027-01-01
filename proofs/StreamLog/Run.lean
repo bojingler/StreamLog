@@ -226,7 +226,7 @@ theorem stepF_spec (σ : Setting) (S : FState) (ch : Choice) :
     stepF (P.spec cls ℓ) σ S ch = stepF P σ S ch := by
   have h : ∀ u p ū, bulkF (P.spec cls ℓ) σ.rank σ.cls σ.neg σ.col σ.fuel u p ū =
       bulkF P σ.rank σ.cls σ.neg σ.col σ.fuel u p ū := fun u p ū => bulkF_congr (P := P) (Q := P.spec cls ℓ) rfl rfl rfl _ _ _ _ _ u p ū
-  unfold stepF ruleF localF bulkStepF bulkErrF bulkSet
+  unfold stepF ruleF ruleAt localF bulkStepF bulkErrF bulkSet
   simp only [h]
   rfl
 

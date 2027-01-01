@@ -9,7 +9,7 @@ Each file holds one program as JSON: the abstract syntax of Section 1 of the spe
 - **Processes**: `0`, `act` (`act`, `then`), `if`, `par`, `on`, `new channel`, `new future`, `exists`.
 - **Actions**: `send` (with `capabilities`), `receive` (binds `variable`, and the promise variables in `promises`), `unify`, `resolve` (`φ! := t`), `wait` (binds `variable`), `call`, `spawn`, `group` (`outcome` is its write capability), `once`, `all` (`form` is `all`, `tabled all` or `@gpu all`).
 - **Write capabilities** stand as `{"capability":"future","name":…}` for `φ!` and `{"capability":"variable","name":…}` for a promise variable. In the arguments of a call either a term or a capability may stand.
-- Binders have been renamed apart where a name was bound twice: a variable whose name ends in `#` and a number is another variable than the one without it.
+- Binders have been renamed apart where a name was bound twice: a variable, a channel or a future whose name ends in `#` and a number is another one than that without it.
 
 # Runs
 
@@ -20,3 +20,5 @@ Each file holds one program as JSON: the abstract syntax of Section 1 of the spe
   `R-SEARCH` and `R-ALL-ANS`, are left out, since they concern nobody else: the rule with which the search ends stands for them;
 - `trace`: what was shown, each with a `label`: `out` and `in` with `channel` and `value`, `err` and `caught` with `error`, a list of words such as `["poisoned","fail"]`;
 - `end`: `ok` for `✓` or `dead` for `δ`. Runs without an end are not written.
+
+`lowering explored` writes `id`, `program`, `states`, the number of states that the explorer in Rust has seen, and `traces`: every trace that the program may show, each with its `trace` and `end` as above. Programs that read input, and those with too many states, are left out.

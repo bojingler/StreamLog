@@ -18,7 +18,7 @@ use streamlog_gen::{Rng, concurrent_program, concurrent_v013, eligible, eligible
 use streamlog_pim::code::Code;
 use streamlog_pim::{Config, Event, Machine as Pim, Stop};
 use streamlog_psi::replay::{HEADER, Step};
-use streamlog_psi::{Enabled, Machine, Rule};
+use streamlog_psi::{Enabled, Exploration, Machine, Rule, every_run};
 use streamlog_syntax::{Syntax, parse_value, split_input};
 
 /// So many steps may a run have, those within searches apart; with them as many as its program is given. A search within a search that never ends costs more with
@@ -31,7 +31,7 @@ type Inputs = Vec<(Symbol, Term)>;
 const LARGE: [&str; 2] = ["contract/C14.sl", "references/choosing-a-form.md"];
 
 /// Programs for the rules that the suite and the generators hardly reach, in the KL1-flavoured syntax.
-const OWN: [(&str, &str); 11] = [
+const OWN: [(&str, &str); 17] = [
     (
         "a group within a group is aborted from above",
         ":- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc outer(prom(std::outcome)).\nouter(V) :- group V inner(0), 1 = 2.\n\
@@ -82,6 +82,42 @@ const OWN: [(&str, &str); 11] = [
         "a future that fails with its owner",
         ":- ext out : ch(int).\n:- proc own(prom(int), +int).\nown(P, N) :- N = 1, P := N.\n\
          main :- new F : fut(int), new G : fut(int), spawn own(F!, 1), spawn own(G!, 2), (wait(F, X), out ! X | wait(G, Y), out ! Y).",
+    ),
+    (
+        "a send to an end that nobody can reach",
+        ":- ext out : ch(int).\nmain :- new C : ch(int, 1), new F : fut(rcv(int)), F! := C⁻, C⁺ ! 1, out ! 1.",
+    ),
+    (
+        "two senders, and an end that nobody can reach any more",
+        ":- ext out : ch(int).\n:- proc prod(+snd(int), +int).\nprod(C, N) :- C ! N, out ! N.\n\
+         main :- new C : ch(int, 1), new F : fut(rcv(int)), spawn prod(C⁺, 1), spawn prod(C⁺, 2), F! := C⁻, out ! 0.",
+    ),
+    // Of the next two one lost a trace in `ref explore` from 0.4.0 to 1.0.0-beta.25, whichever state was seen first.
+    (
+        "a race decides whether an end is held where nobody can reach it, or gone",
+        ":- ext out : ch(int).\n:- proc put(+ch(int), +int).\nput(D, N) :- D ! N.\n\
+         :- proc go(+int, +rcv(int), +rcv(int), prom(rcv(int))).\ngo(X, C, E, P) :- if X = 1 then P := C else P := E.\n\
+         main :- new C : ch(int, 1), new E : ch(int, 1), new F : fut(rcv(int)), new D : ch(int, 2), spawn put(D, 1), spawn put(D, 2), \
+         D ? X, D ? Y, go(X, C⁻, E⁻, F!), C⁺ ! 1, out ! 1.",
+    ),
+    (
+        "the same race, the other way round",
+        ":- ext out : ch(int).\n:- proc put(+ch(int), +int).\nput(D, N) :- D ! N.\n\
+         :- proc go(+int, +rcv(int), +rcv(int), prom(rcv(int))).\ngo(X, C, E, P) :- if X = 2 then P := C else P := E.\n\
+         main :- new C : ch(int, 1), new E : ch(int, 1), new F : fut(rcv(int)), new D : ch(int, 2), spawn put(D, 1), spawn put(D, 2), \
+         D ? X, D ? Y, go(X, C⁻, E⁻, F!), C⁺ ! 1, out ! 1.",
+    ),
+    (
+        "a race decides whether a stream ends or breaks off",
+        ":- ext out : ch(int).\n:- proc put(+ch(int), +int).\nput(D, N) :- D ! N.\n:- proc prod(+snd(int), +int).\nprod(C, N) :- if N = 1 then out ! 9 else 1 = 2, C ! 5.\n\
+         main :- new C : ch(int, 1), new D : ch(int, 2), spawn put(D, 1), spawn put(D, 2), D ? X, D ? Y, spawn prod(C⁺, X), C⁻ ? Z, out ! Z.",
+    ),
+    (
+        "a group fails for two reasons, and what its members sent is read",
+        ":- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc g(+snd(int), +rcv(int)).\ng(C, D) :- spawn bad(C), D ? X, out ! X.\n\
+         :- proc bad(+snd(int)).\nbad(C) :- C ! 5, 1 = 2.\n\
+         :- proc tell(+fut(std::outcome)).\ntell(W) :- wait(W, E), end ! E.\n\
+         main :- new W : fut(std::outcome), new C : ch(int, 1), new D : ch(int, 1), group W! g(C⁺, D⁻), spawn tell(W), on C⁻ ? Y then out ! Y else out ! 0.",
     ),
     (
         "searches beside one another",
@@ -433,18 +469,102 @@ pub fn together(count: usize, line: impl Fn(usize) -> Option<String> + Sync) {
     }
 }
 
+/// The random program number `n`.
+fn random(n: u64, corpus: &[&Source]) -> (String, Syntax) {
+    let mut rng = Rng::new(n);
+    match n % 6 {
+        k @ (0 | 1) => {
+            let e = if k == 0 { eligible(&mut rng) } else { eligible_v012(&mut rng) };
+            let form = ["tabled all", "@gpu all", "all"][(n / 6 % 3) as usize];
+            (e.program(&e.queries[rng.below(e.queries.len())], form), Syntax::Formal)
+        }
+        2 => (concurrent_program(&mut rng, 4), Syntax::Formal),
+        3 | 4 => (concurrent_v013(&mut rng, 4), Syntax::Formal),
+        _ => {
+            let mut rng = EditRng::new(n);
+            let at = rng.below(corpus.len() + 2 * OWN.len());
+            // Ours twice as often as others, since they have the rare rules.
+            match corpus.get(at) {
+                Some(s) => (edit(&s.text, &mut rng).0, syntax_of(s)),
+                None => (edit(OWN[(at - corpus.len()) % OWN.len()].1, &mut rng).0, Syntax::Kl1),
+            }
+        }
+    }
+}
+
+fn syntax_of(s: &Source) -> Syntax {
+    if s.kl1 { Syntax::Kl1 } else { Syntax::Formal }
+}
+
+/// The programs of the suite and of the skills that are accepted and stand in one file.
+fn sources(cases: &Path, skills: &Path) -> Vec<Source> {
+    let mut sources = conformance(cases);
+    // The programs for single sentences of the specification, in `coverage/programs`.
+    sources.extend(conformance(&cases.join("coverage")));
+    sources.extend(fenced(skills));
+    sources.retain(|s| !s.includes_files() && !s.is_rejection());
+    let all = sources.len();
+    sources.retain(|s| !LARGE.iter().any(|l| s.name.contains(l)));
+    eprintln!("note: {} programs with large relations are left out", all - sources.len());
+    sources
+}
+
+/// The line of a program with every trace that it may show, if all its runs halt without an input, within the bounds.
+fn all_traces(p: Program, id: &str, max_states: usize) -> Option<String> {
+    let form = lowered(p)?;
+    if form.len() > 60_000 {
+        return None;
+    }
+    let p = accepted(read::program(&form).ok()?).ok()?;
+    let machine = Machine::new(&p).ok()?.with_sub_steps(4);
+    let options = Exploration {
+        max_states,
+        max_transitions: 8 * max_states,
+        keep: 200,
+        validating: false,
+        // A search may grow for ever within few states. The bound of time never changes what is found, it only leaves a program out.
+        deadline: Some(Instant::now() + Duration::from_secs(if max_states > 2_000 { 15 } else { 1 })),
+        ..Exploration::default()
+    };
+    let runs = every_run(&machine, machine.initial(), &[], &options).ok()?;
+    if runs.incomplete.is_some() || runs.more || runs.endless.is_some() {
+        return None;
+    }
+    let traces: Option<Vec<String>> = runs
+        .traces
+        .iter()
+        .map(|t| {
+            let (Label::Halt(outcome), shown) = t.split_last()? else { return None };
+            let end = if matches!(outcome, Outcome::Completed) { "ok" } else { "dead" };
+            let shown: Vec<String> = shown.iter().filter_map(label).collect();
+            Some(format!(r#"{{"trace":[{}],"end":"{end}"}}"#, shown.join(",")))
+        })
+        .collect();
+    let (id, form, states) = (q(id), form.replace('\n', ""), runs.coverage.states);
+    Some(format!(r#"{{"id":{id},"program":{form},"states":{states},"traces":[{}]}}"#, traces?.join(",")))
+}
+
+/// `explored <conformance> <skills> <count> <seed>`: programs with every trace that they may show.
+pub fn explored(cases: &Path, skills: &Path, count: u64, seed: u64) {
+    let sources = sources(cases, skills);
+    let corpus: Vec<&Source> = sources.iter().collect();
+    together(OWN.len() + corpus.len() + count as usize, |i| {
+        if let Some((name, text)) = OWN.get(i) {
+            return all_traces(streamlog_syntax::load(text, Syntax::Kl1).ok()?, name, 6_000);
+        }
+        if let Some(s) = corpus.get(i - OWN.len()) {
+            return all_traces(streamlog_syntax::load(&s.text, syntax_of(s)).ok()?, &s.name, 6_000);
+        }
+        let n = seed.wrapping_add((i - OWN.len() - corpus.len()) as u64);
+        let (text, syntax) = random(n, &corpus);
+        all_traces(streamlog_syntax::load(&text, syntax).ok()?, &format!("random {n}"), 1_500)
+    });
+}
+
 /// `schedules <conformance> <skills> <count> <seed>`
 pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
-    let mut sources = conformance(cases);
-    sources.extend(fenced(skills));
-    let syntax = |s: &Source| if s.kl1 { Syntax::Kl1 } else { Syntax::Formal };
-    let large = |s: &Source| LARGE.iter().any(|l| s.name.contains(l));
-    let corpus: Vec<_> =
-        sources.iter().filter(|s| !s.includes_files() && !s.is_rejection() && !large(s)).collect();
-    eprintln!(
-        "note: {} programs with large relations are left out",
-        sources.iter().filter(|s| large(s)).count()
-    );
+    let sources = sources(cases, skills);
+    let corpus: Vec<&Source> = sources.iter().collect();
     // The programs of `examples/`, beside the suite.
     let mut files: Vec<_> = std::fs::read_dir(cases.join("../examples"))
         .into_iter()
@@ -469,32 +589,14 @@ pub fn set(cases: &Path, skills: &Path, count: u64, seed: u64) {
         if let Some(s) = corpus.get(i - OWN.len()) {
             return line(
                 &s.text,
-                syntax(s),
+                syntax_of(s),
                 &s.name,
                 Effort { reference: 40, parallel: 8, steps: 3_000 },
                 seed,
             );
         }
         let n = seed.wrapping_add((i - given) as u64);
-        let mut rng = Rng::new(n);
-        let (text, syntax) = match n % 6 {
-            k @ (0 | 1) => {
-                let e = if k == 0 { eligible(&mut rng) } else { eligible_v012(&mut rng) };
-                let form = ["tabled all", "@gpu all", "all"][(n / 6 % 3) as usize];
-                (e.program(&e.queries[rng.below(e.queries.len())], form), Syntax::Formal)
-            }
-            2 => (concurrent_program(&mut rng, 4), Syntax::Formal),
-            3 | 4 => (concurrent_v013(&mut rng, 4), Syntax::Formal),
-            _ => {
-                let mut rng = EditRng::new(n);
-                let at = rng.below(given + OWN.len());
-                // Ours twice as often as others, since they have the rare rules.
-                match corpus.get(at) {
-                    Some(s) => (edit(&s.text, &mut rng).0, syntax(s)),
-                    None => (edit(OWN[(at - corpus.len()) % OWN.len()].1, &mut rng).0, Syntax::Kl1),
-                }
-            }
-        };
+        let (text, syntax) = random(n, &corpus);
         line(&text, syntax, &format!("random {n}"), Effort { reference: 12, parallel: 4, steps: 600 }, n)
     });
 }

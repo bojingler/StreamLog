@@ -277,3 +277,39 @@ def source (j : Json) : Read Source := do
             { D, predVariants := clauseVariants D cls, procVariant := procVariants D, lt := Term.Prec rank,
               bulkExt := fun _ _ => False, interp := tableInterp rank, completions := tableRun rank,
               aggregate := aggOf rank } }
+
+/-! ### What a run shows -/
+
+def errorOf : List String → Except String Err
+  | ["fail"] => return .fail
+  | ["closed"] => return .closed
+  | ["dropped"] => return .dropped
+  | ["aborted"] => return .aborted
+  | "poisoned" :: rest => return .poisoned (← errorOf rest)
+  | other => throw s!"no error: {other}"
+
+def label (j : Json) : Read Label13 := do
+  let error : Read Err := do errorOf (← (← items j "error").toList.mapM (fun e => monadLift e.getStr?))
+  let at_ : Read (Nat × Term) := do return (← number ("n " ++ (← text j "channel")), ← term (← field j "value"))
+  match ← text j "label" with
+  | "out" => do let (c, v) ← at_; return .out c v
+  | "in" => do let (c, v) ← at_; return .inp c v
+  | "err" => return .err (← error)
+  | "caught" => return .caught (← error)
+  | other => throw s!"no label: {other}"
+
+def ending (j : Json) : Read End := do
+  match ← text j "end" with
+  | "ok" => return .ok
+  | "dead" => return .dead
+  | other => throw s!"no end: {other}"
+
+/-- A label for a message, with the numbers that the reader gave. -/
+def shown : Label13 → String
+  | .tau => "τ"
+  | .out c v => s!"{c}!{repr v}"
+  | .inp c v => s!"{c}?{repr v}"
+  | .err e => s!"err({repr e})"
+  | .caught e => s!"caught({repr e})"
+  | .ok => "✓"
+  | .dead => "δ"

@@ -615,7 +615,7 @@ None of this changes the language. In this order:
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
 7. **Something proven that runs.** Until `1.0.0-beta.26` no theorem reached a program that takes the steps of a run: the proofs were about the rules, and the Rust programs were held to the rules by tests, all of them in the end by
-   one reference machine that is itself only tested. This changes in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice. Four are done:
+   one reference machine that is itself only tested. This changes in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice. All five are done, the last one for small programs:
    - *The values.* **Done**: the order `≺`, unification, and the complete table of the built-ins of §1.8 are functions in Lean, with the proof that they are what the specification defines and that the table meets the conditions (B1) to (B4), which had been
      assumed of it as a whole. The Rust code agrees with them in every one of 216,000 random cases ([what runs](proofs/README.md#what-runs)). To come: the unification of the parallel runtime, which is code of its own.
    - *The search* (§3.4). **Done**: a function takes the next step of a traversal, and with a limit on its steps it follows a query to its end, negated calls and aggregates by traversals of the levels below. Its answers are proven to be those of the specification, in the same order
@@ -625,8 +625,9 @@ None of this changes the language. In this order:
      wait for input, which have no end yet to compare.
    - *Bulk answers* (§3.6). **Done**, and without the certificates that were planned for them: a function computes `ext(p)(V̄)` by rounds, level by level, and is proven to find the extension of the specification, no row too many and none missing (`extF_iff`). The bulk engine is held against it in the runs that the checker
      goes through. To come: the relations of millions of rows that the engine is made for, which Lean does not compute; there a certificate would help after all.
-   - *The whole machine.* For each state the list of *all* steps that are possible, with the proof that none is missing, up to the names of new channels and futures. The steps themselves, and settling, are there from the checker of runs. Then
-     every order of events of small programs can be held against the Rust reference machine, both ways.
+   - *The whole machine.* **Done for small programs without input.** Whoever explores a program hands over the states and where each step leads; a function computes them anew and accepts only if no step is missing. The traces that it then names are exactly those that the specification allows (`traces_exact`). The explorer of the Rust reference
+     machine finds the same ones ([what runs](proofs/README.md#what-runs)). To come, in this order: programs that read input; a command for users, which writes the atlas of a program of theirs; and programs that give a channel to a negated call
+     or an aggregate, for which the outcomes of other searches must be shown not to depend on names.
 
    Programs come in through the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven.
 

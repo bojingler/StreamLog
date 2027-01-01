@@ -16,6 +16,10 @@ structure Choice where
   task : Ident
   gone : Bool := false
   input : Option Term := none
+  /-- The identities of new tasks, the first one of a new group as well; they have to be free. Without them the next ones above all. -/
+  ids : Option (Nat × Nat) := none
+  /-- New names from this number on; they have to be free. -/
+  names : Option Nat := none
 
 /-- What is given for a whole run: the order of the constructors, the clauses, what is known of searches below, and the inputs
 that may come. -/
@@ -219,7 +223,7 @@ def localF (P : Program) (σ : Setting) (S : FState) (R : List Name) (ch : Choic
   if (bulkOf t).isSome then bulkStepF P σ S t else
   match t.st with
   | .run => runF P S R ch.task σ.okIn ch.input
-      (max σ.low <| above (S.Φ.map Prod.fst ++ S.M.map Prod.fst ++ S.occursF ++ S.T.flatMap (fun p => p.2.proc.bn) ++
+      (ch.names.getD <| max σ.low <| above (S.Φ.map Prod.fst ++ S.M.map Prod.fst ++ S.occursF ++ S.T.flatMap (fun p => p.2.proc.bn) ++
         S.M.flatMap (fun p => match p.2.ends with | some (cp, cm) => [cp, cm] | none => []))) t.proc
   | .srch Ξ A => searchF P S σ.rank σ.cls σ.neg σ.col t.proc Ξ A
   | s => wakeF S R t.proc s
@@ -231,13 +235,13 @@ def errorF (S : FState) (i : Ident) (t : Task) (e : Err) : Option (Label13 × FS
   | some g => (S.markGF g e).map (fun G' =>
       (.caught e, { S with Φ := S.poisonF t.proc e, M := S.markMF t.proc e, T := dropL S.T i, G := G' }))
 
-/-- The rule that the task takes, before settling. -/
-def ruleF (P : Program) (σ : Setting) (S : FState) (ch : Choice) : Option (Label13 × FState) :=
+/-- The rule that the task takes, before settling: with `j` and `k` for new tasks and `h` for a new group. -/
+def ruleAt (P : Program) (σ : Setting) (S : FState) (ch : Choice) (j k : Ident) (h : GName) : Option (Label13 × FState) :=
   match S.T.lookup ch.task, S.reachF with
   | some t, some R =>
     let i := ch.task
-    let j := above (S.T.map Prod.fst)
-    if S.doomedF i then
+    if (S.T.lookup j).isSome || (S.T.lookup k).isSome || decide (j = k) || (S.G.lookup h).isSome then none
+    else if S.doomedF i then
       match t.st with
       | .run | .srch _ _ =>
         some (.tau, { S with Φ := S.poisonF t.proc .aborted, M := S.markMF t.proc .aborted, T := dropL S.T i })
@@ -247,16 +251,15 @@ def ruleF (P : Program) (σ : Setting) (S : FState) (ch : Choice) : Option (Labe
       | ⟨.nil, .run⟩ => some (.tau, { S with T := dropL S.T i })
       | ⟨.par Q₁ Q₂, .run⟩ =>
         some (.tau, { S with
-          T := setL (setL (dropL S.T i) j ⟨Q₁, .run⟩) (j + 1) ⟨Q₂, .run⟩
+          T := setL (setL (dropL S.T i) j ⟨Q₁, .run⟩) k ⟨Q₂, .run⟩
           grp := match S.grp.lookup i with
-            | some g => setL (setL S.grp j g) (j + 1) g
-            | none => dropL (dropL S.grp j) (j + 1) })
+            | some g => setL (setL S.grp j g) k g
+            | none => dropL (dropL S.grp j) k })
       | ⟨.act (.spawn q es) Q, .run⟩ =>
         some (.tau, { S with
           T := setL (setL S.T i ⟨Q, .run⟩) j ⟨.act (.call q es) .nil, .run⟩
           grp := match S.grp.lookup i with | some g => setL S.grp j g | none => dropL S.grp j })
       | ⟨.act (.group (.fut φ) q es) Q, .run⟩ =>
-        let h := above (S.G.map Prod.fst)
         some (.tau, { S with
           T := setL (setL S.T i ⟨Q, .run⟩) j ⟨.act (.call q es) .nil, .run⟩
           G := setL S.G h ⟨S.grp.lookup i, φ, none⟩
@@ -266,6 +269,12 @@ def ruleF (P : Program) (σ : Setting) (S : FState) (ch : Choice) : Option (Labe
         | some (ℓ, Φ', M', t') => some (ℓ, { S with Φ := Φ', M := M', T := setL S.T i t' })
         | none => ((raisesF σ.rank S R t).or (bulkErrF P σ t)).bind (errorF S i t)
   | _, _ => none
+
+/-- The rule, with the identities that the choice gives, or the next ones above all. -/
+def ruleF (P : Program) (σ : Setting) (S : FState) (ch : Choice) : Option (Label13 × FState) :=
+  match ch.ids with
+  | some (j, k) => ruleAt P σ S ch j k j
+  | none => ruleAt P σ S ch (above (S.T.map Prod.fst)) (above (S.T.map Prod.fst) + 1) (above (S.G.map Prod.fst))
 
 /-- **One step**: the rule, and settling. -/
 def stepF (P : Program) (σ : Setting) (S : FState) (ch : Choice) : Option (Label13 × FState) :=
@@ -390,15 +399,18 @@ theorem raise_sound (hσ : σ.Ok P Δ) {R : List Name} (hR : S.reachF = some R) 
   obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
   exact errorF_sound ht hd (raisesF_sound hσ.lt hR he) h
 
-/-- **What `ruleF` computes is a rule of §3.3.** -/
-theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}
-    {S' : FState} (h : ruleF P σ S ch = some (ℓ, S')) : Rule13 P S.den ℓ ch.task S'.den := by
-  unfold ruleF at h
+/-- **What `ruleAt` computes is a rule of §3.3**, whatever identities it is given: it looks whether they are free. -/
+theorem ruleAt_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {j k : Ident}
+    {h₀ : GName} {ℓ : Label13} {S' : FState} (h : ruleAt P σ S ch j k h₀ = some (ℓ, S')) : Rule13 P S.den ℓ ch.task S'.den := by
+  unfold ruleAt at h
   split at h
   · rename_i t R ht hR
     dsimp only at h
-    have hj : S.T.lookup (above (S.T.map Prod.fst)) = none := lookup_above _ _ (Nat.le_refl _)
-    have hk : S.T.lookup (above (S.T.map Prod.fst) + 1) = none := lookup_above _ _ (Nat.le_succ _)
+    split at h
+    · cases h
+    rename_i hfree
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hfree
+    obtain ⟨⟨⟨hj, hk⟩, hjk⟩, hh⟩ := hfree
     split at h
     · -- a doomed task
       rename_i hd
@@ -442,16 +454,16 @@ theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = so
           rename_i Q₁ Q₂
           cases h
           have e₁ : FState.den { S with
-              T := setL (setL (dropL S.T ch.task) (above (S.T.map Prod.fst)) ⟨Q₁, .run⟩)
-                (above (S.T.map Prod.fst) + 1) ⟨Q₂, .run⟩
+              T := setL (setL (dropL S.T ch.task) j ⟨Q₁, .run⟩)
+                k ⟨Q₂, .run⟩
               grp := match S.grp.lookup ch.task with
-                | some g => setL (setL S.grp (above (S.T.map Prod.fst)) g) (above (S.T.map Prod.fst) + 1) g
-                | none => dropL (dropL S.grp (above (S.T.map Prod.fst))) (above (S.T.map Prod.fst) + 1) } =
+                | some g => setL (setL S.grp j g) k g
+                | none => dropL (dropL S.grp j) k } =
               { S.den with
-                T := setAt (setAt (setAt S.den.T ch.task none) (above (S.T.map Prod.fst)) (some ⟨Q₁, .run⟩))
-                  (above (S.T.map Prod.fst) + 1) (some ⟨Q₂, .run⟩)
-                grp := setAt (setAt S.den.grp (above (S.T.map Prod.fst)) (S.den.grp ch.task))
-                  (above (S.T.map Prod.fst) + 1) (S.den.grp ch.task) } := by
+                T := setAt (setAt (setAt S.den.T ch.task none) j (some ⟨Q₁, .run⟩))
+                  k (some ⟨Q₂, .run⟩)
+                grp := setAt (setAt S.den.grp j (S.den.grp ch.task))
+                  k (S.den.grp ch.task) } := by
             refine State13.eq_of rfl rfl ?_ rfl ?_
             · show (fun k => List.lookup k _) = _
               rw [lookup_setL, lookup_setL, lookup_dropL]
@@ -469,19 +481,19 @@ theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = so
                 rw [lookup_dropL, lookup_dropL, hg']
                 rfl
           rw [e₁]
-          exact .par ht hd' hj hk (Nat.ne_of_lt (Nat.lt_succ_self _))
+          exact .par ht hd' hj hk hjk
         · -- R-SPAWN
           rename_i q es Q
           cases h
           have e₁ : FState.den { S with
-              T := setL (setL S.T ch.task ⟨Q, .run⟩) (above (S.T.map Prod.fst)) ⟨.act (.call q es) .nil, .run⟩
+              T := setL (setL S.T ch.task ⟨Q, .run⟩) j ⟨.act (.call q es) .nil, .run⟩
               grp := match S.grp.lookup ch.task with
-                | some g => setL S.grp (above (S.T.map Prod.fst)) g
-                | none => dropL S.grp (above (S.T.map Prod.fst)) } =
+                | some g => setL S.grp j g
+                | none => dropL S.grp j } =
               { S.den with
-                T := setAt (setAt S.den.T ch.task (some ⟨Q, .run⟩)) (above (S.T.map Prod.fst))
+                T := setAt (setAt S.den.T ch.task (some ⟨Q, .run⟩)) j
                   (some ⟨.act (.call q es) .nil, .run⟩)
-                grp := setAt S.den.grp (above (S.T.map Prod.fst)) (S.den.grp ch.task) } := by
+                grp := setAt S.den.grp j (S.den.grp ch.task) } := by
             refine State13.eq_of rfl rfl ?_ rfl ?_
             · show (fun k => List.lookup k _) = _
               rw [lookup_setL, lookup_setL]
@@ -503,16 +515,15 @@ theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = so
         · -- R-GROUP
           rename_i φ q es Q
           cases h
-          have hh : S.G.lookup (above (S.G.map Prod.fst)) = none := lookup_above _ _ (Nat.le_refl _)
           have e₁ : FState.den { S with
-              T := setL (setL S.T ch.task ⟨Q, .run⟩) (above (S.T.map Prod.fst)) ⟨.act (.call q es) .nil, .run⟩
-              G := setL S.G (above (S.G.map Prod.fst)) ⟨S.grp.lookup ch.task, φ, none⟩
-              grp := setL S.grp (above (S.T.map Prod.fst)) (above (S.G.map Prod.fst)) } =
+              T := setL (setL S.T ch.task ⟨Q, .run⟩) j ⟨.act (.call q es) .nil, .run⟩
+              G := setL S.G h₀ ⟨S.grp.lookup ch.task, φ, none⟩
+              grp := setL S.grp j h₀ } =
               { S.den with
-                T := setAt (setAt S.den.T ch.task (some ⟨Q, .run⟩)) (above (S.T.map Prod.fst))
+                T := setAt (setAt S.den.T ch.task (some ⟨Q, .run⟩)) j
                   (some ⟨.act (.call q es) .nil, .run⟩)
-                G := setAt S.den.G (above (S.G.map Prod.fst)) (some ⟨S.den.grp ch.task, φ, none⟩)
-                grp := setAt S.den.grp (above (S.T.map Prod.fst)) (some (above (S.G.map Prod.fst))) } := by
+                G := setAt S.den.G h₀ (some ⟨S.den.grp ch.task, φ, none⟩)
+                grp := setAt S.den.grp j (some h₀) } := by
             refine State13.eq_of rfl rfl ?_ ?_ ?_
             · show (fun k => List.lookup k _) = _
               rw [lookup_setL, lookup_setL]
@@ -536,6 +547,11 @@ theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = so
             · exact errorF_sound ht hd' (raisesF_sound hσ.lt hR he) h
             · exact errorF_sound ht hd' (bulkErrF_sound hP hσ (hS _ _ ht) he) h
   · cases h
+
+theorem ruleF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}
+    {S' : FState} (h : ruleF P σ S ch = some (ℓ, S')) : Rule13 P S.den ℓ ch.task S'.den := by
+  unfold ruleF at h
+  split at h <;> exact ruleAt_sound hP hσ hS h
 
 /-- **What `stepF` computes is a step of §3.3.** -/
 theorem stepF_sound (hP : P.Ok) (hσ : σ.Ok P Δ) (hS : ∀ i t, S.den.T i = some t → TaskOk P Δ t) {ch : Choice} {ℓ : Label13}

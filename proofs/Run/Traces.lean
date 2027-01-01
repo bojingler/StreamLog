@@ -46,39 +46,11 @@ def choices (P : Program) (σ : Setting) (P₀ : Proc) (told : List Told) : Exce
         | _ => steps := 0
   return all
 
-def errorOf : List String → Except String Err
-  | ["fail"] => return .fail
-  | ["closed"] => return .closed
-  | ["dropped"] => return .dropped
-  | ["aborted"] => return .aborted
-  | "poisoned" :: rest => return .poisoned (← errorOf rest)
-  | other => throw s!"no error: {other}"
-
-def label (j : Json) : Read Label13 := do
-  let error : Read Err := do errorOf (← (← items j "error").toList.mapM (fun e => monadLift e.getStr?))
-  let at_ : Read (Nat × Term) := do return (← number ("n " ++ (← text j "channel")), ← term (← field j "value"))
-  match ← text j "label" with
-  | "out" => do let (c, v) ← at_; return .out c v
-  | "in" => do let (c, v) ← at_; return .inp c v
-  | "err" => return .err (← error)
-  | "caught" => return .caught (← error)
-  | other => throw s!"no label: {other}"
-
 def told (j : Json) : Read Told := do
   match (← monadLift j.getArr?).toList with
   | [i, r] => return (← monadLift i.getNat?, ← monadLift r.getStr?, none)
   | [i, r, v] => return (← monadLift i.getNat?, ← monadLift r.getStr?, some (← term v))
   | _ => throw "no step"
-
-/-- A label for a message, with the numbers that the reader gave. -/
-def shown : Label13 → String
-  | .tau => "τ"
-  | .out c v => s!"{c}!{repr v}"
-  | .inp c v => s!"{c}?{repr v}"
-  | .err e => s!"err({repr e})"
-  | .caught e => s!"caught({repr e})"
-  | .ok => "✓"
-  | .dead => "δ"
 
 structure Counts where
   programs : Nat := 0
@@ -107,9 +79,7 @@ def line (l : String) : Except String Counts := do
     for r in ← items j "runs" do
       let steps ← (← items r "steps").toList.mapM told
       let trace ← (← items r "trace").toList.mapM label
-      let over ← match ← text r "end" with
-        | "ok" => pure End.ok | "dead" => pure .dead
-        | other => throw s!"no end: {other}"
+      let over ← ending r
       -- Every name that was read has a number below this.
       let low := (← get).size
       let σ := standard src.program src.constructors src.rank src.clauses 5000 6 (okValue src.program.D src.constructors) src.level low

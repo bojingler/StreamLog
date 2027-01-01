@@ -16,6 +16,17 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.30`
+
+**Whether the reference machine shows exactly the traces that the specification allows, none too many and none missing, can now be decided for a small program; for all 8,381 that we tried it does.** Only proofs, tests and documents have changed; the programs are those of `1.0.0-beta.29`.
+
+#### Added
+
+- **All traces of a program, proven** (`traces_exact`, [what runs](proofs/README.md#what-runs)). The checker of runs says of one run that it is allowed. Now somebody explores a program, in every order of its steps, and hands over what was found; a function in Lean computes every state anew and accepts only if no step is missing. Then the traces that it names are *exactly* those
+  that the specification allows, of those without an input. It rests on a theorem of its own, `Twins'.step`: a task has only one step, up to the names of what it makes. Left out are programs that read input, and those in which a negated call or an aggregate gets a channel that the run has made.
+- **The explorer of the Rust reference machine held against it.** In 8,381 programs, 8,104 of them random, with 401,104 states, it finds exactly the 13,718 traces that the specification allows. Of fourteen planted faults eleven were noticed, and three change nothing that can be seen. Continuous integration repeats a part with every push.
+- Two definitions in Lean that allowed too much came out on the way to this theorem, and are corrected in `1.0.0-beta.29`. Both would have made it false.
+
 ## [1.0.0-beta.29] - 2027-01-01
 
 The twentieth published beta. **A checker of runs that is proven, two applications, and a correction of what our theorems said.** With the pushes `1.0.0-beta.26` to `1.0.0-beta.29`. Nothing changed in the language: the type checker and the front ends are those of `1.0.0-beta.25`, so no program changes its meaning and none is refused that was
