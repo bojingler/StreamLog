@@ -22,7 +22,7 @@ to the same commit, as a fast-forward, once they are green there; since `0.1.16`
 does not run them again, since the checks belong to the commit.
 
 ```
-cargo install streamlog --version 1.0.0-beta.32   # the command line from crates.io, without a clone
+cargo install streamlog --version 1.0.0-beta.34   # the command line from crates.io, without a clone
 cargo build --release             # target/release/streamlog
 cargo test                        # everything
 cargo test -p streamlog-check     # the type-checking cases N1–N70 and the fixtures
@@ -81,3 +81,16 @@ that outlive it, `streamlog-memory`, whose allocator counts the bytes in use for
 `--max-memory` and passes every call on to the system allocator (the allocator interface
 of Rust is an unsafe trait), and which asks the system for its memory and its processors and, under Linux, for large pages and to take freed memory back, and `streamlog-signal`, which hands the system a handler that
 notes SIGTERM and Ctrl-C, and on Windows ends calls that are blocked on a closed connection. Every other crate forbids it.
+
+### Memory and thread checkers
+
+They need a nightly Rust with the components `miri` and `rust-src`. Name your own target after `--target`, without which the sanitizers would apply to the build scripts, too.
+
+```
+RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --target aarch64-apple-darwin -p streamlog-memory -p streamlog-signal -p streamlog-devices
+RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --target aarch64-apple-darwin -p streamlog-pim -p streamlog-delta -p streamlog-devices
+MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p streamlog-memory --lib -- --skip a_machine_has_memory
+MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-ignore-leaks -Zmiri-many-seeds=0..8" cargo +nightly miri test -p streamlog-devices --lib -- pool
+```
+
+Without `-Zbuild-std` the second one takes the locks of the standard library for races. `-Zmiri-ignore-leaks` is there since the threads of the pool live as long as the process. What was found is under [memory and threads](../verification/README.md#memory-and-threads).

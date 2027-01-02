@@ -407,4 +407,5 @@ def main (args : List String) : IO UInt32 := do
         if !c.why.isEmpty then wrong := wrong + 1
   let all := programs + early
   IO.println s!"{programs} programs, {asking} of them with inputs, and {early} of these again with inputs at any time: {all} explorations with {states} states and {steps} steps; {all - large - undecided} decided, with exactly {traces} traces, {waiting} of them of runs that wait; {wrong} with a difference; {large} too large; {undecided} not decided; {unread} lines not read"
-  return if wrong = 0 ∧ unread = 0 ∧ all > large + undecided then 0 else 1
+  -- An exploration that was not decided is no comparison, so it does not pass either.
+  return if wrong = 0 ∧ unread = 0 ∧ large = 0 ∧ undecided = 0 ∧ all > 0 then 0 else 1

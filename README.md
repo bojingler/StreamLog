@@ -18,7 +18,7 @@ that are themselves checked. What went wrong on the way is published with the re
 (Apple silicon), Linux (x86-64 and ARM64) or Windows (x86-64); or build it with Rust 1.85 or later:
 
 ```
-cargo install streamlog --version 1.0.0-beta.32
+cargo install streamlog --version 1.0.0-beta.34
 ```
 
 ## A taste
@@ -40,10 +40,11 @@ in(X, G) :- belongs(X, H), in(H, G).
 :- pred may(-string, -string).
 may(X, Thing) :- in(X, G), grant(G, Thing).
 
-% A task: it takes a request from outside, asks the rules, answers, and goes on.
+% A task: it takes a request from outside, computes what X may use, answers, and goes on.
 :- proc serve(+pair(string, string)).
 serve(pair(X, Thing)) :-
-    if may(X, Thing)
+    Mine = tabled all(T : may(X, T)),
+    if member(Thing, Mine)
     then answer ! "yes", ask ? Q, serve(Q)
     else answer ! "no", ask ? Q, serve(Q).
 
@@ -54,6 +55,9 @@ main :- ask ? Q, serve(Q).
 % input: ask?pair("bob","database")
 % events: ask?pair("alice","database") answer!"yes" ask?pair("bob","database") answer!"no"
 ```
+
+`tabled all` computes what somebody may use as a relation, which also ends if groups contain each other. With `if may(X, Thing)` the rules would be searched one way after another, as in Prolog. In such groups a request that has to be refused
+would then never get its answer ([which form when](docs/language/search.md)).
 
 `streamlog run access.kl1` serves requests from standard input, one a line. `streamlog explain` says why an answer holds:
 
@@ -78,7 +82,7 @@ There is a second syntax, the notation of the specification; both read into the 
 The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, wrote the code, the proofs and the documents on the author's
 decisions, and some passages of the specification were taken from its proposals. **No person has reviewed the code**, and we know of no review by an outside expert. Nobody has to take our word, then. What stands in its place:
 
-- **The specification decides.** The model may not change it. Where the two disagree, the program is wrong, or there is an [erratum](spec/ERRATA.md): twelve so far, found by proofs, by programs, and by readers.
+- **The specification decides.** The model may not change it. Where the two disagree, the program is wrong, or there is an [erratum](spec/ERRATA.md): twelve so far, found by the proofs, while implementing and testing, and by AI agents that wrote parts of the implementation anew from the text. None was found by a person from outside yet.
 - **Proofs in Lean** of the specification's theorems. **They are about the language, not about the Rust code.** What connects the two is tests: required cases, and generated programs whose runs a simple reference machine follows step by step. Since `1.0.0-beta.27` a checker that is itself proven
   [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows. Of small programs it names *all* traces, for given inputs too, and in 6,607 different programs the reference machine showed exactly these. That a program is well-typed, as the theorems ask, a type checker decides that is proven as well.
 - **Checks of the checks.** Faults are planted to see whether the tests notice. Three agents who had only the specification wrote type checkers of their own, which agree with ours on [almost 26,000 programs](experiments/lowering/RESULTS.md); two without it did not.
@@ -179,7 +183,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.33`, a beta, and young (the last release is `1.0.0-beta.32`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.34`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
 **The language is settled**, in [specification](spec/foundation_specification.md) v0.13.16. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.
@@ -194,7 +198,7 @@ It runs on macOS on Apple silicon, and on Linux and Windows 11 on x86-64; [`docs
 | learn the language | [First steps](docs/guides/first-steps.md), or the guides for those who know [Prolog](docs/guides/from-prolog.md), [KL1 and GHC](docs/guides/from-kl1.md), [actors](docs/guides/from-actors.md) or [Datalog](docs/guides/from-datalog.md) |
 | see programs | [`examples/`](examples/README.md), each with the trace it is tested against |
 | run, test and query programs | [`docs/guides/running.md`](docs/guides/running.md), and for speed [choosing a form](docs/performance/choosing-a-form.md) |
-| use it with something else | [a program in Rust](docs/integrations/rust.md) (`streamlog-host = "=1.0.0-beta.32"`), [Claude Code](docs/integrations/claude-code.md), [rules written for Soufflé](docs/integrations/souffle.md) |
+| use it with something else | [a program in Rust](docs/integrations/rust.md) (`streamlog-host = "=1.0.0-beta.34"`), [Claude Code](docs/integrations/claude-code.md), [rules written for Soufflé](docs/integrations/souffle.md) |
 | look something up | [`docs/README.md`](docs/README.md), all pages by topic; the [syntax](docs/language/syntax.md) |
 | build it, or find your way in the source | [building](docs/implementation/building.md), [layout](docs/implementation/layout.md) |
 | judge it as a researcher would | the [white paper](docs/white-paper.md), [how it is checked](docs/verification/README.md), [what is proved](proofs/README.md), [whose ideas it rests on](docs/credits.md) |

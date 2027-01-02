@@ -276,7 +276,8 @@ mod tests {
     #[test]
     fn all_threads_come_when_there_is_a_part_for_each() {
         let pool = Arc::new(Pool::new(20));
-        for round in 0..200 {
+        // (Fewer rounds under Miri, which interprets every step.)
+        for round in 0..if cfg!(miri) { 4 } else { 200 } {
             let (come, all) = (Mutex::new(0), Condvar::new());
             let part = |_| {
                 let mut n = lock(&come);

@@ -16,57 +16,47 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.33`
+## [1.0.0-beta.34] - 2027-01-02
 
-**A model of another family has checked the reference machine for the first time, and every main theorem has an example now that meets all of its assumptions.** The programs are those of `1.0.0-beta.32`.
+The twenty-second published beta. **A model of another family has checked the reference machine for the first time, and the checks themselves have been checked.** With the push `1.0.0-beta.33`. The programs are those of `1.0.0-beta.32`, but for the number of the version: no program changes its meaning.
 
-#### Added
+### Added
 
 - **The first check by a model of another family** ([results](experiments/outside-check/LUNA6.md)). OpenAI's GPT-6-Luna wrote a reference machine from the text of the specification alone. It gives the same traces as ours for all 135 required cases and for 289 of 300 hidden programs, and no answer for the other 11, where it met limits of its own.
   Against 6,818 programs with proven traces, with these limits off, it differs in 22: 11 by a convention for runs without an end, 11 by an error of its own that the specification decides. **Nothing speaks against StreamLog.** It found a mistake in our package, five cases without their inputs, and the package has a harder set of programs now.
 - **Witnesses that the hypotheses of the main theorems can be met**, each time all of them together (`RegressionMet`), after one theorem had turned out to be empty: for Theorems 1, 2, 3(c), 4(b), 4(c) and 5 and Corollary 1.1, beside the one that the theorems on traces have. For a program in which a task waits for its own future the kernel computes the whole exploration, and so the proof that the specification allows it exactly one trace, `δ`.
-
-#### Changed
-
-- **The tool that explores every run of random programs keeps to a memory limit**, 32 GiB or what `LOWERING_MEMORY` names in MiB. Programs that need more are left out and counted. Without it, one run had taken 859 GiB of a machine that others used as well.
-
-#### Fixed
-
-- Three pages still said that 7,244 recorded runs are allowed by the theorem on the checker of runs. It covers the 5,132 that were checked again for `1.0.0-beta.32`.
-
-## [1.0.0-beta.32] - 2027-01-02
-
-The twenty-first published beta. **For a small program a function that is proven names every trace that the specification allows, and a type checker that is proven says for which programs the theorems hold.** With the pushes `1.0.0-beta.30` to `1.0.0-beta.32`. The specification is v0.13.16. The programs are those of `1.0.0-beta.29`, but for the version of the
-specification that they name: no program changes its meaning, and none is refused that was accepted. What is new are proofs, tests and documents.
-
-### Added
-
-- **All traces of a small program, proven** (`traces_exact`, [what runs](proofs/README.md#what-runs)). The checker of runs says of one run that it is allowed. Now somebody explores a program, in every order of its steps, and hands over what was found; a function in Lean computes every state anew and accepts only if no step is missing. Then the traces that it names are *exactly* those that the specification allows, none too many and none
-  missing. A program that reads input gets a list of values, which may come at any moment, or as `streamlog run` reads its input (`fed_exact`). It rests on a theorem of its own, `Twins'.step`: a task has only one step, up to the names of what it makes.
-- **The explorer of the Rust reference machine held against it.** In 6,607 different programs, 433 of which read input, it finds exactly the same traces. Of 23 planted faults 20 were noticed, and the other three change nothing that can be seen.
-- **A type checker that is proven right** (`Written.checked`). If it says yes, the program is well-formed and well-typed by the rules of the specification as they are written in Lean, stratified, and eligible where a bulk query asks for it. So the theorems on traces have no assumption on a program but this yes. It may say no to a program that is well-typed.
-- **The Rust checker held against it.** Of 19,932 different programs the Rust checker accepts 18,648, and every one of them is proven to be well-typed. Of 17 faults planted in the Rust checker all were noticed but one, which changes no verdict, once three programs had been added to the suite that only one rule refuses each.
-- **All runs of a small program of your own, held against what is proven** (`lowering whole`, [how](proofs/README.md#the-rust-programs-held-against-them)), in a clone of the repository.
-- **B47 is a required case**: the server of §3.10 with the ends of its channel, which ends by itself when its last client has ended. Both machines show `out!7 out!7 ✓`, over every order of steps.
-- **Checks for what the specification now says**: a test that puts each reserved word at each place for a name, in both syntaxes, one of the written form of strings and sets, and small programs for single sentences. The [table](conformance/coverage/README.md) has 1,193 units.
+- **The `unsafe` code under memory and thread checkers** ([results](docs/verification/README.md#memory-and-threads)): an address checker over the tests of three crates, those of the graphics cards included, a thread checker over the runtime, the bulk engine and the devices, and Miri over the allocator and the pool of threads. None found an error. `cuda`, code for Linux and Windows alone, and the WebAssembly exports have not been covered.
 
 ### Changed
 
-- **Specification v0.13.15 and v0.13.16** decide the places that [three checkers](experiments/lowering/RESULTS.md) and a [reference machine](experiments/outside-check/TRIAL.md), written from the text alone, had found open, each as this implementation had read it: the rows of a table take no ascriptions; a data type has at least one constructor or constant; the eight reserved words name
-  nothing, neither a constant nor a channel nor a data type; strings and sets have one written form, character by character; the rules say in their box that a doomed task takes none of them but R-WAKE and R-KILL; and it is free when an extension is computed, and how much of it. No rule of execution and no required trace has changed.
+- **The first example of the README also ends if groups contain each other.** It asked `if may(X, Thing)`, which searches one way after another, so a request that had to be refused would never have been answered in such groups, and the run would have grown up to its memory limit. Now it computes the relation with `tabled all`.
+- **Checks that could pass without having compared enough**, to which other AI models pointed that had read the repository. The comparison of the two type checkers passed without any program, and with accepted programs that could not be read; that of the explorers with programs that were not decided. In continuous integration both have a least number of programs now, as
+  have the other comparisons, and each run has random programs of its own, where successive runs had shared nearly all. The test that holds the units of the specification to its text compares every sign in order, and no longer how often each letter and digit occurs, which an exchanged operator would have passed.
+- **The comparison of single runs with the proven rules asks for every rule.** All 40 rules that a run names occurred before, but nothing would have shown that one no longer does (`Run/Traces.lean --every-rule`).
+- **The tool that explores every run of random programs keeps to a memory limit**, 32 GiB or what `LOWERING_MEMORY` names in MiB. Programs that need more are left out and counted. Without it, one run had taken 859 GiB of a machine that others used as well.
 
 ### Fixed
 
-- **The theorem on the checker of runs did not speak of most programs that it was used for**, in `1.0.0-beta.29`. It asks that the types at every call of the initial process are closed, and the program that reads a program into Lean had left them open. So for a program whose initial process calls something, "the specification allows this trace" was computed by proven functions and not covered
-  by the theorem as it stands. The types are handed over now, and `Written.checked` has to say yes before a run is counted. It accepted all of 5,132 runs, 2,464 of them of the parallel runtime.
-- On the way to this release the theorem on all traces had two assumptions that contradict each other for such programs, so it was true and said nothing about them, in the pushes `1.0.0-beta.30` and `1.0.0-beta.31`, which were not released. It was found by writing the function that decides the assumptions. The case is kept, with a program of which the kernel computes that it meets them all
-  ([errors that code and tests share](docs/verification/README.md#errors-that-code-and-tests-share)).
+- Three pages still said that 7,244 recorded runs are allowed by the theorem on the checker of runs. It covers the 5,132 that were checked again for `1.0.0-beta.32`.
+- The README says who found the twelve errata: the proofs, the work on the implementation and its tests, and AI agents that wrote parts of it anew from the text. "Readers" had been taken for people.
+- The documentation of `--allow-read`, `--allow-write` and `streamlog mcp` says that a link which another program puts in place between the check of a path and the opening of the file is not stopped.
 
 ### Verified
 
 - 1,012 tests on an Apple M4 Max, and the required cases, 388 on the runtime with `cores`, `rows`, `host`, `metal`, `opencl`, `ane` and `xpu`, and 378 on the reference machine.
-- The development in Lean builds with 288 modules and the three standard axioms.
-- What ran under Linux and Windows, and on NVIDIA cards, is in the [notes of the release](https://github.com/bojingler/StreamLog/releases/tag/v1.0.0-beta.32).
+- The development in Lean builds with 290 modules and the three standard axioms, and four further kernels have accepted it.
+- What ran under Linux and Windows is in the [notes of the release](https://github.com/bojingler/StreamLog/releases/tag/v1.0.0-beta.34).
+
+## [1.0.0-beta.32] - 2027-01-02
+
+The twenty-first published beta, with the pushes `1.0.0-beta.30` to `1.0.0-beta.32`. **For a small program a function that is proven names every trace that the specification allows, and a type checker that is proven says for which programs the theorems hold.** No program changes its meaning, and none that was accepted is refused.
+
+In short: somebody explores a small program in every order of its steps, and a function in Lean accepts the exploration only if nothing is missing in it; the explorer of the reference machine finds exactly the same traces in 6,607 programs. The proven type checker finds every one of 18,648 programs well-typed that the Rust checker accepts.
+The theorem on single runs had not covered most programs in `1.0.0-beta.29`; now the assumptions are decided for each program, and 5,132 runs were accepted under them. The specification is v0.13.16.
+
+It passed with 1,012 tests on macOS and 1,010 on Linux, 388 conformance cases on the runtime and every
+device, under Windows with CUDA, too, and 378 on the reference machine. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.32`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.32/CHANGELOG.md).
 
 ## [1.0.0-beta.29] - 2027-01-01
 

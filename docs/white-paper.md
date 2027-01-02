@@ -2,7 +2,7 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 2 January 2027 · version 1.0.0-beta.32, specification v0.13.16
+The StreamLog Authors · 2 January 2027 · version 1.0.0-beta.34, specification v0.13.16
 
 *The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
@@ -692,7 +692,7 @@ language by tests rather than proofs. Three things would change this assessment 
 
 ## Appendix: how to check the claims
 
-Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.32` or a build.
+Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.34` or a build.
 
 | Claim | Where, or how |
 | --- | --- |

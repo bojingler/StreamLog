@@ -37,6 +37,7 @@ flowchart TB
 | Lean to the Rust checker | A type checker in Lean that is proven right judges the same programs: **it finds every one of 18,648 different programs well-typed that Rust accepts** ([what runs](../../proofs/README.md#what-runs)) | A program that Rust refuses although the specification allows it: the proven checker may say no to such a one, too |
 | Reference machine to the bulk engine | The same cases on every device, and generated programs whose relations must be those of the definition. Each primitive of a GPU gives bit for bit what the reference device gives | The same, and devices that we don't have |
 | Specification to the checker | The cases of §2.6. And **three more checkers, each written from the specification alone** by an agent that had seen nothing of this one: they give the same verdict on almost 26,000 different generated programs ([experiment](../../experiments/lowering/RESULTS.md)) | That the four are not wrong together: all were written by models of one family, and the programs come from our generators |
+| Memory and threads in the Rust code | Most crates forbid `unsafe`, so Rust itself excludes errors of memory and data races there. The others run under checkers for both ([below](#memory-and-threads)) | The code of the drivers, and what the tests do not reach |
 | One version to the next | The [compatibility corpus](../../corpus/README.md): 588 programs with the traces that they may show | What none of them uses |
 
 A test that never fails proves little. So we put mistakes into the code on purpose, such as a lost wake-up, a wrong order or a dropped row, and see whether the tests find them. The
@@ -45,6 +46,18 @@ changelog says for each version how many there were and which were not found.
 The [white paper](../white-paper.md) has all this in more detail, with the errors that escaped (Section 6), and what the proofs assume (Section 4).
 
 Where a proof or a machine disagreed with the specification, the case is in [`spec/ERRATA.md`](../../spec/ERRATA.md): twelve so far, all corrected in the text by its author.
+
+## Memory and threads
+
+Four crates contain `unsafe` code, which Rust does not check: the calls of the graphics cards, the allocator that counts, the handler of signals, and the page for the browser ([why](../implementation/building.md)). Since 2 January 2027 three checkers have looked at it, on an Apple M4 Max with a nightly Rust:
+
+| Checker | What ran under it | Result |
+| --- | --- | --- |
+| AddressSanitizer: reads and writes outside of a block, or after its end | the tests of `streamlog-memory`, `streamlog-signal` and `streamlog-devices`, these with `metal`, `ane`, `opencl`, `cores` and `xpu` | nothing found |
+| ThreadSanitizer, with the standard library built for it: data races | the 55 test programs of `streamlog-core`, `-memory`, `-delta`, `-devices` and `-pim`, with fewer generated programs than usual in most; more than 400 tests passed. Left out were tests with very deep recursion, which this checker cannot follow. Four of the programs were stopped after four minutes, before all of their tests had ended | no race found, nor in the four until then |
+| Miri, which interprets each step by the rules of Rust's memory | the allocator, and the pool of threads of `cores`, this in eight orders of its threads | nothing found |
+
+A race planted in a small program was found, although its output was right. **Not covered**: `cuda`, the code for Linux and Windows alone, and the WebAssembly exports. Of a driver the checkers see only the calls into it. How to run them is in [building](../implementation/building.md#memory-and-thread-checkers).
 
 ## Errors that code and tests share
 

@@ -35,13 +35,9 @@ fn fingerprint(text: &str) -> String {
 
 const AGAIN: &str = "run `python3 -I conformance/coverage/units.py`, and judge the units anew whose fingerprints have changed";
 
-/// How often each letter and digit occurs in a text.
-fn letters(text: &str) -> BTreeMap<char, usize> {
-    let mut out = BTreeMap::new();
-    for c in text.chars().filter(|c| c.is_alphanumeric()) {
-        *out.entry(c).or_default() += 1;
-    }
-    out
+/// Every sign of a text but the blanks, in order.
+fn signs(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 #[test]
@@ -50,7 +46,7 @@ fn the_units_are_the_text_of_the_specification() {
     let spec = read("spec/foundation_specification.md");
     let lines: Vec<&str> = spec.lines().collect();
     let sections: BTreeSet<&str> = units.iter().map(|u| u[0].split(':').next().unwrap()).collect();
-    // Nothing of a section is left out: its units have the same letters and digits as it has.
+    // Nothing of a section is left out: its units have the same signs as it has, in the same order, operators and punctuation included.
     let (mut section, mut texts) = (String::new(), BTreeMap::<String, String>::new());
     for (i, line) in lines.iter().enumerate() {
         if let Some(heading) = line.strip_prefix('#').map(|l| l.trim_start_matches('#').trim()) {
@@ -69,7 +65,7 @@ fn the_units_are_the_text_of_the_specification() {
             .filter(|u| u[0].split(':').next() == Some(section))
             .map(|u| u[4].replace('⏎', " "))
             .collect();
-        assert!(letters(&texts[section]) == letters(&of_units), "§{section} has changed: {AGAIN}");
+        assert!(signs(&texts[section]) == signs(&of_units), "§{section} has changed: {AGAIN}");
     }
     for u in &units {
         assert_eq!(fingerprint(&u[4]), u[1], "unit {}: {AGAIN}", u[0]);

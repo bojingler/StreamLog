@@ -98,6 +98,15 @@ def line (l : String) : Except String Counts := do
     return c
   return (← run #[]).1
 
+/-- The rules of §3.3 to §3.6 as a run names them. The steps of a search (R-SEARCH, R-ALL-ANS) are counted with the rule that ends it, R-ERROR under the
+rule that raised the error, and R-HALT is the end of the run. -/
+def everyRule : List String :=
+  ["R-ALL-DONE", "R-ALL-FAIL", "R-BIND", "R-END", "R-EXISTS", "R-GPU-ALL", "R-GPU-FAIL", "R-GROUP", "R-IF-NO", "R-IF-YES", "R-IN", "R-KILL", "R-NEWC",
+   "R-NEWF", "R-ON-EMPTY", "R-ON-END", "R-ON-ERR", "R-ON-IN", "R-ON-RECV", "R-ONCE-NO", "R-ONCE-YES", "R-OUT", "R-PAR", "R-PROC", "R-QUERY", "R-RECV",
+   "R-RECV-EMPTY", "R-RECV-END", "R-SEND", "R-SEND-BLK", "R-SEND-GONE", "R-SPAWN", "R-TAB-ALL", "R-TAB-FAIL", "R-UNIFY", "R-UNIFY-FAIL", "R-WAIT-ERR",
+   "R-WAIT-READY", "R-WAIT-SUSP", "R-WAKE"]
+
+/-- With `--every-rule` the runs have to use every rule of the specification, or the comparison says nothing about those left out. -/
 def main (args : List String) : IO UInt32 := do
   let mut c : Counts := {}
   let mut unread := 0
@@ -110,4 +119,6 @@ def main (args : List String) : IO UInt32 := do
   let rules := (c.rules.map Prod.fst).mergeSort (· ≤ ·)
   IO.println s!"{c.programs} programs: {c.accepted} runs accepted, {c.parallel} of them by the parallel runtime, with {c.steps} steps; {c.wrong.length} refused; {c.bulk} of the accepted with a bulk query; {unread} lines not read"
   IO.println s!"rules: {", ".intercalate (rules.map (fun r => s!"{r} {(c.rules.lookup r).getD 0}"))}"
-  return if c.wrong.isEmpty ∧ unread = 0 ∧ c.accepted > 0 then 0 else 1
+  let unused := if args.contains "--every-rule" then everyRule.filter (fun r => !rules.contains r) else []
+  if !unused.isEmpty then IO.println s!"no run uses {", ".intercalate unused}"
+  return if c.wrong.isEmpty ∧ unread = 0 ∧ c.accepted > 0 ∧ unused.isEmpty then 0 else 1

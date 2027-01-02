@@ -346,11 +346,13 @@ mod tests {
     fn the_bytes_in_use_are_counted_and_the_limit_is_kept() {
         // Many small blocks, with what the allocator takes for each; when they grow or go, that goes along.
         let before = in_use();
-        let mut cells: Vec<Vec<u8>> = (0..1 << 20).map(|_| Vec::with_capacity(48)).collect();
-        let of_cells = (1 << 20) * (size_of::<Vec<u8>>() + taken(48));
+        // (Fewer under Miri, which interprets every one of them.)
+        let count = if cfg!(miri) { 1 << 12 } else { 1 << 20 };
+        let mut cells: Vec<Vec<u8>> = (0..count).map(|_| Vec::with_capacity(48)).collect();
+        let of_cells = count * (size_of::<Vec<u8>>() + taken(48));
         assert!(in_use().abs_diff(before + of_cells) < 1 << 20, "{before} then {}", in_use());
         cells.iter_mut().for_each(|cell| cell.reserve_exact(100));
-        let of_cells = (1 << 20) * (size_of::<Vec<u8>>() + taken(100));
+        let of_cells = count * (size_of::<Vec<u8>>() + taken(100));
         assert!(in_use().abs_diff(before + of_cells) < 1 << 20, "{before} then {}", in_use());
         cells.iter_mut().for_each(Vec::shrink_to_fit);
         drop(cells);

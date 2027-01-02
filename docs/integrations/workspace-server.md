@@ -116,6 +116,8 @@ it is testing; neither keeps anything to go on from.
 The directory and every path are resolved, symbolic links included, before the server
 reads or writes: a file outside the directory is refused, and so is an include line or a table (`from "…"`) that
 leads outside it, whichever tool loads the program. The server runs no shell and opens no network connection.
+The path is resolved first and the file opened after that. Another program that may write in the directory, and
+puts a link in the place of a file or a folder just between the two, is not stopped by this.
 (Until `1.0.0-beta.11` tables were not held to this, nor what the programs of the tool `test` include.)
 
 Every call appends one entry to `.streamlog/transcript.log` (the time in UTC, the tool, the

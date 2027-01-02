@@ -602,6 +602,9 @@ None of this changes the language. In this order:
    - *By another model.* A package for somebody from outside, of another family of models or a person ([`experiments/outside-check`](experiments/outside-check)): a checker and a machine from the text alone,
      tests for its sentences, and the definitions in Lean held against it, with errors planted in them to see how much a reader notices. **The machine has been done once**, on 2 January 2027 by OpenAI's GPT-6-Luna ([results](experiments/outside-check/LUNA6.md)): no difference speaks against
      StreamLog, and two weaknesses of the package came out. The checker, the tests and the comparison with Lean are still to be done by somebody else.
+   - *Against the checks themselves.* So far whoever plants the faults has also written the tests. Another model plants them: faults that contradict the specification and that all our checks let pass. Each one that it finds is a gap. Faults are planted in the
+     definitions in Lean, too, where each has to break a proof or a comparison. And it names sentences that can be read in two ways, each with a program for which the readings differ; the author decides.
+   - *Rules before results.* The rules of an experiment are published before its first run, so that others can see the order. In the first three it can only be read from our own clock.
 6. **Readers who do not know the program.** The specification was lowered a second, third and fourth time: three agents wrote type checkers from its text
    alone, and agreed with ours on almost 26,000 different programs, while two controls without the text did not ([results](experiments/lowering/RESULTS.md),
    *Decided*, item 52). It is the best means that we have found against errors that code and tests share, and it found an erratum besides. What follows from it:

@@ -26,9 +26,9 @@ with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
 with `Lean.collectAxioms` (13458 constants, among them 6864 theorems and 5370
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
-`Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
-`lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
-accepted it, 66,182 declarations with those of Lean's library. It took seven and a half minutes on 48 threads, and needs `bubblewrap`. `StreamLog/Open.lean` is not imported by the root; it holds no
+`Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-02 a fresh copy of the
+repository, with the proofs of `1.0.0-beta.34`, was checked once more with `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
+accepted it, some 69,576 declarations with those of Lean's library. It took four and a half minutes with 12 threads on a Mac, there without the sandbox, which needs Linux and `bubblewrap`. `StreamLog/Open.lean` is not imported by the root; it holds no
 statement at present (see "Open").
 
 ## What runs
@@ -93,7 +93,7 @@ that `streamlog run --record` writes, with the search of `streamlog replay`; wha
 
 ```sh
 cargo run --release -p lowering -- schedules conformance .claude/skills 3000 1 > schedules.jsonl
-cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../schedules.jsonl
+cd proofs && lake build Reader && lake env lean --run Run/Traces.lean ../schedules.jsonl --every-rule
 ```
 
 On 2027-01-02, since when `Written.checked` has to say yes to the program first, it accepted all of 5,132 runs of 2,049 programs, 2,464 of them of the parallel runtime. On the day before, without that, it accepted **every one of 7,244 runs, 3,456 of them of the parallel runtime** on one to four threads, with 125,223 steps: runs of 2,898 programs, among them the cases of the specification, six programs of `examples/` and 2,610 random ones. 1,700 of the runs ask bulk queries, which the parallel runtime gives to its bulk

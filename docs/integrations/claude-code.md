@@ -13,7 +13,7 @@ StreamLog programs, in `.claude/skills/`:
 The plugin also declares the workspace server, `streamlog mcp` (*docs/language/syntax.md*, *The
 workspace server*), with the project as its directory: its tools appear in Claude Code as
 `mcp__plugin_streamlog_streamlog__check` and so on, and `/mcp` lists it. It needs
-`streamlog` on the `PATH` (`cargo install streamlog --version 1.0.0-beta.32`); without it, `/mcp`
+`streamlog` on the `PATH` (`cargo install streamlog --version 1.0.0-beta.34`); without it, `/mcp`
 shows the server as failed and the skills go on working through the command line. Its writes
 (`define`, `remove`) bypass Claude Code's own edit permissions and change tracking, so keep
 the project under version control. Watch what it does with `tail -f

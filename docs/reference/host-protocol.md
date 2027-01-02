@@ -126,7 +126,9 @@ main :- host::start(K), host::random(K, 6, X), out ! X.
   relative to the run's working directory. It is allowed if it lies inside a granted
   directory both as written, with `.` and `..` taken out, and with symbolic links
   followed, so neither `..` nor a link leads out. A write through a link that leads
-  nowhere is refused too, since it would create the file wherever the link points. A path
+  nowhere is refused too, since it would create the file wherever the link points. The path is checked
+  first and the file opened after that: a link that another program puts in place between the two is
+  followed, so grant no directory in which somebody writes whom you do not trust. A path
   outside is refused before it is looked up, so the reply does not tell whether it
   exists. The grant of a path that does not exist, but for a new file to write, is a usage error
   (status 64).
