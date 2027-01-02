@@ -145,6 +145,7 @@ These works are nearest to other parts of it. In which of the three groups each 
   [Program Analysis and Specialization for the C Programming Language](https://www.cmi.ac.in/~madhavan/courses/program-analysis-2014/papers/andersen-thesis94.pdf) (PhD thesis, DIKU, 1994), with fields.
 - **The applications** were held against OpenFGA's [sample stores](https://github.com/openfga/sample-stores) (Apache-2.0), and against the recorded runs of E. Debenedetti and others,
   [AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents](https://arxiv.org/abs/2406.13352) (NeurIPS 2024; [MIT](https://github.com/ethz-spylab/agentdojo)). Neither is part of this repository.
+- **A second reference machine** (`experiments/outside-check/luna6`), against which ours is held, was written from the specification by OpenAI's [Codex](https://github.com/openai/codex) with the model GPT-6-Luna.
 - **The proofs** are written in [Lean 4](https://lean-lang.org/), and the interleavings of threads are explored by [loom](https://github.com/tokio-rs/loom).
 
 ## How this page is checked

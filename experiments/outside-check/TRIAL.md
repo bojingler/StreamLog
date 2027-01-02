@@ -1,12 +1,13 @@
 # A trial of Part 2: a second reference machine
 
 1 January 2027. Before the package was given away, a fresh agent did its second part: it got the folder `model/` and nothing else, and wrote a reference machine from the text of the specification. It is of the **same family of models** as the writer of StreamLog (Claude Opus 5.6), so this is a trial
-and a first reading, and no substitute for a check from outside.
+and a first reading, and no substitute for a check from outside. A first one of that kind [came a day later](LUNA6.md).
 
 | | Exactly the same traces as our reference machine |
 | --- | ---: |
 | required cases of §5.1 to §5.3 | 135 of 135 |
 | hidden programs, edited at random, each rule of execution used | 300 of 300 |
+| programs whose traces are [proven](../../proofs/README.md#what-runs) to be all that the specification allows, added on 2 January | 6,818 of 6,818 |
 
 *All traces* of each program were compared, over every order in which its tasks can take their steps. The largest program has some 1,300 states. The machine, [`trial/machine.py`](trial/machine.py), has 2,000 lines of Python, and its writer's [notes](trial/NOTES.md) and [report](trial/REPORT.md) lie beside it.
 

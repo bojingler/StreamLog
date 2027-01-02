@@ -22,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0-beta.32"
+version = "1.0.0-beta.33"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
@@ -35,17 +35,17 @@ readme = "crates/INSIDE.md"
 # for exactly this version of the rest. What only the tests of a crate use is named in that crate, by its path alone:
 # a crate is published without it.
 [workspace.dependencies]
-streamlog-core = { path = "crates/streamlog-core", version = "=1.0.0-beta.32" }
-streamlog-memory = { path = "crates/streamlog-memory", version = "=1.0.0-beta.32" }
-streamlog-signal = { path = "crates/streamlog-signal", version = "=1.0.0-beta.32" }
-streamlog-syntax = { path = "crates/streamlog-syntax", version = "=1.0.0-beta.32" }
-streamlog-check = { path = "crates/streamlog-check", version = "=1.0.0-beta.32" }
-streamlog-harness = { path = "crates/streamlog-harness", version = "=1.0.0-beta.32" }
-streamlog-psi = { path = "crates/streamlog-psi", version = "=1.0.0-beta.32" }
-streamlog-pim = { path = "crates/streamlog-pim", version = "=1.0.0-beta.32" }
-streamlog-delta = { path = "crates/streamlog-delta", version = "=1.0.0-beta.32" }
-streamlog-devices = { path = "crates/streamlog-devices", version = "=1.0.0-beta.32" }
-streamlog-host = { path = "crates/streamlog-host", version = "=1.0.0-beta.32" }
+streamlog-core = { path = "crates/streamlog-core", version = "=1.0.0-beta.33" }
+streamlog-memory = { path = "crates/streamlog-memory", version = "=1.0.0-beta.33" }
+streamlog-signal = { path = "crates/streamlog-signal", version = "=1.0.0-beta.33" }
+streamlog-syntax = { path = "crates/streamlog-syntax", version = "=1.0.0-beta.33" }
+streamlog-check = { path = "crates/streamlog-check", version = "=1.0.0-beta.33" }
+streamlog-harness = { path = "crates/streamlog-harness", version = "=1.0.0-beta.33" }
+streamlog-psi = { path = "crates/streamlog-psi", version = "=1.0.0-beta.33" }
+streamlog-pim = { path = "crates/streamlog-pim", version = "=1.0.0-beta.33" }
+streamlog-delta = { path = "crates/streamlog-delta", version = "=1.0.0-beta.33" }
+streamlog-devices = { path = "crates/streamlog-devices", version = "=1.0.0-beta.33" }
+streamlog-host = { path = "crates/streamlog-host", version = "=1.0.0-beta.33" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

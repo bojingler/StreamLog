@@ -21,10 +21,10 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-02, specification v0.13.16): `lake build` succeeds (288 jobs)
+State of the build (2027-01-02, specification v0.13.16): `lake build` succeeds (290 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
-with `Lean.collectAxioms` (13358 constants, among them 6804 theorems and 5330
+with `Lean.collectAxioms` (13458 constants, among them 6864 theorems and 5370
 definitions, auxiliary ones included; counted by the module that defines them) finds only `propext`,
 `Classical.choice` and `Quot.sound`, no `sorryAx`, and no declared axiom. On 2027-01-01, before the modules of *What runs* were added, a fresh copy of the repository was checked once more under Linux with
 `lake check --paranoid`, which exports the development and has it judged by further kernels beside Lean's own: `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Each
@@ -255,6 +255,7 @@ reads them ([`Run/Reader.lean`](Run/Reader.lean)) are not proven; a fault there 
 | `TypeCheck` | a function for each judgment of §2: terms (`hasTyB`), queries (`queryB`), pure goals (`goalB`), processes (`procB`), with write capabilities as a list; each is sound (`hasTyB_sound`, `queryB_sound`, `goalB_sound`, `procB_sound`). Types that stand nowhere are suggested by the terms (`inferT`), which is not proven and need not be |
 | `Checked` | a program as lists (`Written`), and `Written.checked`: the declarations, clauses, levels, eligibility (`Flat36`, decided by `flatB`) and the initial process; **`Written.standing` and `Written.start_ok`**, and with them the theorems on traces without an assumption on the program (`Written.trace_checked`, `Written.traces_exact`, `Written.fed_exact`) |
 | `RegressionChecked` | the assumptions of the theorems on traces can be met by a program whose initial process calls something: for one with a polymorphic procedure, a search and a negated call the kernel computes that `Written.checked` says yes (`checked_yes`, `all_together`), and no for the same one with a text in place of a number; what was wrong before `1.0.0-beta.32` (`never_both`) |
+| `RegressionMet` | the hypotheses of the other main theorems can be met, each time all together: a well-typed state with a task that calls something and its step (Theorems 1 and 2), a realized query (Theorem 5), and a fair and maximal execution in which a task waits for its own future for ever (Theorem 3(c), `waits_for_ever`); for the same program an exploration that `tracesF` accepts, computed by the kernel, so that the specification allows it one trace without an input, `δ` (`only_deadlock`); a call with an output that returns (Corollary 1.1, `call_returns`); a query by `tabled all` whose depth-first search ends (Theorem 4(b), `bulk_same`), and one whose search has no end (Theorem 4(c), `bulk_endless`) |
 | `Mates13` | **a task has only one step up to names**: in two states that are the same up to names, the steps of corresponding tasks have the same label and lead to states that are the same up to names (`Twins'.step`), for all rules but inputs, where both steps raise an error or neither does, and no search looks at names (`Task.Blind`, which `OutcomeNames` proves) |
 | `Alike13` | whether two states are the same up to given maps, decided (`FState.alike_sound`); type instances are compared on the parameters that have types of their own at some call, and are the same on all others, which the steps keep (`step13_instOn`) |
 | `Asleep13` | a task that sleeps has no step, a suspended one without a step sleeps, and that does not depend on names (`AsleepAt.no_step`, `suspended_asleep`, `Iso.asleep`); only a send can both go on and fail (`Twins'.only_send`), and the function finds both ways (`Twins'.send_computed`, `Twins'.gone_computed`) |

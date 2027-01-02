@@ -600,7 +600,8 @@ None of this changes the language. In this order:
    - *Enforced.* Each unit has a fingerprint: when its text changes, its entry is open again. A rule or a refusal that nothing reaches any more fails the build.
    - *The gaps are closed*, by cases of our own, and by proposals to the author where a case should be required.
    - *By another model.* A package for somebody from outside, of another family of models or a person ([`experiments/outside-check`](experiments/outside-check)): a checker and a machine from the text alone,
-     tests for its sentences, and the definitions in Lean held against it, with errors planted in them to see how much a reader notices.
+     tests for its sentences, and the definitions in Lean held against it, with errors planted in them to see how much a reader notices. **The machine has been done once**, on 2 January 2027 by OpenAI's GPT-6-Luna ([results](experiments/outside-check/LUNA6.md)): no difference speaks against
+     StreamLog, and two weaknesses of the package came out. The checker, the tests and the comparison with Lean are still to be done by somebody else.
 6. **Readers who do not know the program.** The specification was lowered a second, third and fourth time: three agents wrote type checkers from its text
    alone, and agreed with ours on almost 26,000 different programs, while two controls without the text did not ([results](experiments/lowering/RESULTS.md),
    *Decided*, item 52). It is the best means that we have found against errors that code and tests share, and it found an erratum besides. What follows from it:
@@ -608,7 +609,7 @@ None of this changes the language. In this order:
      ([trial](experiments/outside-check/TRIAL.md)). There a shared misreading would weigh most: the runtime, the devices and the corpus are all held to this one machine. Still to do: larger programs, and the second machine as a standing judge beside ours.
    - *The same for a part of the bulk layer*, §3.6: an evaluator of eligible predicates from the text alone, on numbers and sets of every size, since the longest-lived fault of a
      release was there.
-   - *By others.* A model of another family, and best of all people. Nothing that one family of models writes can show what it takes for granted.
+   - *By others.* A model of another family (begun, item 5), and best of all people. Nothing that one family of models writes can show what it takes for granted.
    - *Always with a control* that does not get the text. Without one, agreement says little.
    - *The three checkers stay*, as further judges of generated programs before a release that changes the checker or the specification.
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
@@ -621,7 +622,7 @@ None of this changes the language. In this order:
    - *The search* (§3.4). **Done**: a function takes the next step of a traversal, and with a limit on its steps it follows a query to its end, negated calls and aggregates by traversals of the levels below. Its answers are proven to be those of the specification, in the same order
      (`search_correct`), and it says so if the steps were not enough. The Rust reference machine gives the same answers in 5,630 searches of programs that are read into Lean from the neutral form. To come: the searches of the parallel runtime, held against it directly.
    - *A checker of runs.* **Done.** The parallel runtime can record a run, `streamlog replay` finds the steps between what was recorded, and a checker in Lean computes each of them anew. **If it accepts a trace, the specification allows it** (`trace_checked`), for every well-typed program,
-     whoever found the steps. It accepted every one of 7,244 runs, 3,456 of them of the parallel runtime, and noticed all planted faults that can be seen ([what runs](proofs/README.md#what-runs)). To come: larger programs, for which the literal reference machine is too slow; and a command for users that needs less than a clone of the repository. Runs that
+     whoever found the steps. It accepted every one of 5,132 runs of programs that are proven to be well-typed, 2,464 of them of the parallel runtime, and noticed all planted faults that can be seen ([what runs](proofs/README.md#what-runs)). To come: larger programs, for which the literal reference machine is too slow; and a command for users that needs less than a clone of the repository. Runs that
      wait for input are checked, too, since `1.0.0-beta.31`.
    - *Bulk answers* (§3.6). **Done**, and without the certificates that were planned for them: a function computes `ext(p)(V̄)` by rounds, level by level, and is proven to find the extension of the specification, no row too many and none missing (`extF_iff`). The bulk engine is held against it in the runs that the checker
      goes through. To come: the relations of millions of rows that the engine is made for, which Lean does not compute; there a certificate would help after all.

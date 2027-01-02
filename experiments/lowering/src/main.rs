@@ -446,7 +446,25 @@ fn judge(dir: &Path) {
     }
 }
 
+/// The bytes in use are counted, so that the limit holds.
+#[global_allocator]
+static MEMORY: streamlog_memory::Counting = streamlog_memory::Counting;
+
+/// An exploration keeps every state, and one small program can have very large ones: without a limit 3,000 random programs took
+/// 859 GiB of a machine that others used as well. The explorers stop at seven eighths of it, and the program counts as left out.
+/// `LOWERING_MEMORY` names another limit, in MiB.
+fn limit_memory() {
+    const DEFAULT: usize = 32 << 10;
+    let installed = streamlog_memory::installed().map_or(8 << 10, |bytes| (bytes / 5 * 4) >> 20);
+    let named =
+        std::env::var("LOWERING_MEMORY").ok().map(|n| n.parse().expect("LOWERING_MEMORY is a number of MiB"));
+    let most: usize = named.unwrap_or(DEFAULT.min(installed));
+    streamlog_memory::set_limit(Some(most << 20));
+    streamlog_memory::exit_at_limit(5, format!("lowering: the memory limit of {most} MiB is reached"));
+}
+
 fn main() {
+    limit_memory();
     let args: Vec<String> = std::env::args().collect();
     if args[1] == "judge" {
         return judge(Path::new(&args[2]));

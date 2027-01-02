@@ -45,7 +45,7 @@ These rules were written before anybody had used the package.
 
 - **A difference is not yet a fault.** It may be ours, the model's, or the specification's, where it is open. The text decides, and somebody has to read it. The disputed cases are listed with both sides' reasons.
 - **Part 1**: the same verdict on 99 % or more supports that the text determines the verdicts; 95 to 99 % supports it in part; less speaks against it, or the model's checker is unfinished.
-- **Part 2**: the same, for the programs with exactly the same traces. Look first at those where *the model has more traces*: we might forbid something that the text allows, or never try it. And then where it has fewer.
+- **Part 2**: the same, for the programs with exactly the same traces. The evaluation has three sets: the required cases, 300 hidden programs, and since 2 January 2027 further ones whose traces are proven, with names inside of messages and values, and the cases S1 to S5 with their inputs, which are missing in `model/`. Look first at those where *the model has more traces*: we might forbid something that the text allows, or never try it. And then where it has fewer.
 - **Part 3**: every test that comes out otherwise is either a fault of ours, a wrong expectation, or an open place in the text. All three are worth knowing.
 - **Part 4**: if fewer than 8 of the 13 planted errors are found, its silence about the rest says little.
 - **Agreement is no proof.** Models of different families learn from much the same texts, and make some of the same mistakes.

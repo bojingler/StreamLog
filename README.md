@@ -96,7 +96,7 @@ flowchart TB
     psi -- "tests compare the answers" --> delta["Bulk engine, GPUs (Rust)"]
 ```
 
-An outside eye is what this needs most. There is a [package](experiments/outside-check/owner/README.md) for a person, or for an AI model of another family, who wants to check StreamLog from the text of its specification alone.
+An outside eye is what this needs most. There is a [package](experiments/outside-check/owner/README.md) for a person, or for an AI model of another family, who wants to check StreamLog from the text of its specification alone. One such model, OpenAI's GPT-6-Luna, has written a second reference machine with it: [what came out](experiments/outside-check/LUNA6.md). No difference spoke against StreamLog. No person has done it yet.
 
 Little in the language is new by itself: [whose work it rests on](docs/credits.md).
 
@@ -179,7 +179,7 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.32`, a beta, and young: the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.33`, a beta, and young (the last release is `1.0.0-beta.32`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
 **The language is settled**, in [specification](spec/foundation_specification.md) v0.13.16. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.

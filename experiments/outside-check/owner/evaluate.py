@@ -106,7 +106,10 @@ def part2(work, tag):
         return None
 
     lines, disputed = [], []
-    for what, folder, key in (("Required cases", os.path.join(work, "part2", "cases"), "cases.tsv"), ("Hidden programs", os.path.join(KEY, "part2", "hidden"), "hidden.tsv")):
+    for what, folder, key in (("Required cases", os.path.join(work, "part2", "cases"), "cases.tsv"), ("Hidden programs", os.path.join(KEY, "part2", "hidden"), "hidden.tsv"),
+                              ("Further programs, whose traces are proven", os.path.join(KEY, "part2", "further"), "further.tsv")):
+        if not os.path.isdir(folder):
+            continue
         names = files_of(folder)
         ours = {r[0]: {tuple(x) for x in json.loads(r[2])} for r in rows(os.path.join(KEY, "part2", key))}
         with concurrent.futures.ThreadPoolExecutor(4) as pool:

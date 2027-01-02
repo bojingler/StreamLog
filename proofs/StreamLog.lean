@@ -140,3 +140,4 @@ import StreamLog.Explore13
 import StreamLog.TypeCheck
 import StreamLog.Checked
 import StreamLog.RegressionChecked
+import StreamLog.RegressionMet

@@ -16,6 +16,24 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.33`
+
+**A model of another family has checked the reference machine for the first time, and every main theorem has an example now that meets all of its assumptions.** The programs are those of `1.0.0-beta.32`.
+
+#### Added
+
+- **The first check by a model of another family** ([results](experiments/outside-check/LUNA6.md)). OpenAI's GPT-6-Luna wrote a reference machine from the text of the specification alone. It gives the same traces as ours for all 135 required cases and for 289 of 300 hidden programs, and no answer for the other 11, where it met limits of its own.
+  Against 6,818 programs with proven traces, with these limits off, it differs in 22: 11 by a convention for runs without an end, 11 by an error of its own that the specification decides. **Nothing speaks against StreamLog.** It found a mistake in our package, five cases without their inputs, and the package has a harder set of programs now.
+- **Witnesses that the hypotheses of the main theorems can be met**, each time all of them together (`RegressionMet`), after one theorem had turned out to be empty: for Theorems 1, 2, 3(c), 4(b), 4(c) and 5 and Corollary 1.1, beside the one that the theorems on traces have. For a program in which a task waits for its own future the kernel computes the whole exploration, and so the proof that the specification allows it exactly one trace, `δ`.
+
+#### Changed
+
+- **The tool that explores every run of random programs keeps to a memory limit**, 32 GiB or what `LOWERING_MEMORY` names in MiB. Programs that need more are left out and counted. Without it, one run had taken 859 GiB of a machine that others used as well.
+
+#### Fixed
+
+- Three pages still said that 7,244 recorded runs are allowed by the theorem on the checker of runs. It covers the 5,132 that were checked again for `1.0.0-beta.32`.
+
 ## [1.0.0-beta.32] - 2027-01-02
 
 The twenty-first published beta. **For a small program a function that is proven names every trace that the specification allows, and a type checker that is proven says for which programs the theorems hold.** With the pushes `1.0.0-beta.30` to `1.0.0-beta.32`. The specification is v0.13.16. The programs are those of `1.0.0-beta.29`, but for the version of the

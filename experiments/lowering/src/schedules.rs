@@ -663,6 +663,7 @@ fn all_traces(p: Program, text: &str, id: &str, max_states: usize) -> Result<(St
         let chatty = runs.endless.as_ref().is_some_and(|e| e.cycle.iter().any(shows));
         match &runs.incomplete {
             Some(why) if why.contains("its time") => Err("it takes too long"),
+            Some(why) if why.contains("memory") => Err("it needs too much memory"),
             Some(_) => Err("it has too many states"),
             None if chatty || runs.more => Err("it shows something again and again, or has too many traces"),
             None => Ok(runs),
