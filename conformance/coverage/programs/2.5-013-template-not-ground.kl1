@@ -1,0 +1,7 @@
+% unit: 2.5:013
+% expect: reject
+% reason: is not ground within each answer
+% `X` is bound only after the answers have been collected; no other rule is broken.
+:- ext out : ch(set(int)).
+:- table edge(-int, -int) = {(1, 2), (1, 3), (2, 3)}.
+main :- exists X : int, exists S : set(int), S = all(X : edge(1, _)), X = 1, out ! S.

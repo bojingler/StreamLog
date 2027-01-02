@@ -130,9 +130,13 @@ import StreamLog.Iso13
 import StreamLog.RenProc
 import StreamLog.Change13
 import StreamLog.SearchNames
+import StreamLog.OutcomeNames
 import StreamLog.Mates13
 import StreamLog.Alike13
 import StreamLog.Asleep13
 import StreamLog.Listens13
 import StreamLog.Inputs13
 import StreamLog.Explore13
+import StreamLog.TypeCheck
+import StreamLog.Checked
+import StreamLog.RegressionChecked

@@ -1024,8 +1024,8 @@ theorem Twins.unify (H : Twins P Δ Δ' S S' Pis Pis' d) {i : Ident} {t₁ u₁ 
 
 /-! ### Searches -/
 
-/-- If the task searches, a negated call or an aggregate that comes next gets no names but those of `Ext` (`Goal.Tame`). -/
-def Task.Tame (D : Decls) (t : Task) : Prop := ∀ Ξ A, t.st = .srch Ξ A → Ξ.Tame D
+/-- If the task searches, its next goal does not look at names (`Goal.Blind`); `OutcomeNames` proves it of every task. -/
+def Task.Blind (P : Program) (ν : Ren) (t : Task) : Prop := ∀ Ξ A, t.st = .srch Ξ A → ∀ b, Ξ.head? = some b → b.2.Blind P ν
 
 theorem Branch.rename_eq {π ν : Ren} (b : Branch) : b.rename π ν = (b.rename Ren.id ν).ren π := by
   have hs : Term.ren π ν = Term.ren π Ren.id ∘ Term.ren Ren.id ν := funext fun t => (Term.ren_ren Ren.id ν π Ren.id t).symm
@@ -1155,7 +1155,7 @@ theorem Stack.Same.empty {ν : Ren} {Ξ' : Stack} (h : Stack.Same ν [] Ξ') : �
 /-- (R-SEARCH) and the rules with which a search ends. -/
 theorem Twins.search (H : Twins P Δ Δ' S S' Pis Pis' d) {cls : Sym → List (List Var × Goal)} (hF : P.Fixed cls) {i j : Ident} {W : Proc}
     {Ξ : Stack} {A : List Term} {t' t₁ t₂ : Task} {ℓ ℓ' : Label13} {Φ₁ Φ₂ : FStore} {M₁ M₂ : Name → Option MBox}
-    (hi : S.T i = some ⟨W, .srch Ξ A⟩) (hi' : S'.T j = some t') (ht : Task.Same d.ν ⟨W, .srch Ξ A⟩ t') (hq : Ξ.Tame P.D) (h₁ : LStep13 P S o ⟨W, .srch Ξ A⟩ ℓ Φ₁ M₁ t₁) (h₂ : LStep13 P S' o' t' ℓ' Φ₂ M₂ t₂) :
+    (hi : S.T i = some ⟨W, .srch Ξ A⟩) (hi' : S'.T j = some t') (ht : Task.Same d.ν ⟨W, .srch Ξ A⟩ t') (hq : ∀ b, Ξ.head? = some b → b.2.Blind P d.ν) (h₁ : LStep13 P S o ⟨W, .srch Ξ A⟩ ℓ Φ₁ M₁ t₁) (h₂ : LStep13 P S' o' t' ℓ' Φ₂ M₂ t₂) :
     AgreeStep P d S ℓ ℓ' Φ₁ M₁ t₁ Φ₂ M₂ t₂ := by
   have F := H.left.searchFacts H.ok hi
   have fixed : ∀ n, P.D.ext n ≠ none → d.ν.f n = n := H.iso.ext
@@ -1192,7 +1192,7 @@ theorem Twins.search (H : Twins P Δ Δ' S S' Pis Pis' d) {cls : Sym → List (L
     rcases c' with ⟨Ξ₂, hstep', rfl⟩ | ⟨_, _, _, r, R', _, _, e, _⟩ | ⟨_, _, _, _, r, R', _, _, e, _⟩ | ⟨_, _, _, _, _, e, _⟩ |
       ⟨_, _, _, _, _, r, R', _, _, e, _⟩ | ⟨_, _, _, _, _, _, _, _, e, _⟩
     · obtain ⟨τs, hwm⟩ := F.moded
-      have hstep := hstep.renN H.ok fixed (fun b hb => hwm b (List.mem_of_head? hb)) hq
+      have hstep := hstep.renN H.ok (fun b hb => hwm b (List.mem_of_head? hb)) hq
       obtain ⟨hv', _⟩ := lemma6_a hF.preds H.ok.builtins hF.interp hΞ.variant (fun b hb => F'.apart b hb) hstep hstep'
       exact H.still ⟨ρ, β, fun n hn => hβ n (.inl hn), hp, hv'.same, hA⟩
     · exact (hΞ' r R' e).elim
@@ -1453,7 +1453,7 @@ theorem Twins.query (H : Twins P Δ Δ' S S' Pis Pis' d) {W : Proc} {p : PredSym
 /-- **The steps of one task correspond**, whatever rule it is; inputs are left out. -/
 theorem Twins'.local (H : Twins' P Δ Δ' S S' Pis Pis' d) {cls : Sym → List (List Var × Goal)} (hF : P.Fixed cls) {i j : Ident}
     {t t' t₁ t₂ : Task} {ℓ ℓ' : Label13} {Φ₁ Φ₂ : FStore} {M₁ M₂ : Name → Option MBox} (hi : S.T i = some t) (hi' : S'.T j = some t')
-    (ht : t.Same d.ν t') (hq : t.Tame P.D) (h₁ : LStep13 P S o t ℓ Φ₁ M₁ t₁)
+    (ht : t.Same d.ν t') (hq : t.Blind P d.ν) (h₁ : LStep13 P S o t ℓ Φ₁ M₁ t₁)
     (h₂ : LStep13 P S' o' t' ℓ' Φ₂ M₂ t₂) (hin : ∀ c v, ℓ ≠ .inp c v) (hin' : ∀ c v, ℓ' ≠ .inp c v) :
     AgreeStep P d S ℓ ℓ' Φ₁ M₁ t₁ Φ₂ M₂ t₂ := by
   have h := h₁
@@ -1815,7 +1815,7 @@ theorem LStep13.form {S : State13} {t t₁ : Task} {ℓ : Label13} {Φ : FStore}
 /-- **What one rule does to a state it does to the other**: with the same label, the states after it are the same up to renaming. Left out are
 inputs; and it has to be said of both whether they are errors (R-SEND and R-SEND-GONE may both be possible). -/
 theorem Twins'.rule (H : Twins' P Δ Δ' S S' Pis Pis' d) {cls : Sym → List (List Var × Goal)} (hF : P.Fixed cls) {i : Ident}
-    {ℓ ℓ' : Label13} {U U' : State13} (hq : ∀ i t, S.T i = some t → t.Tame P.D)
+    {ℓ ℓ' : Label13} {U U' : State13} (hq : ∀ i t, S.T i = some t → t.Blind P d.ν)
     (h₁ : Rule13 P S ℓ i U) (h₂ : Rule13 P S' ℓ' (d.π.f i) U') (hk : ℓ.isErr = ℓ'.isErr) (hin : ∀ c v, ℓ ≠ .inp c v)
     (hin' : ∀ c v, ℓ' ≠ .inp c v) : ℓ' = ℓ ∧ ∃ d' : Maps, Iso P.D d' U U' := by
   have some_ne : ∀ {α : Type} {o : Option α} {a : α}, o = some a → o ≠ none := fun h => by rw [h]; exact Option.some_ne_none _
@@ -2151,7 +2151,7 @@ end Ends
 have the same label, and lead to states that are the same up to renaming. -/
 theorem Twins'.step {P : Program} {Δ Δ' : NCtx} {S S' : State13} {Pis Pis' : Ident → PCtx} {d : Maps} (H : Twins' P Δ Δ' S S' Pis Pis' d)
     {cls : Sym → List (List Var × Goal)} (hF : P.Fixed cls) {i : Ident} {ℓ ℓ' : Label13} {U U' : State13}
-    (hq : ∀ i t, S.T i = some t → t.Tame P.D) (h₁ : TStep13 P S ℓ i U)
+    (hq : ∀ i t, S.T i = some t → t.Blind P d.ν) (h₁ : TStep13 P S ℓ i U)
     (h₂ : TStep13 P S' ℓ' (d.π.f i) U') (hk : ℓ.isErr = ℓ'.isErr) (hin : ∀ c v, ℓ ≠ .inp c v) (hin' : ∀ c v, ℓ' ≠ .inp c v) :
     ℓ' = ℓ ∧ ∃ d' : Maps, Iso P.D d' U U' := by
   obtain ⟨V, hr, rfl⟩ := h₁

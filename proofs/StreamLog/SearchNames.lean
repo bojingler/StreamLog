@@ -3,8 +3,8 @@ StreamLog v0.13.14, §3.4: **a search does not look at the names that it carries
 
 A predicate may get a channel or a future as an argument, and hand it on. The step of a search whose names are renamed is the renamed step
 (`SStep.renN`). Two kinds of goals look deeper: the outcome of a negated call, and that of the atom of an aggregate, are those of another
-traversal. There the names have to be those of the environment (`Goal.Tame`), which are not renamed. The inputs of built-ins have no names at
-all, since their types are name-free (§1.8).
+traversal. So it has to be known of these that they do not look at names either (`Goal.Blind`); `OutcomeNames` proves it, level by level. The
+inputs of built-ins have no names at all, since their types are name-free (§1.8).
 -/
 import StreamLog.Change13
 import StreamLog.RenProc
@@ -57,13 +57,34 @@ theorem Subst.zip_renN : ∀ (ys : List Var) (ū : List Term) (x : Var),
       simp only [Subst.app, Subst.upd, e, ite_false] at this ⊢
       exact this
 
-/-- What looks deeper than at its own terms gets no names but those of the environment. -/
-def Goal.Tame (D : Decls) : Goal → Prop
-  | .neg _ ū _ | .agg _ _ _ _ ū _ => ∀ n, n ∈ Term.namesL ū → D.ext n ≠ none
+/-- The outcome of an aggregate's atom with other names. -/
+def AggOutcome.ren (ν : Ren) : AggOutcome → AggOutcome
+  | .exhausted S => .exhausted (S.map (List.map (Term.ren Ren.id ν)))
+  | .infinite => .infinite
+
+/-- The outcomes of the searches for `q` do not look at names. -/
+def Program.Blind (P : Program) (ν : Ren) (q : PredSym) : Prop := ∀ (Δ : NCtx) (vs : List Term), RootOk P Δ q vs →
+  P.negates q (vs.map (Term.ren Ren.id ν)) = P.negates q vs ∧ ∀ k, P.collects q (vs.map (Term.ren Ren.id ν)) k = (P.collects q vs k).ren ν
+
+/-- The goal looks at no names where it looks deeper than at its own terms. -/
+def Goal.Blind (P : Program) (ν : Ren) : Goal → Prop
+  | .neg q ū _ => Term.varsL ū = [] → P.negates q (ū.map (Term.ren Ren.id ν)) = P.negates q ū
+  | .agg k _ zs p ū _ => (∀ x, x ∈ Term.varsL ū → x ∈ zs.map Prod.fst) →
+      P.collects p ((canonAtom (zs.map Prod.fst) ū).map (Term.ren Ren.id ν)) zs.length = (P.collects p (canonAtom (zs.map Prod.fst) ū) zs.length).ren ν ∧
+      ∀ S, P.collects p (canonAtom (zs.map Prod.fst) ū) zs.length = .exhausted S →
+        P.aggregate k (S.map (List.map (Term.ren Ren.id ν))) = P.aggregate k S
   | _ => True
 
-/-- So it is for the next goal of a search. -/
-def Stack.Tame (D : Decls) (Ξ : Stack) : Prop := ∀ b, Ξ.head? = some b → b.2.Tame D
+theorem canonAtom_renN (xs : List Var) (ū : List Term) :
+    canonAtom xs (ū.map (Term.ren Ren.id ν)) = (canonAtom xs ū).map (Term.ren Ren.id ν) := by
+  unfold canonAtom
+  refine Term.substL_renN (fun x => ?_) ū
+  have := Subst.zip_renN (ν := ν) xs (tuplePositions xs) x
+  have e : (tuplePositions xs).map (Term.ren Ren.id ν) = tuplePositions xs := by
+    unfold tuplePositions
+    rw [List.map_map]
+    exact List.map_congr_left (fun _ _ => rfl)
+  rw [e] at this; exact this
 
 end Names
 
@@ -99,8 +120,8 @@ theorem Term.map_renN_fixed {ts : List Term} (h : ∀ n, n ∈ Term.namesL ts �
   rw [Term.map_ren_names_congr (ν' := Ren.id) h, show Term.ren Ren.id Ren.id = id from funext Term.ren_id, List.map_id]
 
 /-- **A step of a search with other names is the step with these names** (§3.4). -/
-theorem SStep.renN (hP : P.Ok) (hext : ∀ n, P.D.ext n ≠ none → ν.f n = n) {Ξ Ξ' : Stack} (h : SStep P Ξ Ξ') {τs : List Ty}
-    (hwm : ∀ b, Ξ.head? = some b → WM P.D Δ b.1 τs b.2) (ht : Ξ.Tame P.D) :
+theorem SStep.renN (hP : P.Ok) {Ξ Ξ' : Stack} (h : SStep P Ξ Ξ') {τs : List Ty}
+    (hwm : ∀ b, Ξ.head? = some b → WM P.D Δ b.1 τs b.2) (ht : ∀ b, Ξ.head? = some b → b.2.Blind P ν) :
     SStep P (Ξ.map (Branch.rename Ren.id ν)) (Ξ'.map (Branch.rename Ren.id ν)) := by
   cases h with
   | @unify r t₁ t₂ G Ξ η hη =>
@@ -153,35 +174,32 @@ theorem SStep.renN (hP : P.Ok) (hext : ∀ n, P.D.ext n ≠ none → ν.f n = n)
     rw [e, ← List.map_append] at this
     exact this
   | @notYes r q ū G Ξ h₁ h₂ =>
-    have e : ū.map (Term.ren Ren.id ν) = ū := Term.map_renN_fixed (fun n hn => hext n (ht _ rfl n hn))
-    show SStep P ((_, Goal.neg q (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _) _
-    rw [e]; exact .notYes h₁ h₂
+    exact .notYes (by rw [Term.varsL_renN]; exact h₁) ((ht _ rfl h₁).trans h₂)
   | @notNo r q ū G Ξ h₁ h₂ =>
-    have e : ū.map (Term.ren Ren.id ν) = ū := Term.map_renN_fixed (fun n hn => hext n (ht _ rfl n hn))
-    show SStep P ((_, Goal.neg q (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _) ((_, G.ren Ren.id ν) :: _)
-    rw [e]; exact .notNo h₁ h₂
+    exact .notNo (by rw [Term.varsL_renN]; exact h₁) ((ht _ rfl h₁).trans h₂)
   | @notDiv r q ū G Ξ h₁ h₂ =>
-    have e : ū.map (Term.ren Ren.id ν) = ū := Term.map_renN_fixed (fun n hn => hext n (ht _ rfl n hn))
-    show SStep P ((_, Goal.neg q (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _) ((_, Goal.neg q (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _)
-    rw [e]; exact .notDiv h₁ h₂
+    exact .notDiv (by rw [Term.varsL_renN]; exact h₁) ((ht _ rfl h₁).trans h₂)
   | @aggVal r k d zs p ū G Ξ A v h₁ h₂ h₃ h₄ =>
-    have e : ū.map (Term.ren Ren.id ν) = ū := Term.map_renN_fixed (fun n hn => hext n (ht _ rfl n hn))
+    obtain ⟨b₁, b₂⟩ := ht _ rfl h₁
     have ev : v.ren Ren.id ν = v := by
       have hn := WM.agg_names hP (hwm _ rfl) h₁ h₂ h₃
       have := Term.map_renN_fixed (ν := ν) (ts := [v]) (fun n h => by simp [Term.namesL, hn] at h)
       simpa using this
     show SStep P ((_, Goal.agg k (d.ren Ren.id ν) (zs.map fun z => (Ren.id.f z.1, z.2)) p (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _)
       ((_, Goal.unify (d.ren Ren.id ν) (v.ren Ren.id ν) (G.ren Ren.id ν)) :: _)
-    rw [e, Goal.zs_id, ev]; exact .aggVal h₁ h₂ h₃ h₄
+    rw [Goal.zs_id, ev]
+    exact .aggVal (by rw [Term.varsL_renN]; exact h₁) (by rw [canonAtom_renN, b₁, h₂]; rfl) ((b₂ _ h₂).trans h₃) h₄
   | @aggNone r k d zs p ū G Ξ A h₁ h₂ h₃ =>
-    have e : ū.map (Term.ren Ren.id ν) = ū := Term.map_renN_fixed (fun n hn => hext n (ht _ rfl n hn))
+    obtain ⟨b₁, b₂⟩ := ht _ rfl h₁
     show SStep P ((_, Goal.agg k (d.ren Ren.id ν) (zs.map fun z => (Ren.id.f z.1, z.2)) p (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _) _
-    rw [e, Goal.zs_id]; exact .aggNone h₁ h₂ h₃
+    rw [Goal.zs_id]
+    exact .aggNone (by rw [Term.varsL_renN]; exact h₁) (by rw [canonAtom_renN, b₁, h₂]; rfl) ((b₂ _ h₂).trans h₃)
   | @aggDiv r k d zs p ū G Ξ h₁ h₂ =>
-    have e : ū.map (Term.ren Ren.id ν) = ū := Term.map_renN_fixed (fun n hn => hext n (ht _ rfl n hn))
+    obtain ⟨b₁, _⟩ := ht _ rfl h₁
     show SStep P ((_, Goal.agg k (d.ren Ren.id ν) (zs.map fun z => (Ren.id.f z.1, z.2)) p (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _)
       ((_, Goal.agg k (d.ren Ren.id ν) (zs.map fun z => (Ren.id.f z.1, z.2)) p (ū.map (Term.ren Ren.id ν)) (G.ren Ren.id ν)) :: _)
-    rw [e, Goal.zs_id]; exact .aggDiv h₁ h₂
+    rw [Goal.zs_id]
+    exact .aggDiv (by rw [Term.varsL_renN]; exact h₁) (by rw [canonAtom_renN, b₁, h₂]; rfl)
 
 end Step
 

@@ -7,6 +7,8 @@
 //!        lowering searches <conformance directory> <skills directory> <number of random programs> <seed>: queries of programs with their answers, for the search that is proven in Lean
 //!        lowering schedules <conformance directory> <skills directory> <number of random programs> <seed>: runs with their steps, for the checker of traces that is proven in Lean
 //!        lowering explored <conformance directory> <skills directory> <number of random programs> <seed>: programs with every trace that they may show, for the explorer that is proven in Lean
+//!        lowering whole <program> [<most states>]: one program with every trace that it may show, for the same explorer
+//!        lowering checked <conformance directory> <skills directory> <number of random programs> <seed>: programs with the verdict of our checker, for the one that is proven in Lean
 //!        lowering record <program> <record>: a run of the parallel runtime that `streamlog run --record` wrote down, for the same checker
 //!        lowering traces <directory>: every trace of each case of it; lowering probe <directory>: whether programs of somebody else do what their writer expects
 
@@ -19,6 +21,7 @@ mod searches;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
+use streamlog_check::{CallInstance, Checker, Delta, Gamma, Obligations};
 use streamlog_core::*;
 use streamlog_gen::edits::{EditRng, edit, over_random_types};
 use streamlog_gen::sources::{conformance, fenced};
@@ -283,6 +286,58 @@ fn core(p: &Program) -> String {
     )
 }
 
+/// The type instance at each call of a polymorphic predicate or procedure, which our checker has found: for each clause and for the initial process, in the order in
+/// which the calls stand. The neutral form does not say it, since nobody has to believe it: whoever reads it can check it.
+fn instances(p: &Program) -> String {
+    let p = p.as_written();
+    let checker = Checker::new(p);
+    let written = |calls: Result<Vec<CallInstance>, String>| {
+        list(calls.unwrap_or_default(), |c| {
+            list(c.sigma, |((a, free), t)| {
+                format!(r#"{{"name":{},"name_free":{free},"type":{}}}"#, q(a.as_str()), ty(&t))
+            })
+        })
+    };
+    let ground = |m: Mode| m == Mode::In;
+    let preds = list(&p.clauses, |(n, clauses)| {
+        // A program that is refused may have clauses without a declaration; then there is nothing to say.
+        let sig = p.preds.get(n).map_or(&[][..], |s| &s.params);
+        let of = list(clauses, |c| {
+            let head = || c.params.iter().zip(sig);
+            let gamma: Gamma = head().map(|(x, (m, t))| (x.clone(), (t.clone(), ground(*m)))).collect();
+            let open: Obligations =
+                head().filter(|(_, (m, _))| !ground(*m)).map(|(x, _)| x.clone()).collect();
+            written(checker.unit_goal(&open, &gamma, &Delta::new(), &c.body))
+        });
+        format!(r#"{{"name":{},"clauses":{of}}}"#, q(n.as_str()))
+    });
+    let procs = list(&p.proc_clauses, |(n, clauses)| {
+        let of = list(clauses, |c| {
+            let (mut gamma, mut open, mut promises) = (Gamma::new(), Obligations::new(), BTreeMap::new());
+            for (x, param) in c.params.iter().zip(p.procs.get(n).map_or(&[][..], |s| &s.params)) {
+                match param {
+                    ParamTy::Val(m, t) => {
+                        gamma.insert(x.clone(), (t.clone(), ground(*m)));
+                        if !ground(*m) {
+                            open.insert(x.clone());
+                        }
+                    }
+                    ParamTy::Prom(t) => {
+                        promises.insert(x.clone(), t.clone());
+                    }
+                }
+            }
+            written(checker.unit_proc(&open, &gamma, &p.delta0(), &promises, &c.body).map(|(_, calls)| calls))
+        });
+        format!(r#"{{"name":{},"clauses":{of}}}"#, q(n.as_str()))
+    });
+    let main = checker.unit_proc(&Obligations::new(), &Gamma::new(), &p.delta0(), &BTreeMap::new(), &p.main);
+    format!(
+        r#"{{"predicates":{preds},"procedures":{procs},"main":{}}}"#,
+        written(main.map(|(_, calls)| calls))
+    )
+}
+
 /// The program of a text in the neutral form, if the checker accepts it: whatever notation it uses.
 fn lowered(mut p: Program) -> Option<String> {
     streamlog_check::elaborate(&mut p).ok()?;
@@ -300,6 +355,65 @@ fn judged(text: &str, syntax: Syntax) -> Option<(String, Option<String>)> {
     let form = program(&p)?;
     let why = streamlog_check::elaborate(&mut p).err().map(|errors| errors[0].to_string());
     Some((form, why))
+}
+
+/// `checked <conformance> <skills> <count> <seed>`: programs with the verdict of our checker, for the one that is proven in Lean: those of the suite, the cases to be refused
+/// among them, of the skills and of `examples/`, and `count` more, most of them edited at random, so that about half are refused.
+fn checked(cases: &Path, skills: &Path, count: u64, seed: u64) {
+    let mut sources: Vec<(String, Syntax, String)> = conformance(cases)
+        .into_iter()
+        .chain(conformance(&cases.join("coverage")))
+        .chain(fenced(skills))
+        .filter(|s| !s.includes_files() && !s.is_large())
+        .map(|s| (s.name, if s.kl1 { Syntax::Kl1 } else { Syntax::Formal }, s.text))
+        .collect();
+    let corpus = sources.len();
+    let mut files: Vec<_> =
+        std::fs::read_dir(cases.join("../examples")).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for file in files {
+        if file.extension().is_some_and(|e| e == "kl1" || e == "sl") {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let name = file.to_string_lossy().into_owned();
+            sources.push((name.clone(), Syntax::of_path(&name), text));
+        }
+    }
+    schedules::together(sources.len() + count as usize, |i| {
+        let (id, syntax, text) = sources.get(i).cloned().unwrap_or_else(|| {
+            let n = seed.wrapping_add((i - sources.len()) as u64);
+            let (mut rng, id) = (EditRng::new(n), format!("random {n}"));
+            let well = |src: &str| judged(src, Syntax::Kl1).is_some_and(|(_, why)| why.is_none());
+            match n % 8 {
+                0 => return (id, Syntax::Kl1, over_random_types(n, well)),
+                1 => {
+                    let mut rng = streamlog_gen::Rng::new(n);
+                    return (id, Syntax::Formal, streamlog_gen::concurrent_v013(&mut rng, 6));
+                }
+                _ => (),
+            }
+            let (_, syntax, text) = &sources[rng.below(corpus)];
+            let edited = (0..1 + n / 8 % 3).fold(text.clone(), |text, _| edit(&text, &mut rng).0);
+            (id, *syntax, edited)
+        });
+        let p = streamlog_syntax::load(&text, syntax).ok()?;
+        // With notation there is a program in the neutral form only if the checker has gone over it.
+        let why = streamlog_check::elaborate(&mut p.clone()).err().map(|e| e[0].to_string());
+        let form = if why.is_none() { lowered(p)? } else { program(&p)? };
+        if form.len() > 200_000 {
+            return None;
+        }
+        let read = read::program(&form).ok()?;
+        let instances = match &why {
+            None => instances(&runs::accepted(read).ok()?),
+            Some(_) => instances(&read),
+        };
+        let (form, kind) = (form.replace('\n', ""), why.map_or(String::new(), |w| kind(&w)));
+        Some(format!(
+            r#"{{"id":{},"program":{form},"instances":{instances},"refused":{}}}"#,
+            q(&id),
+            q(&kind)
+        ))
+    });
 }
 
 /// A message without the names of the program: what kind of error it is.
@@ -341,11 +455,12 @@ fn main() {
         built::calls(args[2].parse().unwrap(), args[3].parse().unwrap());
         return built::problems(20 * args[2].parse::<u64>().unwrap(), args[3].parse().unwrap());
     }
-    if ["searches", "schedules", "explored"].contains(&args[1].as_str()) {
+    if ["searches", "schedules", "explored", "checked"].contains(&args[1].as_str()) {
         let n = |i: usize| args[i].parse::<u64>().unwrap();
         let set = match args[1].as_str() {
             "searches" => searches::set,
             "schedules" => schedules::set,
+            "checked" => checked,
             _ => schedules::explored,
         };
         return set(Path::new(&args[2]), Path::new(&args[3]), n(4), n(5));
@@ -354,6 +469,16 @@ fn main() {
         return println!(
             "{}",
             schedules::own(Path::new(&args[2]), Path::new(&args[3])).unwrap_or_else(|why| panic!("{why}"))
+        );
+    }
+    if args[1] == "whole" {
+        let most = args.get(3).map_or(20_000, |n| n.parse().unwrap());
+        return println!(
+            "{}",
+            schedules::whole_program(Path::new(&args[2]), most).unwrap_or_else(|why| {
+                eprintln!("{}: {why}", args[2]);
+                std::process::exit(1)
+            })
         );
     }
     if args[1] == "traces" {

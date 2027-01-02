@@ -37,7 +37,7 @@ def line (l : String) : Except String (String × Nat × Nat × Nat × List Strin
       let over ← monadLift ((← field s "ended").getBool?)
       let steps ← monadLift ((← field s "steps").getNat?)
       -- As many steps as the other took; where it has not ended, only until there are as many answers.
-      let found := search src.program src.clauses (steps + 3000) 6 (fun Y => !over && Y.length ≥ theirs.length) p ū
+      let found := search src.program src.cls (steps + 3000) 6 (fun Y => !over && Y.length ≥ theirs.length) p ū
       match found with
       | some (Ξ, Y) =>
         let ours := Y.map (fun η => Term.substL η ū)

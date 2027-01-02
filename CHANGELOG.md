@@ -16,6 +16,27 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.32`
+
+**A correction: the theorem on all traces, of `1.0.0-beta.30` and `1.0.0-beta.31`, said nothing about most programs.** Two of its assumptions contradict each other as soon as the initial process calls something. It is repaired, and that a program meets the assumptions is no longer assumed: a type checker that is proven right decides it.
+
+#### Fixed
+
+- **`traces_exact` and `fed_exact` cover programs whose initial process calls a procedure or a predicate.** One assumption asked that every instance in the initial process has a closed type for every type parameter, as §4.1 wants it, another that it leaves all parameters but the listed ones alone. Both hold only if nothing is called, so for nearly every program the theorem was true and empty. What we said of it, that the traces which it names are all that the specification allows, was not proven for these. Now the other parameters have a fixed closed type in a running program (`Inst.On`), and nothing else of the proof had to change. The comparisons with the Rust machines were not affected, since they compute and compare; they were repeated under the repaired theorem.
+- **The programs that are read into Lean meet the assumptions.** The reader had left the instances at calls open, which neither these two theorems nor `trace_checked` allow. They stand beside the program in the files now.
+
+#### Added
+
+- **A type checker that is proven right** (`Written.checked`). If it says yes, the program is well-formed and well-typed by the rules of the specification as they are written in Lean, stratified, and eligible where a bulk query asks for it. So `Written.trace_checked`, `Written.traces_exact` and `Written.fed_exact` have no assumption on the program but this function's yes. It may say no to a program that is well-typed.
+- **The Rust checker held against it**, [what runs](proofs/README.md#the-rust-programs-held-against-them). Of 19,932 different programs the Rust checker accepts 18,648, and every one of them is proven to be well-typed. Of 17 faults planted in the Rust checker all were noticed but one, which changes no verdict, once three programs had been added to the suite.
+- **All runs of a small program of your own, held against what is proven** (`lowering whole`, [how](proofs/README.md#the-rust-programs-held-against-them)), in a clone of the repository. One command says which traces the reference machine finds, over every order of steps and for the inputs that stand in the file, and a second one whether these are exactly those that the specification allows.
+- The comparison of whole programs says how many it leaves out, and why.
+- **Three programs in the suite that only one rule refuses each**: an aggregate whose group is bound only after it, a template of `all` and the value of a promise of which the same is true. Where the rule was missing in our checker, no program of the suite had shown it.
+
+#### Changed
+
+- **The proof of all traces holds for programs now in which a negated call or an aggregate gets a channel or a future that the run has made.** Until now it did not accept these. Their outcome is that of another search, and it is proven now, level by level, that no search looks at the names that it carries (`outcomes_blind`): with other channels it does the same, and finds the same. That the aggregates do not look at names either is proven of those of the specification.
+
 ### `1.0.0-beta.31`
 
 **Specification v0.13.16, in which nothing is left open that our readers had found, and the proof of all traces for programs that read input.** No program is refused that was accepted, and none changes its meaning.

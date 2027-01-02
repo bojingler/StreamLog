@@ -1,0 +1,9 @@
+% unit: 2.4:006
+% expect: reject
+% reason: is in the group of the aggregate
+% `X` is bound only after the aggregate that groups by it; no other rule is broken.
+:- ext out : ch(int).
+:- table edge(-int, -int) = {(1, 2), (1, 3), (2, 3)}.
+:- pred degree(-int, -int).
+degree(X, N) :- N = count{Y : int | edge(X, Y)}, X = 1.
+main :- once degree(X, N), X = 1, out ! N.

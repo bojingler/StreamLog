@@ -1,5 +1,5 @@
 /-
-Holds runs of the Rust machines against the rules, with the checker that is proven (`StreamLog.trace_checked`).
+Holds runs of the Rust machines against the rules, with the checker that is proven (`StreamLog.Written.trace_checked`).
 
     lowering schedules conformance .claude/skills 300 1 > schedules.jsonl
     lake build Reader && lake env lean --run Run/Traces.lean schedules.jsonl
@@ -9,8 +9,8 @@ after which, by which rule, with which input; what the run showed; and how it en
 choices that `checkTrace` asks for. Then `checkTrace` computes the run anew, by the rules, and compares. If it accepts, the trace is one
 that the specification allows; the names of the rules in the file only say how many steps a search takes, and prove nothing.
 
-The theorem speaks of programs that satisfy the standing hypotheses of §4, well-typed ones above all. That these do is the judgement of
-the Rust checker, which accepted them. Not proven is this reader, too. Of a bulk query the file says nothing: its answers are computed here.
+The theorem speaks of well-formed and well-typed programs. Whether one is, `Written.checked` says, and that is proven, too; runs of other
+programs are not counted. Not proven is this reader. Of a bulk query the file says nothing: its answers are computed here.
 -/
 import Reader
 
@@ -74,22 +74,24 @@ def line (l : String) : Except String Counts := do
   let j ← Json.parse l
   let id ← j.getObjValAs? String "id"
   let run : Read Counts := do
-    let src ← source (← field j "program")
+    let src ← source (← field j "program") (j.getObjVal? "instances").toOption
     let mut c : Counts := { programs := 1 }
+    if !src.checked then
+      return { c with wrong := [s!"{id}: not found to be well-typed: {whyNotChecked src}"] }
     for r in ← items j "runs" do
       let steps ← (← items r "steps").toList.mapM told
       let trace ← (← items r "trace").toList.mapM label
       let over ← ending r
       -- Every name that was read has a number below this.
       let low := (← get).size
-      let σ := standard src.program src.constructors src.rank src.clauses 5000 6 (okValue src.program.D src.constructors) src.level low
-      match choices src.program σ src.main steps with
+      let σ := src.setting 5000 6 low
+      match choices src.program σ src.start steps with
       | .error why => c := { c with wrong := c.wrong ++ [s!"{id}: {why}"] }
       | .ok chs =>
-        if checkTrace src.program σ src.main chs.toList trace over then
+        if checkTrace src.program σ src.start chs.toList trace over then
           c := c.add { accepted := 1, bulk := if steps.any (fun (_, rule, _) => isBulk rule) then 1 else 0, parallel := if (← text r "machine") == "parallel" then 1 else 0, steps := chs.size, rules := steps.map (fun s => (s.2.1, 1)) }
         else
-          let ours := match runsF src.program σ (FState.initial src.main) chs.toList with
+          let ours := match runsF src.program σ (FState.initial src.start) chs.toList with
             | some (ls, S) => s!"{(ls.filter Label13.visible).map shown} {repr (S.endsF src.program.D)}"
             | none => "nothing"
           c := { c with wrong := c.wrong ++ [s!"{id}: {trace.map shown} {repr over}, but by the rules {ours}"] }

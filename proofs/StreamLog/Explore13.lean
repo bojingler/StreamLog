@@ -15,6 +15,7 @@ step up to names, and `Twins'.input`, that the same input leads to the same stat
 the rules.
 -/
 import StreamLog.Inputs13
+import StreamLog.OutcomeNames
 
 namespace StreamLog
 
@@ -92,18 +93,11 @@ def Spot.leads (D : Decls) (early : Bool) (ps : List TParam) (exts : List Name) 
   | some w => leadsTo ps exts l (N.shown ++ seenLabels r.1) w r.2 e
   | none => false
 
-/-- A negated call or an aggregate that comes next in the search gets no names but those of the environment. -/
-def tameB (D : Decls) (t : Task) : Bool :=
-  match t.st with
-  | .srch ((_, .neg _ ū _) :: _) _ | .srch ((_, .agg _ _ _ _ ū _) :: _) _ => (Term.namesL ū).all (fun n => (D.ext n).isSome)
-  | _ => true
-
 /-- The task sleeps; or it listens, and if the next value is for its channel and may come now, the step leads to a state that is there; or its
 step does, in both ways if it can go two. -/
 def coveredF (P : Program) (σ : Setting) (early : Bool) (ps : List TParam) (exts : List Name) (l : Charted) (edge : Bool → Option Edge)
     (N : Spot) (R : List Name) (i : Ident) (t : Task) : Bool :=
-  tameB P.D t &&
-  (N.state.asleep R i t ||
+  N.state.asleep R i t ||
     match N.state.listens P.D i t with
     | some c =>
       (match N.left with
@@ -120,7 +114,7 @@ def coveredF (P : Program) (σ : Setting) (early : Bool) (ps : List TParam) (ext
         | none => false) &&
       (match stepF P σ N.state { task := i, gone := true } with
         | some r => N.leads P.D early ps exts l (edge true) r
-        | none => (raisesF σ.rank N.state R t).isNone))
+        | none => (raisesF σ.rank N.state R t).isNone)
 
 def stateOk (P : Program) (σ : Setting) (early : Bool) (ps : List TParam) (exts : List Name) (l : Charted)
     (edge : Ident → Bool → Option Edge) (skip : Option Edge) (N : Spot) : Bool :=
@@ -199,56 +193,6 @@ theorem TStep13.goes {ℓ : Label13} {i : Ident} {U : State13} (h : TStep13 P S 
   | par ht _ _ _ _ => rw [hi] at ht; cases ht; exact (hr.form.2.1 _ _ hp).elim
   | spawn ht _ _ => rw [hi] at ht; cases ht; exact (hr.form.2.2.1 _ _ _ hp).elim
   | group ht _ _ _ => rw [hi] at ht; cases ht; exact (hr.form.2.2.2 _ _ _ _ hp).elim
-
-theorem tameB_sound {D : Decls} {t : Task} (h : tameB D t = true) : t.Tame D := by
-  intro Ξ A e b hb
-  obtain ⟨r, G⟩ := b
-  cases Ξ with
-  | nil => cases hb
-  | cons c R =>
-    cases hb
-    unfold tameB at h
-    rw [e] at h
-    cases G with
-    | neg _ ū _ => exact fun n hn => Option.isSome_iff_ne_none.mp (List.all_eq_true.mp h n hn)
-    | agg _ _ _ _ ū _ => exact fun n hn => Option.isSome_iff_ne_none.mp (List.all_eq_true.mp h n hn)
-    | _ => trivial
-
-theorem Goal.Tame.of_ren {D : Decls} {π ν : Ren} {G : Goal} (hext : ∀ n, D.ext (ν.f n) ≠ none → D.ext n ≠ none) (h : (G.ren π ν).Tame D) :
-    G.Tame D := by
-  have key : ∀ ū : List Term, (∀ n, n ∈ Term.namesL (ū.map (Term.ren π ν)) → D.ext n ≠ none) → ∀ n, n ∈ Term.namesL ū → D.ext n ≠ none :=
-    fun ū h n hn => hext n (h _ (by rw [Term.namesL_map_ren]; exact List.mem_map_of_mem hn))
-  cases G with
-  | neg _ ū _ => exact key ū h
-  | agg _ _ _ _ ū _ => exact key ū h
-  | _ => trivial
-
-/-- Whether the next goal of a search is tame does not depend on names. -/
-theorem Iso.tame {d : Maps} (h : Iso P.D d S S') {t t' : Task} (hs : t.Same d.ν t') (ht : t'.Tame P.D) : t.Tame P.D := by
-  intro Ξ A e b hb
-  obtain ⟨Q, s⟩ := t
-  obtain ⟨Q', s'⟩ := t'
-  obtain ⟨ρ, β, _, _, hst⟩ := hs
-  have e : s = .srch Ξ A := e
-  subst e
-  cases s' with
-  | run | waitf _ | waitc _ | blk _ => exact hst.elim
-  | srch Ξ' A' =>
-    obtain ⟨hΞ, _⟩ := hst
-    cases Ξ with
-    | nil => cases hb
-    | cons c R =>
-      cases hb
-      cases Ξ' with
-      | nil => exact hΞ.elim
-      | cons c' R' =>
-        obtain ⟨⟨π, e⟩, _⟩ := hΞ
-        have := ht _ _ rfl c' rfl
-        rw [e] at this
-        refine Goal.Tame.of_ren (π := π) (ν := d.ν) (fun n hn => ?_) this
-        have hx := h.symm.ext _ hn
-        rw [d.inv_ν] at hx
-        rw [← hx] at hn; exact hn
 
 /-- A task that is doomed gives no error. -/
 theorem TStep13.doomed {ℓ : Label13} {i : Ident} {U : State13} (h : TStep13 P S ℓ i U) (hd : Doomed S i) : ℓ.isErr = false := by
@@ -566,7 +510,7 @@ theorem stateOk_task (hok : stateOk P σ early ps exts l edge skip N = true) :
   rw [hj] at this; exact this
 
 /-- **A step of the program by itself, from a state that is the same up to names as one of the chart, leads to one that is, too.** -/
-theorem step_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cls lev) Δ) (hI : P.InstOn cls ps)
+theorem step_covered (hP : P.Standing13 cls lev) (hN : P.AggNames) (hσ : ∀ Δ, σ.Ok (P.spec cls lev) Δ) (hI : P.InstOn cls ps)
     (hext : ∀ n, P.D.ext n ≠ none → n ∈ exts) (hl : ∀ (k : Nat) (N : Spot), l[k]? = some N → N.Reached P cls lev early P₀ w₀ ps)
     (hS : Reached P cls lev early P₀ w₀ ps S T' w') (hF : N.Reached P cls lev early P₀ w₀ ps) (hiso : Iso P.D d S N.state.den)
     (hok : stateOk P σ early ps exts l edge skip N = true) {ℓ : Label13} {i : Ident} (hs : TStep13 (P.spec cls lev) S ℓ i U)
@@ -580,13 +524,13 @@ theorem step_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cl
   have hi'' : F.T.lookup (d.π.f i) = some t' := hi'
   obtain ⟨R, hR, task⟩ := stateOk_task hok
   have hR : F.reachF = some R := hR
-  have tame : ∀ j u, S.T j = some u → u.Tame P.D := by
-    intro j u hj
-    obtain ⟨u', hj', hu⟩ := hiso.T_some hj
-    have := task _ u' hj'
-    unfold coveredF at this
-    rw [Bool.and_eq_true] at this
-    exact hiso.tame hu (tameB_sound this.1)
+  have blind : ∀ j u, S.T j = some u → u.Blind (P.spec cls lev) d.ν := by
+    intro j u hj Ξ A e b hb
+    obtain ⟨Q, s⟩ := u
+    have e : s = .srch Ξ A := e
+    subst e
+    obtain ⟨τs, hwm⟩ := (H.left.searchFacts H.ok hj).moded
+    exact hP.toCore13.blind hN (hwm b (List.mem_of_head? hb)) d.ν
   -- the task does not listen, here and there
   have hnl : ∀ c, ¬ Listens P.D F.den (d.π.f i) t' c := by
     intro c hc
@@ -594,8 +538,8 @@ theorem step_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cl
     exact hin c v e
   have hcov := task _ _ hi''
   unfold coveredF at hcov
-  rw [Bool.and_eq_true, Bool.or_eq_true] at hcov
-  rcases hcov.2 with ha | ha
+  rw [Bool.or_eq_true] at hcov
+  rcases hcov with ha | ha
   · -- the task sleeps, so it has no step
     exfalso
     have hsl := asleepF_sound hR ha
@@ -622,7 +566,7 @@ theorem step_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cl
       Spot.leads P.D early ps exts l ⟨F, T, w⟩ e (ℓ₂, U₂) = true → l.Has P.D U (T ++ seenLabels ℓ) w := by
     intro ℓ₂ U₂ e h₂ hk hlead
     obtain ⟨w₂, hw, k, F', d', hk', hiso'⟩ := Spot.leads_sound (N := ⟨F, T, w⟩) hP hI hext hl hF h₂ hlead
-    obtain ⟨rfl, d'', h''⟩ := H.step (fixed_spec hP) tame hs h₂ hk hin (hnin h₂)
+    obtain ⟨rfl, d'', h''⟩ := H.step (fixed_spec hP) blind hs h₂ hk hin (hnin h₂)
     have e : Spot.leftF P.D early ⟨F, T, w⟩ ℓ₂ = some w := by cases ℓ₂ <;> first | rfl | exact (hin _ _ rfl).elim
     rw [e] at hw; cases hw
     exact ⟨k, F', _, hk', h''.trans hiso'⟩
@@ -703,8 +647,8 @@ theorem give_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cl
   obtain ⟨R, hR, task⟩ := stateOk_task hok
   have hcov := task _ _ hi'
   unfold coveredF at hcov
-  rw [Bool.and_eq_true, Bool.or_eq_true] at hcov
-  rcases hcov.2 with ha | ha
+  rw [Bool.or_eq_true] at hcov
+  rcases hcov with ha | ha
   · exact ((asleepF_sound hR ha).no_step (P := P.spec cls lev) hi' (by
       obtain ⟨_, τ, he, ht⟩ := hs.listens
       obtain ⟨V, hV⟩ := hli'.takes (P := P.spec cls lev) hi' he ht
@@ -804,8 +748,8 @@ theorem endsF_complete (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec 
     rw [d.π.fg j] at hsl
     have h : coveredF P σ early ps exts l (edge j) ⟨F, T, w⟩ R j u = true := task j u hj
     unfold coveredF at h
-    rw [Bool.and_eq_true, Bool.or_eq_true] at h
-    rcases h.2 with h | h
+    rw [Bool.or_eq_true] at h
+    rcases h with h | h
     · exact h
     · exfalso
       have h : (match F.listens P.D j u with | some c => _ | none => _) = true := h
@@ -921,7 +865,7 @@ theorem endsF_complete (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec 
     exact (ite_eq_right hnot).trans (ite_eq_left hall)
 
 /-- **No run leads out of the chart.** -/
-theorem fed_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cls lev) Δ) (hI : P.InstOn cls ps)
+theorem fed_covered (hP : P.Standing13 cls lev) (hN : P.AggNames) (hσ : ∀ Δ, σ.Ok (P.spec cls lev) Δ) (hI : P.InstOn cls ps)
     (hext : ∀ n, P.D.ext n ≠ none → n ∈ exts)
     (hl : ∀ (k : Nat) (N : Spot), l[k]? = some N → N.Reached P cls lev early P₀ w₀ ps) {edge : Nat → Ident → Bool → Option Edge}
     {skip : Nat → Option Edge} (hok : ∀ (k : Nat) (N : Spot), l[k]? = some N → stateOk P σ early ps exts l (edge k) (skip k) N = true)
@@ -940,7 +884,7 @@ theorem fed_covered (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cls
     cases h₁ with
     | task hs =>
       obtain ⟨k, F, d, hk, hi⟩ := hh
-      have := ih (hS.own hP hI hs hn) (step_covered (N := ⟨F, T, _⟩) hP hσ hI hext hl hS (hl k _ hk) hi (hok k _ hk) hs hn)
+      have := ih (hS.own hP hI hs hn) (step_covered (N := ⟨F, T, _⟩) hP hN hσ hI hext hl hS (hl k _ hk) hi (hok k _ hk) hs hn)
       rw [cons] at this; exact this
   | give hq h₁ _ ih =>
     intro T hS hh
@@ -981,7 +925,7 @@ theorem Spot.endF_iff {D : Decls} {N : Spot} {e : End} :
 
 /-- **`tracesF` finds exactly the traces that the program has with these values from the environment**: for every program that satisfies the
 standing hypotheses of §4 and every well-typed initial process, whoever has made the atlas. -/
-theorem tracesF_exact (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec cls lev) Δ) (hI : P.InstOn cls ps)
+theorem tracesF_exact (hP : P.Standing13 cls lev) (hN : P.AggNames) (hσ : ∀ Δ, σ.Ok (P.spec cls lev) Δ) (hI : P.InstOn cls ps)
     (hext : ∀ n, P.D.ext n ≠ none → n ∈ exts) (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed) (hv : P₀.ValInst)
     (hp : refsOn ps P₀.refs) {A : Atlas} {Ts : List (List Label13 × End)} (h : tracesF P σ early P₀ w₀ ps exts A = some Ts) (T : List Label13)
     (e : End) : (T, e) ∈ Ts ↔ IsFedTrace (P.spec cls lev) P₀ early w₀ T e := by
@@ -1026,7 +970,7 @@ theorem tracesF_exact (hP : P.Standing13 cls lev) (hσ : ∀ Δ, σ.Ok (P.spec c
     obtain ⟨he', hw⟩ := Spot.endF_iff.mp he'
     exact ⟨ls, N.state.den, N.left, hs, StreamLog.Reached.endsF hP (hl k _ hk) he', hw, hT⟩
   · rintro ⟨ls, S, w', hs, he, hw, rfl⟩
-    obtain ⟨⟨k, F, d, hk, hi⟩, hS⟩ := fed_covered hP hσ hI hext hl hok hs h0
+    obtain ⟨⟨k, F, d, hk, hi⟩, hS⟩ := fed_covered hP hN hσ hI hext hl hok hs h0
       ⟨0, _, ⟨Ren.id, Ren.id, Ren.id⟩, hfirst, by rw [FState.initial_den]; exact .initial P.D P₀⟩
     rw [List.nil_append] at hk hS
     have := Spot.endF_iff.mpr ⟨endsF_complete hP hσ hS (hl k _ hk) hi (hok k _ hk) he, hw⟩
@@ -1044,25 +988,25 @@ process: if `tracesF` accepts an exploration, whoever has made it and with whate
 the specification allows, of all traces whose inputs are the first ones of the list `w`: those that end with `✓` or `δ`, and those of runs that
 wait for the environment (§3.2). Without values (`w = []`) these are all traces without an input. `ps` are the type parameters that the
 instances in the program change, and `exts` has the channels of the environment. -/
-theorem traces_exact (hP : P.Standing13 cls ℓ)
+theorem traces_exact (hP : P.Standing13 cls ℓ) (hN : P.AggNames)
     (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons)
     {okIn : Name → Term → Bool} (hin : InOk P okIn) {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed)
     (hv : P₀.ValInst) {ps : List TParam} (hI : P.InstOn cls ps) (hp : refsOn ps P₀.refs) {exts : List Name}
     (hext : ∀ n, P.D.ext n ≠ none → n ∈ exts) {w : List (Name × Term)} {fuel depth low : Nat} {A : Atlas} {Ts : List (List Label13 × End)}
     (h : tracesF P (standard P cons rank cls fuel depth okIn ℓ low) true P₀ w ps exts A = some Ts) (T : List Label13) (e : End) :
     (T, e) ∈ Ts ↔ IsTrace (P.spec cls ℓ) P₀ T e ∧ inputs T <+: w :=
-  (tracesF_exact hP (standard_ok hP hlt hcons hin fuel depth low) hI hext ht hc hv hp h T e).trans isFedTrace_early
+  (tracesF_exact hP hN (standard_ok hP hlt hcons hin fuel depth low) hI hext ht hc hv hp h T e).trans isFedTrace_early
 
 /-- **The same for the line protocol**, in which a value comes when the program waits, and is left out if no task listens for it: the traces are
 exactly those of the runs that `streamlog run` may show for the input `w` (`IsFedTrace`). -/
-theorem fed_exact (hP : P.Standing13 cls ℓ)
+theorem fed_exact (hP : P.Standing13 cls ℓ) (hN : P.AggNames)
     (hlt : ∀ v w, P.lt v w ↔ Term.Prec rank v w) {cons : List Sym} (hcons : ∀ g, P.D.conSig g ≠ none → g ∈ cons)
     {okIn : Name → Term → Bool} (hin : InOk P okIn) {P₀ : Proc} (ht : Typed P.D VSet.empty Ctx.empty P.D.ext PCtx.empty P₀) (hc : P₀.TClosed)
     (hv : P₀.ValInst) {ps : List TParam} (hI : P.InstOn cls ps) (hp : refsOn ps P₀.refs) {exts : List Name}
     (hext : ∀ n, P.D.ext n ≠ none → n ∈ exts) {w : List (Name × Term)} {fuel depth low : Nat} {A : Atlas} {Ts : List (List Label13 × End)}
     (h : tracesF P (standard P cons rank cls fuel depth okIn ℓ low) false P₀ w ps exts A = some Ts) (T : List Label13) (e : End) :
     (T, e) ∈ Ts ↔ IsFedTrace (P.spec cls ℓ) P₀ false w T e :=
-  tracesF_exact hP (standard_ok hP hlt hcons hin fuel depth low) hI hext ht hc hv hp h T e
+  tracesF_exact hP hN (standard_ok hP hlt hcons hin fuel depth low) hI hext ht hc hv hp h T e
 
 end Theorems
 

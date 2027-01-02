@@ -1,0 +1,6 @@
+% unit: 2.5:006
+% expect: reject
+% reason: is not known to be ground (bind)
+% `X` is bound only after the promise has got it; no other rule is broken.
+:- ext out : ch(int).
+main :- new F : fut(int), exists X : int, F! := X, X = 1, wait(F, Y), out ! Y.

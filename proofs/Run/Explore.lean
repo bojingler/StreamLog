@@ -5,6 +5,8 @@ reference machine has found.
     lowering explored conformance .claude/skills 300 1 > explored.jsonl
     lake build Reader && lake env lean --run Run/Explore.lean explored.jsonl
 
+`lowering whole <program>` writes such a line for a program of your own, and its traces in words.
+
 Each line of the file is a program in the neutral form (`experiments/lowering/FORMAT.md`) with every trace that it may show for the inputs
 that stand beside it. This program tries every choice in every state, and hands what it finds to `tracesF`, which computes all of it anew. If
 `tracesF` accepts it, the traces are exactly those that the specification allows (`StreamLog.fed_exact`, `StreamLog.traces_exact`). Nobody
@@ -282,7 +284,7 @@ def explore (P : Program) (σ : Setting) (early : Bool) (isExt : Name → Bool) 
   return found
 
 /-- Why an atlas is not accepted: the first place, for the reader of the output. -/
-def whyOpen (P : Program) (σ : Setting) (early : Bool) (exts : List Name) (P₀ : Proc) (w : List (Name × Term)) (A : Atlas) : String := Id.run do
+def whyOpen (P : Program) (σ : Setting) (early : Bool) (ps : List TParam) (exts : List Name) (P₀ : Proc) (w : List (Name × Term)) (A : Atlas) : String := Id.run do
   if !w.all (fun p => σ.okIn p.1 p.2) then return "a value is none of its channel"
   match chartF P σ early A.origins #[⟨FState.initial P₀, [], w⟩] with
   | none => return "the states cannot be computed again"
@@ -293,8 +295,7 @@ def whyOpen (P : Program) (σ : Setting) (early : Bool) (exts : List Name) (P₀
       let some R := S.reachF | return s!"state {k}: what is reachable is not known"
       for (i, t) in S.T do
         if (S.T.lookup i).isNone then continue
-        if !tameB P.D t then return s!"a negated call or an aggregate gets a name that the run has made"
-        if coveredF P σ early [] exts l (A.edge k i) N R i t then continue
+        if coveredF P σ early ps exts l (A.edge k i) N R i t then continue
         if (S.listens P.D i t).isSome then return s!"an input leads to no state that is known"
         match stepF P σ S { task := i } with
         | none => return s!"a task has no step and does not sleep: a limit"
@@ -308,7 +309,7 @@ def whyOpen (P : Program) (σ : Setting) (early : Bool) (exts : List Name) (P₀
               ("channels", storeAlike g.d.ν (MBox.ren g.d.ν) r.2.M V.state.M), ("groups", storeAlike g.d.γ (GEntry.ren g.d.γ g.d.ν) r.2.G V.state.G)]
             let bad := (parts.filter (fun p => !p.2)).map Prod.fst
             return s!"two states are not seen to be the same: {if bad.isEmpty then ["tasks"] else bad}"
-      if !stateOk P σ early [] exts l (A.edge k) (A.skip k) N then return "without the next value it is no state that is known"
+      if !stateOk P σ early ps exts l (A.edge k) (A.skip k) N then return "without the next value it is no state that is known"
     return "all states are in order"
 
 /-- What is known of a program after it. -/
@@ -330,14 +331,16 @@ structure Compared where
   waits : Nat := 0
   why : List String := []
 
-def compare (src : Source) (σ : Setting) (low most : Nat) (id : String) (early : Bool) (w : List (Name × Term)) (traces : List String) : Compared :=
+def compare (src : Written) (σ : Setting) (most : Nat) (id : String) (early : Bool) (w : List (Name × Term)) (traces : List String) : Compared :=
   let isExt := fun n => (src.program.D.ext n).isSome
-  let found := explore src.program σ early isExt src.main w most
+  if !src.checked then
+    { id, found := {}, inputs := w.length, early, verdict := .open_ s!"it is not found to be well-typed: {whyNotChecked src}" } else
+  let found := explore src.program σ early isExt src.start w most
   let c : Compared := { id, found, verdict := .tooLarge, inputs := w.length, early }
   if !found.complete then c else
-  let exts := (List.range low).filter isExt
-  match tracesF src.program σ early src.main w [] exts found.atlas with
-  | none => { c with verdict := .open_ (whyOpen src.program σ early exts src.main w found.atlas) }
+  let exts := src.ext.map Prod.fst
+  match tracesF src.program σ early src.start w src.ps exts found.atlas with
+  | none => { c with verdict := .open_ (whyOpen src.program σ early src.ps exts src.start w found.atlas) }
   | some Ts =>
     let here := (Ts.map (fun (T, e) => shownAll T ++ shownEnd e)).eraseDups
     { c with
@@ -351,7 +354,7 @@ def line (l : String) : Except String (List Compared) := do
   let id ← j.getObjValAs? String "id"
   let most := 4 * (← j.getObjValAs? Nat "states") + 1000
   let all : Read (List Compared) := do
-    let src ← source (← field j "program")
+    let src ← source (← field j "program") (j.getObjVal? "instances").toOption
     let read (j : Json) : Read (List (Name × Term) × List String) := do
       let w ← (← items j "inputs").toList.mapM given
       let traces ← (← items j "traces").toList.mapM (fun t => do
@@ -363,10 +366,10 @@ def line (l : String) : Except String (List Compared) := do
       | .error _ => pure none
     -- Every name that was read has a number below this.
     let low := (← get).size
-    let σ := standard src.program src.constructors src.rank src.clauses 5000 6 (okValue src.program.D src.constructors) src.level low
-    let one := compare src σ low most id false w traces
+    let σ := src.setting 5000 6 low
+    let one := compare src σ most id false w traces
     return match early with
-      | some (w, traces) => [one, compare src σ low (4 * most) s!"{id}, inputs at any time" true w traces]
+      | some (w, traces) => [one, compare src σ (4 * most) s!"{id}, inputs at any time" true w traces]
       | none => [one]
   return (← all #[]).1
 
@@ -382,7 +385,8 @@ def main (args : List String) : IO UInt32 := do
   let mut unread := 0
   let mut large := 0
   let mut undecided := 0
-  for l in ← IO.FS.lines (args.headD "explored.jsonl") do
+  let lines ← IO.FS.lines (args.headD "explored.jsonl")
+  for l in lines do
     match line l with
     | .error e => IO.println s!"not read: {e}: {l.take 200}"; unread := unread + 1
     | .ok cs =>
@@ -394,7 +398,10 @@ def main (args : List String) : IO UInt32 := do
         steps := steps + c.found.steps
         waiting := waiting + c.waits
         match c.verdict with
-        | .exact Ts => traces := traces + Ts.length
+        | .exact Ts =>
+          traces := traces + Ts.length
+          if lines.size = 1 && c.why.isEmpty then
+            IO.println s!"{c.id}: by the specification these are all traces that it may show, {Ts.length} in number{if c.inputs > 0 then ", for the inputs that it was given" else ""}"
         | .tooLarge => large := large + 1; IO.println s!"{c.id}: too many states"
         | .open_ why => undecided := undecided + 1; IO.println s!"{c.id}: not decided, with {c.found.states} states: {why}"
         if !c.why.isEmpty then wrong := wrong + 1

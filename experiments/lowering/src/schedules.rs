@@ -5,7 +5,7 @@
 //! the checker gives to the tasks: 0 for the first, and each new one the next above all that are there.
 
 use super::runs::{ASKED, ASKING, accepted};
-use super::{list, lowered, q, read, term};
+use super::{instances, list, lowered, q, read, term};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,7 +19,7 @@ use streamlog_pim::code::Code;
 use streamlog_pim::{Config, Event, Machine as Pim, Stop};
 use streamlog_psi::canon::canonical;
 use streamlog_psi::replay::{HEADER, Step};
-use streamlog_psi::{Enabled, Exploration, Machine, Move, Rule, every_run};
+use streamlog_psi::{Enabled, Exploration, Machine, Move, Rule, Runs, every_run};
 use streamlog_syntax::{Syntax, parse_value, split_input};
 
 /// So many steps may a run have, those within searches apart; with them as many as its program is given. A search within a search that never ends costs more with
@@ -29,7 +29,7 @@ const STEPS: usize = 1_000;
 type Inputs = Vec<(Symbol, Term)>;
 
 /// Programs for the rules that the suite and the generators hardly reach, in the KL1-flavoured syntax.
-const OWN: [(&str, &str); 18] = [
+const OWN: [(&str, &str); 22] = [
     (
         "a group within a group is aborted from above",
         ":- ext out : ch(int).\n:- ext end : ch(std::outcome).\n:- proc outer(prom(std::outcome)).\nouter(V) :- group V inner(0), 1 = 2.\n\
@@ -129,6 +129,34 @@ const OWN: [(&str, &str); 18] = [
          p(X, Y) :- t(X, Y).\np(X, Y) :- t(X, Z), t(Z, Y).\n:- proc ask(+int).\n\
          ask(N) :- exists S : set(int), S = all(Y : p(N, Y)), found ! S, if t(N, 2) then once p(N, Z), out ! Z else out ! 0.\n\
          main :- spawn ask(1), spawn ask(2), spawn ask(4), ask(3).",
+    ),
+    // In the next four a negated call or an aggregate gets channels or futures that the run has made.
+    (
+        "channels of the run in a negated call, two levels deep",
+        ":- ext out : ch(int).\n:- pred same(+ch(int), +ch(int)).\nsame(X, Y) :- X = Y.\n:- pred other(+ch(int), +ch(int)).\nother(X, Y) :- not same(X, Y).\n\
+         :- pred again(+ch(int), +ch(int)).\nagain(X, Y) :- not other(X, Y).\n:- proc tell(+ch(int), +ch(int), +int).\n\
+         tell(C, D, N) :- if other(C, D) then out ! N else if again(C, D) then out ! 0 else out ! 9.\n\
+         main :- new C : ch(int, 1), new D : ch(int, 1), spawn tell(C, D, 1), spawn tell(D, D, 2), tell(D, C, 3).",
+    ),
+    (
+        "how many channels there are",
+        ":- ext out : ch(int).\n:- pred pick(+ch(int), +ch(int), -ch(int)).\npick(X, Y, X).\npick(X, Y, Y).\n:- pred many(+ch(int), +ch(int), -int).\n\
+         many(X, Y, N) :- N = count{Z : ch(int) | pick(X, Y, Z)}.\n:- proc tell(+ch(int), +ch(int)).\ntell(C, D) :- once many(C, D, N), out ! N.\n\
+         main :- new C : ch(int, 1), new D : ch(int, 1), spawn tell(C, D), spawn tell(C, C), tell(D, C).",
+    ),
+    (
+        "futures beside numbers in an aggregate",
+        ":- ext out : ch(int).\n:- pred pick(+fut(int), +fut(int), -int, -fut(int)).\npick(X, Y, 1, X).\npick(X, Y, 1, Y).\npick(X, Y, 5, X).\n\
+         :- pred total(+fut(int), +fut(int), -int).\ntotal(X, Y, N) :- N = sum{K : int, Z : fut(int) | pick(X, Y, K, Z)}.\n\
+         :- proc tell(+fut(int), +fut(int)).\ntell(F, G) :- once total(F, G, N), out ! N.\n\
+         main :- new F : fut(int), new G : fut(int), spawn tell(F, G), spawn tell(G, G), F! := 1, G! := 2.",
+    ),
+    (
+        "whether a channel that came in a message is another one",
+        ":- ext out : ch(int).\n:- pred same(+ch(int), +ch(int)).\nsame(X, Y) :- X = Y.\n:- pred other(+ch(int), +ch(int)).\nother(X, Y) :- not same(X, Y).\n\
+         :- proc give(+ch(ch(int)), +ch(int)).\ngive(M, C) :- M ! C.\n:- proc look(+ch(ch(int)), +ch(int), +int).\n\
+         look(M, C, N) :- M ? X, if other(X, C) then out ! N else out ! 0.\n\
+         main :- new M : ch(ch(int), 2), new C : ch(int, 1), new D : ch(int, 1), spawn give(M, C), spawn give(M, D), spawn look(M, C, 1), look(M, D, 2).",
     ),
     (
         "what a removed member owned is read outside its group",
@@ -431,11 +459,12 @@ fn line_of(p: Program, text: &str, id: &str, effort: Effort, seed: u64) -> Optio
             runs.push(run);
         }
     }
-    Some(whole(id, &form, &runs))
+    Some(whole(id, &form, &p, &runs))
 }
 
-fn whole(id: &str, form: &str, runs: &[String]) -> String {
-    format!(r#"{{"id":{},"program":{},"runs":[{}]}}"#, q(id), form.replace('\n', ""), runs.join(","))
+fn whole(id: &str, form: &str, p: &Program, runs: &[String]) -> String {
+    let (form, instances) = (form.replace('\n', ""), instances(p));
+    format!(r#"{{"id":{},"program":{form},"instances":{instances},"runs":[{}]}}"#, q(id), runs.join(","))
 }
 
 /// The line of one run of a program in a file, from the record that `streamlog run --record` wrote.
@@ -451,7 +480,7 @@ pub fn own(file: &Path, record: &Path) -> Result<String, String> {
     let (steps, trace, outcome) =
         walked(&machine, &vec![], usize::MAX, &mut 0, Order::Told(steps.into_iter()))
             .ok_or("the run has not come to its end")?;
-    Ok(whole(&file.to_string_lossy(), &form, &[written("parallel", &steps, &trace, outcome)]))
+    Ok(whole(&file.to_string_lossy(), &form, &p, &[written("parallel", &steps, &trace, outcome)]))
 }
 
 /// The lines of the numbers below `count`, in their order, made by eight threads: each program stands for itself. A program that takes longer than ten seconds is
@@ -601,16 +630,23 @@ fn any_time(machine: &Machine, given: &Inputs, most: usize, until: Instant) -> O
 }
 
 /// The line of a program with every trace of a run that ends or waits, if they are found within the bounds. If one waits for the environment, the program gets the values
-/// that its `text` names, or some others.
-fn all_traces(p: Program, text: &str, id: &str, max_states: usize) -> Option<String> {
-    let form = lowered(p)?;
-    if form.len() > 60_000 {
-        return None;
+/// that its `text` names, or some others. Or why there is none: a program that is left out is no program that agrees.
+fn all_traces(p: Program, text: &str, id: &str, max_states: usize) -> Result<(String, Runs), &'static str> {
+    const REFUSED: &str = "the checker refuses it";
+    let form = lowered(p).ok_or(REFUSED)?;
+    // Random programs are to be quick.
+    if max_states <= 6_000 && form.len() > 60_000 {
+        return Err("its text is too long");
     }
-    let p = accepted(read::program(&form).ok()?).ok()?;
-    let machine = Machine::new(&p).ok()?.with_sub_steps(4);
+    let p = accepted(read::program(&form).map_err(|_| REFUSED)?).map_err(|_| REFUSED)?;
+    let machine = Machine::new(&p).map_err(|_| "the reference machine does not take it")?.with_sub_steps(4);
     // A search may grow for ever within few states. The bound of time never changes what is found, it only leaves a program out.
-    let until = Instant::now() + Duration::from_secs(if max_states > 2_000 { 15 } else { 1 });
+    let until = Instant::now()
+        + Duration::from_secs(match max_states {
+            ..=2_000 => 1,
+            2_001..=6_000 => 15,
+            _ => 120,
+        });
     let options = Exploration {
         max_states,
         max_transitions: 8 * max_states,
@@ -620,11 +656,17 @@ fn all_traces(p: Program, text: &str, id: &str, max_states: usize) -> Option<Str
         ..Exploration::default()
     };
     let explore = |given: &Inputs| {
-        let runs = every_run(&machine, machine.initial(), given, &options).ok()?;
+        let runs = every_run(&machine, machine.initial(), given, &options)
+            .map_err(|_| "the reference machine cannot go through it")?;
         // A run that never ends is no hindrance unless it shows something again and again: then there are states with ever longer traces.
         let shows = |m: &Move| matches!(m, Move::Step { label, .. } if label.is_visible());
         let chatty = runs.endless.as_ref().is_some_and(|e| e.cycle.iter().any(shows));
-        (runs.incomplete.is_none() && !runs.more && !chatty).then_some(runs)
+        match &runs.incomplete {
+            Some(why) if why.contains("its time") => Err("it takes too long"),
+            Some(_) => Err("it has too many states"),
+            None if chatty || runs.more => Err("it shows something again and again, or has too many traces"),
+            None => Ok(runs),
+        }
     };
     let mut given = vec![];
     let mut runs = explore(&given)?;
@@ -646,11 +688,26 @@ fn all_traces(p: Program, text: &str, id: &str, max_states: usize) -> Option<Str
         }
     }
     let (id, form, states) = (q(id), form.replace('\n', ""), runs.coverage.states);
-    Some(format!(
-        r#"{{"id":{id},"program":{form},"states":{states},"inputs":{},"traces":{}{early}}}"#,
+    let line = format!(
+        r#"{{"id":{id},"program":{form},"instances":{},"states":{states},"inputs":{},"traces":{}{early}}}"#,
+        instances(&p),
         values(&given),
         all_written(&runs.traces)
-    ))
+    );
+    Ok((line, runs))
+}
+
+/// The line of a program in a file with every trace that it may show; these in words on standard error.
+pub fn whole_program(file: &Path, max_states: usize) -> Result<String, String> {
+    let (p, _) = streamlog_syntax::load_file(file).map_err(|d| d[0].to_string())?;
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let (line, runs) = all_traces(p, &text, &file.to_string_lossy(), max_states)?;
+    eprintln!("{} states; the traces:", runs.coverage.states);
+    for t in &runs.traces {
+        let waits = if matches!(t.last(), Some(Label::Halt(_))) { "" } else { " (and waits)" };
+        eprintln!("  {}{waits}", streamlog_psi::show_trace(t));
+    }
+    Ok(line)
 }
 
 fn values(given: &Inputs) -> String {
@@ -666,17 +723,28 @@ pub fn explored(cases: &Path, skills: &Path, count: u64, seed: u64) {
         .map(|(name, text)| (name.to_string(), text.to_string()))
         .chain(ASKING.iter().enumerate().map(|(n, text)| (format!("asking {n}"), format!("{ASKED}{text}"))))
         .collect();
+    let left_out = Mutex::new(BTreeMap::new());
     together(own.len() + corpus.len() + count as usize, |i| {
-        if let Some((name, text)) = own.get(i) {
-            return all_traces(streamlog_syntax::load(text, Syntax::Kl1).ok()?, text, name, 6_000);
+        let made = if let Some((name, text)) = own.get(i) {
+            all_traces(streamlog_syntax::load(text, Syntax::Kl1).ok()?, text, name, 6_000)
+        } else if let Some(s) = corpus.get(i - own.len()) {
+            all_traces(streamlog_syntax::load(&s.text, syntax_of(s)).ok()?, &s.text, &s.name, 6_000)
+        } else {
+            let n = seed.wrapping_add((i - own.len() - corpus.len()) as u64);
+            let (text, syntax) = random(n, &corpus);
+            all_traces(streamlog_syntax::load(&text, syntax).ok()?, &text, &format!("random {n}"), 1_500)
+        };
+        match made {
+            Ok((line, _)) => Some(line),
+            Err(why) => {
+                *left_out.lock().unwrap().entry(why).or_insert(0) += 1;
+                None
+            }
         }
-        if let Some(s) = corpus.get(i - own.len()) {
-            return all_traces(streamlog_syntax::load(&s.text, syntax_of(s)).ok()?, &s.text, &s.name, 6_000);
-        }
-        let n = seed.wrapping_add((i - own.len() - corpus.len()) as u64);
-        let (text, syntax) = random(n, &corpus);
-        all_traces(streamlog_syntax::load(&text, syntax).ok()?, &text, &format!("random {n}"), 1_500)
     });
+    for (why, n) in left_out.into_inner().unwrap() {
+        eprintln!("note: {n} left out: {why}");
+    }
 }
 
 /// `schedules <conformance> <skills> <count> <seed>`

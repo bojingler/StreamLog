@@ -3,10 +3,11 @@ Reads programs in the neutral form (`experiments/lowering/FORMAT.md`) as program
 Not proven: what is read wrongly here is another program.
 
 Names, variables and type parameters become numbers, each text its own. A channel binds three names (§1.3): itself and its two ends.
-The types are those of the file. What the file does not give is the instance at which a call of a polymorphic predicate or procedure
-stands; it is left open (`Inst.id`), which no function that runs looks at.
+What comes out is a `Written`, a program as lists, for which `Written.checked` says whether it is well-typed, and that is proven. So nobody has
+to believe what the Rust checker has found: the instances at the calls of polymorphic predicates and procedures, the levels and the groups of the
+predicates, which are worked out here; if something of it is wrong, `checked` says no.
 -/
-import StreamLog.Run
+import StreamLog.Checked
 import Lean.Data.Json
 
 open StreamLog
@@ -187,17 +188,6 @@ def dataOf (j : Json) : Read Data := do
 
 def mode (j : Json) : Read IO := do if (← text j "mode") == "+" then return .inp else return .out
 
-/-- A program as it is read: what the functions that run need, and `Program` from it. -/
-structure Source where
-  /-- The constructors with arguments, those of the prelude with them. -/
-  constructors : List Sym
-  rank : Sym → Nat
-  /-- The level of each predicate (§1.6): above those of the predicates that its clauses negate or aggregate, and not below those that they call. -/
-  level : Sym → Nat
-  clauses : Sym → List (List Var × Goal)
-  program : Program
-  main : Proc
-
 /-- The predicates that a goal calls, and how far above them its own has to be. -/
 def calledBy : Goal → List (Sym × Nat)
   | .nil => []
@@ -238,7 +228,78 @@ def clauses (j : Json) : Read (List (Sym × List (List Var × Goal))) := do
     return (← text t "name", cs))
   return preds ++ tables
 
-def source (j : Json) : Read Source := do
+/-! ### Instances -/
+
+/-- One instance: the types for the parameters of what is called. -/
+abbrev At := List (TParam × Ty)
+
+def instanceOf (j : Json) : Read At := do
+  (← monadLift j.getArr?).toList.mapM (fun e => do
+    return (⟨← number ("t " ++ (← text e "name")), ← monadLift ((← field e "name_free").getBool?)⟩, ← type (← field e "type")))
+
+/-- The instances of each clause of what is listed. -/
+def instancesOf (j : Json) : Read (List (Sym × List (List At))) := do
+  (← monadLift j.getArr?).toList.mapM (fun e => do
+    return (← text e "name", ← (← items e "clauses").toList.mapM (fun c => do (← monadLift c.getArr?).toList.mapM instanceOf)))
+
+/-- Takes the next instance, if what is called has type parameters. All other parameters get what `other` says: in a clause they stand for
+themselves, in the initial process for a closed type, since a running program has closed instances only. -/
+def placed (many : Sym → Bool) (other : Inst) (q : Ref) : StateM (List At) Ref := do
+  if !many q.sym then return ⟨q.sym, other⟩
+  match ← get with
+  | [] => return ⟨q.sym, other⟩
+  | l :: rest => set rest; return ⟨q.sym, fun π => (l.lookup π).getD (other π)⟩
+
+def placedP (many : Sym → Bool) (other : Inst) : PredSym → StateM (List At) PredSym
+  | .user r => return .user (← placed many other r)
+  | .builtin b => return .builtin b
+
+/-- Puts the instances to the calls of a goal, in the order in which they stand. -/
+def placedG (many : Sym → Bool) (other : Inst) : Goal → StateM (List At) Goal
+  | .nil => return .nil
+  | .unify t u G => return .unify t u (← placedG many other G)
+  | .call p ū G => return .call (← placedP many other p) ū (← placedG many other G)
+  | .ex x τ G => return .ex x τ (← placedG many other G)
+  | .neg p ū G => return .neg (← placedP many other p) ū (← placedG many other G)
+  | .agg k d zs p ū G => return .agg k d zs (← placedP many other p) ū (← placedG many other G)
+
+def placedA (many : Sym → Bool) (other : Inst) : Action → StateM (List At) Action
+  | .call q es => return .call (← placed many other q) es
+  | .spawn q es => return .spawn (← placed many other q) es
+  | .group w q es => return .group w (← placed many other q) es
+  | .once p ū => return .once (← placedP many other p) ū
+  | .all kd d t p ū => return .all kd d t (← placedP many other p) ū
+  | a => return a
+
+def placedQ (many : Sym → Bool) (other : Inst) : Proc → StateM (List At) Proc
+  | .nil => return .nil
+  | .act a P => return .act (← placedA many other a) (← placedQ many other P)
+  | .ite p ū P Q => return .ite (← placedP many other p) ū (← placedQ many other P) (← placedQ many other Q)
+  | .par P Q => return .par (← placedQ many other P) (← placedQ many other Q)
+  | .newc c τ κ P => return .newc c τ κ (← placedQ many other P)
+  | .newf φ τ P => return .newf φ τ (← placedQ many other P)
+  | .ex x τ P => return .ex x τ (← placedQ many other P)
+  | .recvc k x ys P => return .recvc k x ys (← placedQ many other P)
+  | .on k x ys P Q => return .on k x ys (← placedQ many other P) (← placedQ many other Q)
+  | .newce c cp cm τ κ P => return .newce c cp cm τ κ (← placedQ many other P)
+
+/-! ### The whole -/
+
+/-- What each predicate uses, itself with it: as often as it gets more. -/
+def uses (cs : List (Sym × List (List Var × Goal))) : List (Sym × List Sym) :=
+  let direct := cs.map (fun (p, cls) => (p, (p :: cls.flatMap (fun c => (calledBy c.2).map Prod.fst)).eraseDups))
+  let size (l : List (Sym × List Sym)) := (l.map (fun e => e.2.length)).sum
+  let more (l : List (Sym × List Sym)) := l.map (fun (p, qs) => (p, (qs.flatMap (fun q => (l.lookup q).getD [q])).eraseDups))
+  ((List.range cs.length).foldl (fun (l, done) _ => if done then (l, true) else let l' := more l; (l', size l' == size l)) (direct, false)).1
+
+/-- Numbers for the groups (§1.9): each comes after those that it uses. -/
+def groupsOf (us : List (Sym × List Sym)) : List (Sym × Nat) :=
+  us.map (fun (p, qs) =>
+    let first := us.findIdx (fun (q, rs) => p ∈ rs && q ∈ qs)
+    (p, qs.length * (us.length + 1) + first))
+
+/-- The program of a line, with the instances if the line has them. -/
+def source (j : Json) (inst : Option Json := none) : Read Written := do
   let ext ← (← items j "ext").toList.mapM (fun c => do
     return (← number ("n " ++ (← text c "name")), Ty.ch (← type (← field c "type"))))
   let datas := (← prelude) ++ (← (← items j "data").toList.mapM dataOf)
@@ -256,27 +317,36 @@ def source (j : Json) : Read Source := do
       | _ => throw "a procedure has one clause"
     return (← text q "name", sig, ← variables c "parameters", ← process (← field c "body")))
   let main ← process (← field j "main")
-  let places := datas.flatMap (fun (_, _, alts) => (alts.map Prod.fst).zip (List.range alts.length))
-  let rank : Sym → Nat := fun g => (places.lookup g).getD 0
-  let cls : Sym → List (List Var × Goal) := fun p => (cs.lookup p).getD []
-  let D : Decls :=
-    { dataParams := fun δ => (datas.lookup δ).map Prod.fst
-      constOf := fun a => (datas.find? (fun d => d.2.2.any (fun c => c.1 == a && c.2.isEmpty && !bare a))).map Prod.fst
-      conSig := fun g => datas.findSome? (fun d =>
-        (d.2.2.find? (fun c => c.1 == g && (!c.2.isEmpty || bare g))).map (fun c => (c.2, d.1)))
-      predSig := fun p => sigs.lookup p
-      procSig := fun q => (procs.lookup q).map Prod.fst
-      -- The checker has found those eligible for which there is a bulk query; no function looks at it.
-      gpuEligible := fun p => p ∈ asked main ++ procs.flatMap (fun q => asked q.2.2.2)
-      ext := fun c => ext.lookup c
-      procClause := fun q => (procs.lookup q).map Prod.snd
-      builtinSig := tableSig rank }
-  let levs := levels cs
-  return { constructors := datas.flatMap (fun d => d.2.2.map Prod.fst), rank, level := fun p => (levs.lookup p).getD 0, clauses := cls, main
-           program :=
-            { D, predVariants := clauseVariants D cls, procVariant := procVariants D, lt := Term.Prec rank,
-              bulkExt := fun _ _ => False, interp := tableInterp rank, completions := tableRun rank,
-              aggregate := aggOf rank } }
+  let (ofPreds, ofProcs, ofMain) ← match inst with
+    | some i => do
+      let main ← (← items i "main").toList.mapM instanceOf
+      pure (← instancesOf (← field i "predicates"), ← instancesOf (← field i "procedures"), main)
+    | none => pure ([], [], [])
+  let params (sig : List ParamTy) : List TParam := sig.flatMap (fun | .val _ τ => τ.params | .prom τ => τ.params)
+  let many : Sym → Bool := fun s => ((sigs.lookup s).any (fun sig => sig.any (fun e => !e.2.params.isEmpty))) ||
+    (procs.lookup s).any (fun q => !(params q.1).isEmpty)
+  let cs := cs.map (fun (p, cls) => (p, (cls.zip (((ofPreds.lookup p).getD []) ++ List.replicate cls.length [])).map (fun (c, l) =>
+    (c.1, (placedG many .param c.2 l).1))))
+  let procs := procs.map (fun (q, sig, ys, B) => (q, sig, ys, (placedQ many .param B (((ofProcs.lookup q).bind List.head?).getD [])).1))
+  let us := uses cs
+  let bulk := (asked main ++ procs.flatMap (fun q => asked q.2.2.2)).eraseDups
+  return { datas := datas.map (fun (δ, πs, _) => (δ, πs))
+           consts := datas.flatMap (fun (δ, _, alts) => (alts.filter (fun c => c.2.isEmpty && !bare c.1)).map (fun c => (c.1, δ)))
+           cons := datas.flatMap (fun (δ, _, alts) => (alts.filter (fun c => !c.2.isEmpty || bare c.1)).map (fun c => (c.1, c.2, δ)))
+           ranks := datas.flatMap (fun (_, _, alts) => (alts.map Prod.fst).zip (List.range alts.length))
+           ext, sigs, clauses := cs, procs, main := (placedQ many (fun _ => .base .int) main ofMain).1
+           ps := (datas.flatMap (fun d => d.2.1) ++ sigs.flatMap (fun s => s.2.flatMap (fun e => e.2.params)) ++
+             procs.flatMap (fun q => params q.2.1)).eraseDups
+           levels := levels cs, groups := groupsOf us, bulk := bulk.map (fun p => (p, (us.lookup p).getD [p])) }
+
+/-- Why `checked` says no, in words: the first part that it does not accept. -/
+def whyNotChecked (W : Written) : String :=
+  if !W.declsB then "the declarations" else
+  match W.clauses.find? (fun e => !W.predB e), W.procs.find? (fun e => !W.procedureB e), W.bulk.find? (fun e => !W.flatB e.1 e.2) with
+  | some e, _, _ => s!"the clauses of {e.1}"
+  | none, some e, _ => s!"the clause of {e.1}"
+  | none, none, some e => s!"that {e.1} can be asked as a bulk query"
+  | none, none, none => if W.startB then "nothing" else "the initial process"
 
 /-! ### What a run shows -/
 

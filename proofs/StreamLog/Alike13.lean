@@ -5,7 +5,8 @@ An exploration goes on from one of two states that are the same up to renaming, 
 are, with the maps that somebody else has found: it only compares. Where it says yes, there are bijections with `Iso` (`alike_sound`).
 
 Processes hold the type instances of their calls, which are functions on the type parameters. They are compared on a list of parameters, which
-is enough if no instance changes another one (`Inst.On`); the steps keep that (`step13_instOn`).
+is enough if every instance has the same type for all others (`Inst.On`); the steps keep that (`step13_instOn`). A running program has closed
+instances only (§4.1), so this type is `int`. In the clauses as written a parameter may also stand for itself (`Inst.Within`).
 -/
 import StreamLog.Mates13
 
@@ -13,8 +14,13 @@ namespace StreamLog
 
 /-! ### Instances that change few parameters -/
 
-/-- `σ` leaves every type parameter alone that is not in the list. -/
-def Inst.On (ps : List TParam) (σ : Inst) : Prop := ∀ π, π ∉ ps → σ π = .param π
+/-- `σ` has `int` for every type parameter that is not in the list, as an instance in a running program, which is closed. -/
+def Inst.On (ps : List TParam) (σ : Inst) : Prop := ∀ π, π ∉ ps → σ π = .base .int
+
+/-- `σ` has `int` for a type parameter that is not in the list, or leaves it alone, as an instance in a clause as written. -/
+def Inst.Within (ps : List TParam) (σ : Inst) : Prop := ∀ π, π ∉ ps → σ π = .param π ∨ σ π = .base .int
+
+theorem Inst.On.within {ps : List TParam} {σ : Inst} (h : σ.On ps) : σ.Within ps := fun π hπ => .inr (h π hπ)
 
 def Inst.same (ps : List TParam) (σ σ' : Inst) : Bool := ps.all (fun π => decide (σ π = σ' π))
 
@@ -24,11 +30,13 @@ theorem Inst.same_sound {ps : List TParam} {σ σ' : Inst} (h : Inst.same ps σ 
   · exact of_decide_eq_true (List.all_eq_true.mp h π hπ)
   · rw [h₁ π hπ, h₂ π hπ]
 
-theorem Inst.On.comp {ps : List TParam} {σ σ' : Inst} (h : σ'.On ps) (hσ : σ.On ps) : (σ'.comp σ).On ps := fun π hπ => by
+theorem Inst.Within.comp {ps : List TParam} {σ σ' : Inst} (h : σ'.Within ps) (hσ : σ.On ps) : (σ'.comp σ).On ps := fun π hπ => by
   show (σ' π).isubst σ = _
-  rw [h π hπ]; exact hσ π hπ
+  rcases h π hπ with h | h
+  · rw [h]; exact hσ π hπ
+  · rw [h]; rfl
 
-theorem Inst.On.id (ps : List TParam) : Inst.id.On ps := fun _ _ => rfl
+theorem Inst.Within.id (ps : List TParam) : Inst.id.Within ps := fun _ _ => .inl rfl
 
 /-! ### The instances in a process and in a goal -/
 
@@ -137,10 +145,20 @@ theorem Goal.refs_eqs : ∀ (ts ws : List Term) (G : Goal), (Goal.eqs ts ws G).r
 
 def refsOn (ps : List TParam) (l : List Ref) : Prop := ∀ q, q ∈ l → q.inst.On ps
 
-/-- The clauses of the program change only these parameters. -/
+def refsWithin (ps : List TParam) (l : List Ref) : Prop := ∀ q, q ∈ l → q.inst.Within ps
+
+theorem refsOn.within {ps : List TParam} {l : List Ref} (h : refsOn ps l) : refsWithin ps l := fun q hq => (h q hq).within
+
+theorem refsWithin.left {ps : List TParam} {l l' : List Ref} (h : refsWithin ps (l ++ l')) : refsWithin ps l :=
+  fun q hq => h q (List.mem_append_left _ hq)
+
+theorem refsWithin.right {ps : List TParam} {l l' : List Ref} (h : refsWithin ps (l ++ l')) : refsWithin ps l' :=
+  fun q hq => h q (List.mem_append_right _ hq)
+
+/-- The clauses of the program have other types for these parameters only. -/
 structure Program.InstOn (P : Program) (cls : Sym → List (List Var × Goal)) (ps : List TParam) : Prop where
-  pred : ∀ p c, c ∈ cls p → refsOn ps c.2.refs
-  proc : ∀ q ys B, P.D.procClause q = some (ys, B) → refsOn ps B.refs
+  pred : ∀ p c, c ∈ cls p → refsWithin ps c.2.refs
+  proc : ∀ q ys B, P.D.procClause q = some (ys, B) → refsWithin ps B.refs
 
 def Task.InstOn (ps : List TParam) (t : Task) : Prop :=
   refsOn ps t.proc.refs ∧ ∀ Ξ A, t.st = .srch Ξ A → ∀ b, b ∈ Ξ → refsOn ps b.2.refs
@@ -158,7 +176,7 @@ theorem refsOn.left {l l' : List Ref} (h : refsOn ps (l ++ l')) : refsOn ps l :=
 
 theorem refsOn.right {l l' : List Ref} (h : refsOn ps (l ++ l')) : refsOn ps l' := fun q hq => h q (List.mem_append_right _ hq)
 
-theorem refsOn.tsubst {l : List Ref} (h : refsOn ps l) {σ : Inst} (hσ : σ.On ps) : refsOn ps (l.map (Ref.tsubst σ)) := by
+theorem refsWithin.tsubst {l : List Ref} (h : refsWithin ps l) {σ : Inst} (hσ : σ.On ps) : refsOn ps (l.map (Ref.tsubst σ)) := by
   intro q hq
   obtain ⟨q₀, hq₀, rfl⟩ := List.mem_map.mp hq
   exact (h q₀ hq₀).comp hσ

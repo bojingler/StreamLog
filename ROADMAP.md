@@ -615,7 +615,7 @@ None of this changes the language. In this order:
      and the graph of Lemma 10(c) to be made from a program in Lean.
    - *Four questions to the author*, whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors. **Answered** in v0.13.15 and v0.13.16: it does not.
 7. **Something proven that runs.** Until `1.0.0-beta.26` no theorem reached a program that takes the steps of a run: the proofs were about the rules, and the Rust programs were held to the rules by tests, all of them in the end by
-   one reference machine that is itself only tested. This changes in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice. All five are done, the last one for small programs:
+   one reference machine that is itself only tested. This changes in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice. All five are done, the last one for small programs, and a sixth that was not planned:
    - *The values.* **Done**: the order `≺`, unification, and the complete table of the built-ins of §1.8 are functions in Lean, with the proof that they are what the specification defines and that the table meets the conditions (B1) to (B4), which had been
      assumed of it as a whole. The Rust code agrees with them in every one of 216,000 random cases ([what runs](proofs/README.md#what-runs)). To come: the unification of the parallel runtime, which is code of its own.
    - *The search* (§3.4). **Done**: a function takes the next step of a traversal, and with a limit on its steps it follows a query to its end, negated calls and aggregates by traversals of the levels below. Its answers are proven to be those of the specification, in the same order
@@ -626,8 +626,10 @@ None of this changes the language. In this order:
    - *Bulk answers* (§3.6). **Done**, and without the certificates that were planned for them: a function computes `ext(p)(V̄)` by rounds, level by level, and is proven to find the extension of the specification, no row too many and none missing (`extF_iff`). The bulk engine is held against it in the runs that the checker
      goes through. To come: the relations of millions of rows that the engine is made for, which Lean does not compute; there a certificate would help after all.
    - *The whole machine.* **Done for small programs.** Whoever explores a program hands over the states and where each step leads; a function computes them anew and accepts only if no step is missing. The traces that it then names are exactly those that the specification allows, for the inputs that it is given (`traces_exact`, and `fed_exact` for the line protocol). The explorer of the Rust reference
-     machine finds the same ones ([what runs](proofs/README.md#what-runs)). To come, in this order: a command for users, which writes the atlas of a program of theirs; and programs that give a channel to a negated call
-     or an aggregate, for which the outcomes of other searches must be shown not to depend on names.
+     machine finds the same ones ([what runs](proofs/README.md#what-runs)). The same is there for a program of one's own, in a clone of the repository (`lowering whole`). Negated calls and aggregates may get channels
+     of the run, too, since their outcomes do not depend on names (`outcomes_blind`). To come: larger programs.
+   - *The type checker.* **Done.** The theorems on runs speak of well-typed programs, and a function in Lean says now whether a program is one, and is proven right (`Written.checked`). So they have no assumption on a program that it accepts. It says yes to all of 18,648 different programs that the Rust checker accepts. Writing it showed that
+     two assumptions of the theorem on all traces had contradicted each other for most programs, in `1.0.0-beta.30` and `1.0.0-beta.31`. To come: that it accepts every well-typed program whose types are all written down.
 
    Programs come in through the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven.
 

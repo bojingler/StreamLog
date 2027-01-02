@@ -12,7 +12,7 @@ The specification says what an implementation must do. This table says, for each
 
 | A demand on | direct | partly | compared | none |
 | --- | ---: | ---: | ---: | ---: |
-| programs | 183 | 75 | 0 | 0 |
+| programs | 185 | 73 | 0 | 0 |
 | runs | 250 | 33 | 9 | 0 |
 | the implementation | 35 | 23 | 2 | 6 |
 | mathematics | 50 | 21 | 0 | 21 |

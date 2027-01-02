@@ -325,7 +325,7 @@ the built-ins satisfy four conditions, and what is declared relational has the f
 of it, so the hypotheses do not contradict each other.
 
 A part of the development can be run. The order of values, the 34 built-ins, unification, the search with negation and aggregates, `ext(p)` by rounds, and the steps of a state are functions, each with a proof that it does what the specification defines. They make up a **checker of runs**: if it accepts a recorded run, the specification allows the trace that the run showed
-(`trace_checked`). This holds for every rule and for every well-typed program under the same hypotheses. What the checker accepts, and what it does not show, is in Section 6.
+(`trace_checked`). This holds for every rule and for every well-typed program under the same hypotheses, and a type checker that is proven right, too, says of a program whether it meets them (`Written.checked`). What the checker accepts, and what it does not show, is in Section 6.
 
 ### 4.2 How to read the proofs
 

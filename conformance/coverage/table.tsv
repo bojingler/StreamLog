@@ -417,7 +417,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 2.4:003	d86092c8698b7056	P	direct	case:N13,case:N17	
 2.4:004	2770343fabd1e80b	P	direct	test:rejections_beyond_the_table	
 2.4:005	5b6be4a40c679c52	P	direct	case:N43,case:N44,test:the_first_mistakes_are_explained	
-2.4:006	0dd65f945a7a6685	P	direct	case:N47,case:N49,case:N56,case:N50	
+2.4:006	0dd65f945a7a6685	P	direct	case:N47,case:N49,case:N56,case:N50,program:2.4-006-group-not-ground	
 2.4:007	25f43005d1d49bbc	P	partly	case:N50,case:N51,case:N48	accepts a string variable as the destination of `count`
 2.4:008	ea0de623f23cf3f6	P	direct	case:N50	
 2.4:009	a1910ea10c4b6af8	P	direct	case:N43,test:the_first_mistakes_are_explained	
@@ -445,14 +445,14 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 2.5:003	a26ed14457ea4493	P	direct	case:N58,case:N61,case:N62	
 2.5:004	dea28e14e9b048d4	P	partly	case:N63,case:B35	accepts an `on` whose branches use different promises
 2.5:005	d8b2ab0d5d06d234	P	partly	case:N06,case:O24,case:N20,case:O18	accepts `(x = "a")` in a process for `x : int`
-2.5:006	723c6750b744c4a0	P	partly	case:N06,case:N08,case:N64,case:N01	accepts `u := x` with an unbound `x`
+2.5:006	723c6750b744c4a0	P	direct	case:N06,case:N08,case:N64,case:N01,program:2.5-006-value-not-ground	
 2.5:007	9efdf75d83664029	P	partly	case:N03,case:N09	accepts `wait c(x)` on a channel
 2.5:008	da8357dc8edf2484	P	partly	case:N05,case:N12,case:O36	accepts a call `emit(x)` with an unbound `x` at a `+` position
 2.5:009	d54b7226c49d1c87	P	direct	case:N07,case:N08,case:N10,case:N12	
 2.5:010	e3c4dcabe8e6b011	P	partly	case:N64,case:N65	accepts `group φ! q(φ!)`, where the call gets the outcome's own capability
 2.5:011	2ee4a19ec12ffe77	P	direct	case:N41,test:rejections_beyond_the_table,case:B2,case:B3	
 2.5:012	1f45646cdeb1cf8a	P	direct	test:rejections_beyond_the_table,case:B5	
-2.5:013	c6689ba5e06ed89e	P	partly	test:rejections_beyond_the_table,case:N18	accepts a template with a variable that the query does not ground
+2.5:013	c6689ba5e06ed89e	P	direct	test:rejections_beyond_the_table,case:N18,program:2.5-013-template-not-ground	
 2.5:014	1429325b4aa8d6f5	P	direct	case:N52,case:N55,case:O30,case:O17	
 2.5:015	71a1377ecbf72708	P	partly	program:2.5-015-both-components,test:examples_and_fixtures_are_well_typed,case:C7,case:G10,case:N59	accepts `(φ! := 0) . 0 | (φ! := 1) . 0`
 2.5:016	7f6adb175959921c	P	direct	case:N09,test:rejections_beyond_the_table,case:N57,case:N62	
