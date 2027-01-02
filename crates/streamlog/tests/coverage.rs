@@ -305,3 +305,101 @@ fn the_documents_state_the_table_as_it_is() {
         assert!(page.contains(&row), "conformance/coverage/README.md should say: {row}");
     }
 }
+
+/// §1.1: the eight words name nothing, in either syntax; as a namespace, behind one and as a type parameter they are names like others.
+#[test]
+fn a_reserved_word_names_nothing() {
+    let formal = [
+        ("a constant", "data t = W | b\nproc q : +t\nq(x) :- (x = W) . 0\nmain = q(W) . 0\n"),
+        ("a constructor", "data t = W(int) | b\nproc q : +t\nq(x) :- (x = W(1)) . 0\nmain = q(W(1)) . 0\n"),
+        ("a data type", "data W = a | b\nproc q : +W\nq(x) :- (x = a) . 0\nmain = q(a) . 0\n"),
+        ("a predicate", "pred W : −int\nW(x) :- (x = 1) . 0\nmain = (∃x:int) once W(x) . out⟨x⟩ . 0\n"),
+        ("a table", "table W : −int\nrows (1)\nmain = (∃x:int) once W(x) . out⟨x⟩ . 0\n"),
+        ("a procedure", "proc W : +int\nW(x) :- out⟨x⟩ . 0\nmain = W(1) . 0\n"),
+        ("a channel of Ext", "ext W : ch(int)\nmain = W⟨1⟩ . 0\n"),
+        ("a channel", "main = (νW:int, 1) W⟨1⟩ . W(x) . out⟨x⟩ . 0\n"),
+        ("a future", "main = (νW:int) (W! := 1) . wait W(x) . out⟨x⟩ . 0\n"),
+        ("a variable", "main = (∃W:int) (W = 1) . out⟨W⟩ . 0\n"),
+        ("a parameter", "proc q : +int\nq(W) :- out⟨W⟩ . 0\nmain = q(1) . 0\n"),
+    ];
+    let kl1 = [
+        ("a constant", ":- data t = W | b.\n:- proc q(+t).\nq(X) :- X = W.\nmain :- q(W).\n"),
+        ("a constructor", ":- data t = W(int) | b.\n:- proc q(+t).\nq(X) :- X = W(1).\nmain :- q(W(1)).\n"),
+        ("a data type", ":- data W = a | b.\n:- proc q(+W).\nq(X) :- X = a.\nmain :- q(a).\n"),
+        ("a predicate", ":- pred W(-int).\nW(X) :- X = 1.\nmain :- once W(X), out ! X.\n"),
+        ("a table", ":- table W(-int) = {(1)}.\nmain :- once W(X), out ! X.\n"),
+        ("a procedure", ":- proc W(+int).\nW(X) :- out ! X.\nmain :- W(1).\n"),
+        ("a channel of Ext", ":- ext W : ch(int).\nmain :- W ! 1.\n"),
+    ];
+    let words = ["member", "tup", "all", "tabled", "once", "if", "wait", "spawn"];
+    let forms = formal
+        .iter()
+        .map(|(what, text)| (what, format!("ext out : ch(int)\n{text}"), Syntax::Formal))
+        .chain(kl1.iter().map(|(what, text)| (what, format!(":- ext out : ch(int).\n{text}"), Syntax::Kl1)));
+    for (what, text, syntax) in forms {
+        let with = |word: &str| checked(&text.replace('W', word), syntax);
+        with("plain").unwrap_or_else(|e| panic!("{what}, {syntax:?}: {e}"));
+        for word in words {
+            assert!(with(word).is_err(), "`{word}` is accepted as the name of {what}, {syntax:?}");
+        }
+    }
+    for word in words {
+        let text = format!(
+            "ext out : ch(int)\ndata a::{word} = {word}::c | b\nproc {word}::f : +'{word}\n{word}::f(x) :- out⟨1⟩ . 0\n\
+             proc g : +a::{word}\ng(x) :- (x = {word}::c) . {word}::f(x) . 0\nmain = g({word}::c) . 0\n"
+        );
+        checked(&text, Syntax::Formal).unwrap_or_else(|e| panic!("`{word}` in a qualified name: {e}"));
+    }
+}
+
+/// §1.2: the written forms of strings and sets, in a trace.
+#[test]
+fn strings_and_sets_are_written_as_the_specification_says() {
+    let shown = |t: &str, value: &str| {
+        let p = checked(&format!("ext out : ch({t})\nmain = out⟨{value}⟩ . 0\n"), Syntax::Formal)
+            .unwrap_or_else(|e| panic!("{value}: {e}"));
+        let machine = Machine::new(&p).unwrap();
+        let (trace, _) = run(
+            &machine,
+            &mut machine.initial(),
+            &Schedule::RoundRobin,
+            &mut Silent,
+            100,
+            &mut |_: &State, _: &Fired| Ok(()),
+        )
+        .unwrap();
+        show_trace(&trace).trim_start_matches("out!").trim_end_matches(" ✓").to_string()
+    };
+    for (n, as_written) in [(0x22, "\\\""), (0x5C, "\\\\"), (0x0A, "\\n"), (0x09, "\\t"), (0x0D, "\\r")] {
+        assert_eq!(shown("string", &format!("\"\\u{{{n:x}}}\"")), format!("\"{as_written}\""));
+    }
+    for n in (0..=0x1F)
+        .chain(0x7F..=0x9F)
+        .chain([0x2028, 0x2029, 0xFEFF])
+        .filter(|n| ![0x0A, 0x09, 0x0D].contains(n))
+    {
+        // Written with leading zeros and capitals, and shown without.
+        assert_eq!(shown("string", &format!("\"\\u{{{n:06X}}}\"")), format!("\"\\u{{{n:x}}}\""));
+    }
+    for c in [
+        ' ',
+        '\'',
+        '%',
+        '/',
+        '\u{A0}',
+        '\u{AD}',
+        'é',
+        '\u{301}',
+        '\u{200B}',
+        '\u{2027}',
+        '\u{FFFD}',
+        '𝄞',
+        '\u{10FFFF}',
+    ] {
+        assert_eq!(shown("string", &format!("\"\\u{{{:x}}}\"", u32::from(c))), format!("\"{c}\""));
+    }
+    assert_eq!(shown("set(int)", "{ 3, 1, 2, 1 }"), "{1,2,3}");
+    assert_eq!(shown("set(int)", "{ }"), "{}");
+    assert_eq!(shown("set(string)", r#"{"Z", "a", "B"}"#), r#"{"B","Z","a"}"#);
+    assert_eq!(shown("set(set(rat))", "{{1/2, 0}, {}}"), "{{},{0,1/2}}");
+}

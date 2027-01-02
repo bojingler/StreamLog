@@ -76,8 +76,8 @@ query` asks a program pure queries and prints their answers ([*Queries*](../refe
   there are no others. Every other character stands for itself, `%` included. The tools write a
   string, in programs and in values, with `\\`, `\"`, `\n`, `\t` and `\r`, with `\u{…}` in lower
   case for every other control character (U+0000 to U+001F, U+007F to U+009F) and for U+2028,
-  U+2029 and U+FEFF, and with every other character as it is. (Before 0.4.15 the escapes `\r`,
-  `\0` and `\u{…}` were written and not read.)
+  U+2029 and U+FEFF, and with every other character as it is. Since v0.13.16 the specification fixes this
+  form (§1.2), and the form of sets: `{1,2,3}`, in ascending order and without spaces.
 - `%` starts a comment that runs to the end of the line. Some comments speak to the tools:
   `% events:` and the others of `streamlog test` ([*Tests*](../reference/testing.md#tests)).
 - A **line** ends at LF, alone or after CR. A CR alone is white space and ends no line.

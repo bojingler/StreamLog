@@ -4,7 +4,7 @@ The specification says what an implementation must do. This table says, for each
 
 | File | What it holds |
 | --- | --- |
-| `units.py`, `units.tsv` | the normative sections (§1, §2 without the cases of §2.6, §3 without its examples, §4.4, §5) cut into 1,179 numbered units: each sentence, each rule, each row of a table |
+| `units.py`, `units.tsv` | the normative sections (§1, §2 without the cases of §2.6, §3 without its examples, §4.4, §5) cut into 1,193 numbered units: each sentence, each rule, each row of a table |
 | `table.tsv` | for each unit what kind of demand it makes, how well it is held, by which checks, and what would go unnoticed |
 | `programs/` | small programs for units that nothing held when the table was first made. Each names its unit, and what must happen |
 
@@ -12,12 +12,12 @@ The specification says what an implementation must do. This table says, for each
 
 | A demand on | direct | partly | compared | none |
 | --- | ---: | ---: | ---: | ---: |
-| programs | 179 | 77 | 0 | 0 |
-| runs | 242 | 33 | 9 | 0 |
+| programs | 183 | 75 | 0 | 0 |
+| runs | 250 | 33 | 9 | 0 |
 | the implementation | 35 | 23 | 2 | 6 |
-| mathematics | 50 | 20 | 0 | 21 |
+| mathematics | 50 | 21 | 0 | 21 |
 
-482 further units are definitions, notation, motives and examples that demand nothing beyond what other units say.
+485 further units are definitions, notation, motives and examples that demand nothing beyond what other units say.
 
 - **direct**: a check fixes what the unit says, and would fail if an implementation did otherwise.
 - **partly**: it does so for a part of it, or for one case of several.

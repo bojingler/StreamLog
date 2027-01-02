@@ -40,7 +40,7 @@ StreamLog takes up this line. From our point of view the project left four thing
 - **A language design** that combines encapsulated search, concurrent tasks, linear promises that can travel in messages, groups that report failure as a value, and Datalog with stratified
   negation and aggregates. Each of these exists elsewhere, and some languages join several: Flix has Datalog, channels and structured concurrency [40, 58], and the Verse calculus has the first and all
   answers of a search as expressions [57]. We know of none that has them all.
-- **A specification**, v0.13.14, with typing rules, an operational semantics, theorems with proof sketches, and test cases whose verdicts were derived by hand.
+- **A specification**, v0.13.16, with typing rules, an operational semantics, theorems with proof sketches, and test cases whose verdicts were derived by hand.
 - **A mechanization in Lean 4** of the specification's theorems, with a list of what each result assumes and how each rule was read (Section 4). The proofs, the checker and the machines found nine errors
   in the specification, and independent readers a tenth.
 - **An implementation** with a reference machine that is slow and literal, and a parallel runtime and a bulk engine that are neither (Section 5).
@@ -484,7 +484,7 @@ No proof reaches the code. Instead there is a chain, in which each part is compa
 
 | Method | What is compared | Its limits |
 | --- | --- | --- |
-| **Required cases** | 387 cases on the runtime and each device, 377 on the reference machine: the examples and cases of the specification, with verdicts and traces derived by hand, and cases of our own | They show the cases that somebody thought of |
+| **Required cases** | 388 cases on the runtime and each device, 378 on the reference machine: the examples and cases of the specification, with verdicts and traces derived by hand, and cases of our own | They show the cases that somebody thought of |
 | **State validation** | On the reference machine, `Δ ⊢ S` after every transition, for cases and generated programs. The validator itself is tested with states that it must reject | Validator and machine were written from the same reading |
 | **Exhaustive exploration** | Every interleaving of the concurrent cases and of small programs | Small programs only |
 | **Runs as executions** | Generated well-typed programs run on the parallel runtime; the reference machine must find an execution with the same events and end | Programs that the generators do not make; schedules that did not occur |
@@ -701,7 +701,7 @@ Commands are run in a clone of the [repository](https://github.com/bojingler/Str
 | The theorems in Lean, no `sorry`, no further axiom | `lake build` in `proofs/`; statements in `StreamLog/Standing13.lean` and `StreamLog/Theorems45v13.lean`; each name with its assumptions in [`proofs/README.md`](../proofs/README.md) |
 | The hypotheses can be met | `standing` in `proofs/StreamLog/RegressionExt.lean` |
 | Errata | [`spec/ERRATA.md`](../spec/ERRATA.md) |
-| 387 and 377 required cases | `streamlog conform conformance`; the same with `--machine psi` |
+| 388 and 378 required cases | `streamlog conform conformance`; the same with `--machine psi` |
 | Generated programs, validation, differential tests | `cargo test`; `STREAMLOG_PROPERTY_RUNS=2000` for longer runs ([building.md](implementation/building.md)) |
 | Model checking | `RUSTFLAGS="--cfg loom" cargo test --release -p streamlog-pim --lib model` |
 | Device conformance | `streamlog devices`; `streamlog device check <name>`; `streamlog conform --device <name>` |

@@ -8,7 +8,7 @@ done.
 
 The versions, the order of the releases and the decisions listed under *Decided* are
 agreed. The language is defined by the specification, which its author closed at v0.13.12 on
-2026-12-24 and reopened on 2027-01-01 for corrections; v0.13.14 is in force. The implementation does not edit it: what comes after 1.0 names what a later version of
+2026-12-24 and reopened on 2027-01-01 for corrections; v0.13.16 is in force. The implementation does not edit it: what comes after 1.0 names what a later version of
 the specification would have to take up, and its text is for its author to write. Where the implementation disagrees with a verdict of the specification,
 the finding goes to `spec/ERRATA.md`.
 
@@ -366,7 +366,7 @@ The alpha releases were `0.1.0`, `0.2.0`, `0.3.0` and `0.4.0`, and within the la
 with TCP, `0.4.10`, the same with a crash repaired, and `0.4.22`, a correction release. A `0.5.0` was
 planned for closing the language; its work went into the pushes `0.4.11` to `0.4.23`.
 
-The specification has versions of its own and stands at v0.13.14 (2027-01-01: errata E11 and E12 corrected in v0.13.13 of the same day, which was erratum E10 corrected in v0.13.12 of 2026-12-24, which was v0.13 of 2026-12-17
+The specification has versions of its own and stands at v0.13.16 (2027-01-02: what readers of the text had found open is decided, after errata E11 and E12 in v0.13.14 and E10 in v0.13.13, both of 2027-01-01, all corrected in v0.13.12 of 2026-12-24, which was v0.13 of 2026-12-17
 with errata E5 to E9 corrected, depth-first search fixed as the meaning of the forms that search, a
 rule for what a later version may take from a program, one for library modules and their open types,
 and one written form for every value). v0.13 brought channels that close, promises carried by
@@ -613,7 +613,7 @@ None of this changes the language. In this order:
    - *The three checkers stay*, as further judges of generated programs before a release that changes the checker or the specification.
    - *The step before a lemma.* E10 hid where the proof takes something as given. The list of what the development takes as data ([`proofs/README.md`](proofs/README.md)) is to be read once for this alone,
      and the graph of Lemma 10(c) to be made from a program in Lean.
-   - *Four questions to the author*: whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors.
+   - *Four questions to the author*, whether the text means to allow what only our concrete syntax refuses, such as a data type without constructors. **Answered** in v0.13.15 and v0.13.16: it does not.
 7. **Something proven that runs.** Until `1.0.0-beta.26` no theorem reached a program that takes the steps of a run: the proofs were about the rules, and the Rust programs were held to the rules by tests, all of them in the end by
    one reference machine that is itself only tested. This changes in five steps (*Decided*, items 53 and 56), each of use by itself, and in an order in which nothing is made twice. All five are done, the last one for small programs:
    - *The values.* **Done**: the order `≺`, unification, and the complete table of the built-ins of §1.8 are functions in Lean, with the proof that they are what the specification defines and that the table meets the conditions (B1) to (B4), which had been
@@ -621,12 +621,12 @@ None of this changes the language. In this order:
    - *The search* (§3.4). **Done**: a function takes the next step of a traversal, and with a limit on its steps it follows a query to its end, negated calls and aggregates by traversals of the levels below. Its answers are proven to be those of the specification, in the same order
      (`search_correct`), and it says so if the steps were not enough. The Rust reference machine gives the same answers in 5,630 searches of programs that are read into Lean from the neutral form. To come: the searches of the parallel runtime, held against it directly.
    - *A checker of runs.* **Done.** The parallel runtime can record a run, `streamlog replay` finds the steps between what was recorded, and a checker in Lean computes each of them anew. **If it accepts a trace, the specification allows it** (`trace_checked`), for every well-typed program,
-     whoever found the steps. It accepted every one of 7,244 runs, 3,456 of them of the parallel runtime, and noticed all planted faults that can be seen ([what runs](proofs/README.md#what-runs)). To come: larger programs, for which the literal reference machine is too slow; a command for users that needs less than a clone of the repository; and runs that
-     wait for input, which have no end yet to compare.
+     whoever found the steps. It accepted every one of 7,244 runs, 3,456 of them of the parallel runtime, and noticed all planted faults that can be seen ([what runs](proofs/README.md#what-runs)). To come: larger programs, for which the literal reference machine is too slow; and a command for users that needs less than a clone of the repository. Runs that
+     wait for input are checked, too, since `1.0.0-beta.31`.
    - *Bulk answers* (§3.6). **Done**, and without the certificates that were planned for them: a function computes `ext(p)(V̄)` by rounds, level by level, and is proven to find the extension of the specification, no row too many and none missing (`extF_iff`). The bulk engine is held against it in the runs that the checker
      goes through. To come: the relations of millions of rows that the engine is made for, which Lean does not compute; there a certificate would help after all.
-   - *The whole machine.* **Done for small programs without input.** Whoever explores a program hands over the states and where each step leads; a function computes them anew and accepts only if no step is missing. The traces that it then names are exactly those that the specification allows (`traces_exact`). The explorer of the Rust reference
-     machine finds the same ones ([what runs](proofs/README.md#what-runs)). To come, in this order: programs that read input; a command for users, which writes the atlas of a program of theirs; and programs that give a channel to a negated call
+   - *The whole machine.* **Done for small programs.** Whoever explores a program hands over the states and where each step leads; a function computes them anew and accepts only if no step is missing. The traces that it then names are exactly those that the specification allows, for the inputs that it is given (`traces_exact`, and `fed_exact` for the line protocol). The explorer of the Rust reference
+     machine finds the same ones ([what runs](proofs/README.md#what-runs)). To come, in this order: a command for users, which writes the atlas of a program of theirs; and programs that give a channel to a negated call
      or an aggregate, for which the outcomes of other searches must be shown not to depend on names.
 
    Programs come in through the neutral form of the [experiment](experiments/lowering/FORMAT.md), read by a small program that is not proven.
@@ -640,6 +640,7 @@ None of this changes the language. In this order:
    - *`streamlog query` for relations.* It searches as Prolog does, so a rule that calls itself first goes round for ever, also where `tabled all` and `explain` answer at once. It should say so, or compute the relation when asked to.
    - *Tasks that are stuck while others go on* are to be reported without `--inspect`.
    - *Comparisons that others would accept*: FlowLog, Ascent and SRDatalog run by ourselves on one machine, with the program analyses that they use, also where StreamLog will be behind.
+   - *What a query can use, and no more, for every relation.* A predicate without relation parameters is computed whole when the program is loaded, also if a query names one node of a graph with millions. Since v0.13.15 the specification leaves it to us when and how much of an extension is computed (§5), so the means that we have for relations as arguments may serve these, too.
    - *The order of joins* by an optimizer, and then joins that are optimal in the worst case. More work on GPUs waits for this.
    - *Aggregates inside a recursion*, for shortest paths and the like, which Flix and Soufflé have. It is a change of the language, so its text comes first, and it may come after 1.0.
    - *Fewer versions*, which somebody outside can follow. And later an interface for C or Python, and a language server.
@@ -1070,7 +1071,9 @@ user and, where it reached the language, by specification v0.11:
 51. **The specification is reopened**, by its author on 2027-01-01, for corrections. v0.13.13 corrects erratum E10, and v0.13.14 errata E11 and E12, in the sense that the implementation suggested: the call of a
     group counts as a use of the procedure (§1.9). No rule and no required trace changed, and no program that was accepted is refused, since the checker had always counted it. What Beta
     promises to programs stands. The six quiet months that `1.0.0` asks for begin anew with this day. It **stays open for some days** (the owner, the same evening), so that what the check by another
-    model and the next proofs find can go into one version together. The six quiet months before `1.0.0` begin when it is closed again.
+    model and the next proofs find can go into one version together. The six quiet months before `1.0.0` begin when it is closed again. On 2027-01-02 v0.13.15 and v0.13.16 decided all that had been
+    collected: table rows take no ascriptions, a data type has a case, the eight reserved words name nothing, strings and sets have one written form, a doomed task takes no rule but two, and when an extension is computed is free. Each time it is the reading that the checker had, so nothing is refused
+    that was accepted. The server of §3.10 with ends became the required case B47.
 52. **What the experiment with independent type checkers showed goes into the plan and the documents**, asked for by the owner on 2027-01-01 (*The beta period*, item 6).
 53. **The reference machine is to be proven**, decided by the owner on 2027-01-01 (*The beta period*, item 7). The occasion was a comparison with Axon, a compiler written in Lean by an agent (M. Rinard,
     [Testing, Credible Compilation, and Verification in the Axon Verified Compiler](https://arxiv.org/abs/2605.01660), 2026): its theorem is about a program that runs, ours are about rules. Neither reaches

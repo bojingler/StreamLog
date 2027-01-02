@@ -1,4 +1,4 @@
-% unit: 3.3:051
+% unit: 3.3:052
 :- ext out : ch(int).
 :- proc prod(+snd(int)).
 prod(C) :- C ! 1, 1 = 2, C ! 3.

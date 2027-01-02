@@ -25,60 +25,61 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 1.1:024	73f0eee06bbe36f4	P	partly	case:N40,test:qualified_names_are_declared_and_run_on_every_machine_device_and_syntax,case:O40,case:O42	resolves an undeclared `append` to the declared `lists::append` instead of refusing it
 1.1:025	e00518fdb7481775	P	direct	case:N40,case:O40,test:qualified_names_are_declared_and_run_on_every_machine_device_and_syntax	
 1.1:026	75fb51e554b52589	P	partly	test:qualified_names_are_declared_and_run_on_every_machine_device_and_syntax	accepts an `Ext` channel, a future or a type parameter with a qualified name
-1.1:027	1d3b418e700ef422	P	partly	test:the_document_lists_the_reserved_words	accepts a predicate named `tup` or a procedure named `tabled`
-1.1:028	08cc0aca8cf20afb	P	direct	case:N34,case:N68,test:the_names_of_types_are_reserved_as_type_names_only	
-1.1:029	44393b31d5351856	P	direct	test:the_names_of_types_are_reserved_as_type_names_only,case:N68,case:N34	
-1.1:030	3aaffa8b4a1d02b6	P	direct	test:the_names_of_types_are_reserved_as_type_names_only,case:N69	
-1.1:031	3e1792b963530cb6	P	partly	case:N34	accepts a predicate named `pair` or a constructor named `some`
-1.1:032	4bc03d87c7eed05a	P	partly	case:N38,case:N69,test:the_names_of_types_are_reserved_as_type_names_only	refuses a program that declares a data type `t` and a predicate `t`
-1.1:033	0eba2e2041278847	D	-		
-1.1:034	a950a2d00cd62bae	D	-		
-1.1:035	6f59ab7645898fdf	P	partly	test:the_words_of_later_forms_are_names_like_any_other	reserves a new word outside the ten that the test tries, for instance `yield`
-1.1:036	0d4b43a08e0f725b	P	partly	case:B18,test:a_new_channel_under_a_freed_number_is_not_closed,test:nothing_moves_while_a_run_is_paused	refuses a procedure named `group` or a predicate named `on`
-1.1:037	69c44d91aa1f2cc2	P	direct	test:the_places_where_later_forms_can_begin_are_free,test:the_place_after_a_type_is_free_for_annotations	
-1.1:038	16f80579d901cfc4	P	direct	test:the_words_of_later_forms_are_names_like_any_other	
-1.1:039	6682e2d1705b0c40	D	-		
-1.1:040	f452891b27141c0b	P	direct	test:a_decimal_is_no_program	
-1.1:041	45bf66ed5f6c5cae	P	direct	test:a_decimal_is_no_program	
-1.1:042	fe871613d70e3201	P	direct	test:a_decimal_is_no_program	
-1.1:043	62f63fbadf4718f1	D	-		
-1.1:044	2a54a9341269613e	P	direct	test:a_number_with_a_suffix_is_no_program	
-1.1:045	5aa1c9bdc946bc0f	P	direct	test:a_number_with_a_suffix_is_no_program	
-1.1:046	bfa627ac2d62041c	D	-		
-1.1:047	3c2a949a369e42dd	D	-		
-1.1:048	0d054fa797ce1e6b	P	direct	test:qualified_names_and_large_numerals_are_single_tokens	
-1.1:049	bc4d9d4f5cf13d70	D	-		
-1.1:050	25045520e4c5b81b	D	-		
-1.1:051	ec24eb828524507a	D	-		
-1.1:052	b8a4d8b00b17547c	I	partly	test:a_module_keeps_to_its_namespace,test:every_name_of_a_module_is_in_its_namespace,test:every_module_passes_its_tests_on_both_machines	ships a module whose namespace is a reserved one
-1.1:053	17d11c6394bded47	I	direct	test:a_module_keeps_to_its_namespace,test:every_name_of_a_module_is_in_its_namespace	
-1.1:054	93699ab35db8c588	I	direct	test:a_module_keeps_to_its_namespace	
-1.1:055	8bf6d7086122469d	P	direct	case:O42	
-1.1:056	60707568cee8d097	I	direct	test:public_signatures_name_public_types	
-1.1:057	1e82ce8483c644d7	P	partly	case:O42	accepts an own part that builds a value with a hidden constructor
-1.1:058	3276837a10ef962e	P	partly	case:O40,test:every_module_passes_its_tests_on_both_machines,test:the_answers_of_a_query_are_printed_one_per_line,test:the_answers_are_those_of_the_reference_traversal_in_order	evaluates a module predicate natively, with another search order than its clauses
-1.1:059	e6fc9d7f65be7707	D	-		
-1.1:060	a9993449386643c5	P	direct	case:O42	
-1.1:061	e896660a3b43d601	P	direct	case:O42	
-1.1:062	9f03f7a379239d12	I	partly	test:every_module_passes_its_tests_on_both_machines,test:the_answers_of_a_query_are_printed_one_per_line,test:the_answers_are_those_of_the_reference_traversal_in_order,test:every_public_predicate_has_a_measure	a later version gives the answers of a public predicate in another order
-1.1:063	f8246b70551bb42a	D	-		
-1.1:064	97ed834038009920	I	none		a later version of a module makes an eligible public predicate ineligible
-1.1:065	7dca237368ef6b31	I	none		a later version reorders the hidden constructors of `host::message`
-1.1:066	c5ef5539e40921fc	I	partly	case:O40,case:O42,test:every_module_passes_its_tests_on_both_machines,test:a_module_keeps_to_its_namespace	a later version drops a public name, with its line in the document
-1.1:067	e2c05ace9e06fbe5	I	none		the document of a module does not say whether a public type is open or closed
-1.1:068	80db59fb411b55cb	I	partly	test:published_types_keep_their_cases,case:O43	adds a case to `std::error` or `std::outcome`
-1.1:069	59cb11b0bc00f24a	D	-		
-1.1:070	0df78f4a4e011b4e	I	direct	test:published_types_keep_their_cases	
-1.1:071	d20518e8a3fd9672	I	none		a new case of an open type carries a channel, so the type is no longer name-free
-1.1:072	514b1694c7f285b7	D	-		
-1.1:073	0d26eb2ebcfc1657	P	direct	case:O43	
-1.1:074	0b11658aa6b80d7e	D	-		
-1.1:075	ccdf96bc3caba9ea	D	-		
-1.1:076	2b0487e99518bb19	I	none		declares the closed type `host::link` open in a later version
-1.1:077	585327fd4b6b4dc7	D	-		
-1.1:078	5c76ca87ac3b9680	R	direct	case:B21,test:a_new_channel_under_a_freed_number_is_not_closed,case:B43,test:examples_produce_the_traces_of_the_specification	
-1.1:079	6dadbac379f5218f	D	-		
-1.2:001	7f5d77fb3405c320	P	partly	test:examples_and_fixtures_are_well_typed,test:the_names_of_types_are_reserved_as_type_names_only,case:N54	refuses a type of the grammar such as `rcv(set(rat))` inside a data type
+1.1:027	e27a24e74abe1790	P	direct	test:a_reserved_word_names_nothing,test:the_document_lists_the_reserved_words	
+1.1:028	2b24815eb5e2d61c	P	direct	test:a_reserved_word_names_nothing	
+1.1:029	08cc0aca8cf20afb	P	direct	case:N34,case:N68,test:the_names_of_types_are_reserved_as_type_names_only	
+1.1:030	44393b31d5351856	P	direct	test:the_names_of_types_are_reserved_as_type_names_only,case:N68,case:N34	
+1.1:031	3aaffa8b4a1d02b6	P	direct	test:the_names_of_types_are_reserved_as_type_names_only,case:N69	
+1.1:032	3e1792b963530cb6	P	partly	case:N34	accepts a predicate named `pair` or a constructor named `some`
+1.1:033	4bc03d87c7eed05a	P	partly	case:N38,case:N69,test:the_names_of_types_are_reserved_as_type_names_only	refuses a program that declares a data type `t` and a predicate `t`
+1.1:034	0eba2e2041278847	D	-		
+1.1:035	a950a2d00cd62bae	D	-		
+1.1:036	6f59ab7645898fdf	P	partly	test:the_words_of_later_forms_are_names_like_any_other	reserves a new word outside the ten that the test tries, for instance `yield`
+1.1:037	0d4b43a08e0f725b	P	partly	case:B18,test:a_new_channel_under_a_freed_number_is_not_closed,test:nothing_moves_while_a_run_is_paused	refuses a procedure named `group` or a predicate named `on`
+1.1:038	69c44d91aa1f2cc2	P	direct	test:the_places_where_later_forms_can_begin_are_free,test:the_place_after_a_type_is_free_for_annotations	
+1.1:039	16f80579d901cfc4	P	direct	test:the_words_of_later_forms_are_names_like_any_other	
+1.1:040	6682e2d1705b0c40	D	-		
+1.1:041	f452891b27141c0b	P	direct	test:a_decimal_is_no_program	
+1.1:042	45bf66ed5f6c5cae	P	direct	test:a_decimal_is_no_program	
+1.1:043	fe871613d70e3201	P	direct	test:a_decimal_is_no_program	
+1.1:044	62f63fbadf4718f1	D	-		
+1.1:045	2a54a9341269613e	P	direct	test:a_number_with_a_suffix_is_no_program	
+1.1:046	5aa1c9bdc946bc0f	P	direct	test:a_number_with_a_suffix_is_no_program	
+1.1:047	bfa627ac2d62041c	D	-		
+1.1:048	3c2a949a369e42dd	D	-		
+1.1:049	0d054fa797ce1e6b	P	direct	test:qualified_names_and_large_numerals_are_single_tokens	
+1.1:050	bc4d9d4f5cf13d70	D	-		
+1.1:051	25045520e4c5b81b	D	-		
+1.1:052	ec24eb828524507a	D	-		
+1.1:053	b8a4d8b00b17547c	I	partly	test:a_module_keeps_to_its_namespace,test:every_name_of_a_module_is_in_its_namespace,test:every_module_passes_its_tests_on_both_machines	ships a module whose namespace is a reserved one
+1.1:054	17d11c6394bded47	I	direct	test:a_module_keeps_to_its_namespace,test:every_name_of_a_module_is_in_its_namespace	
+1.1:055	93699ab35db8c588	I	direct	test:a_module_keeps_to_its_namespace	
+1.1:056	8bf6d7086122469d	P	direct	case:O42	
+1.1:057	60707568cee8d097	I	direct	test:public_signatures_name_public_types	
+1.1:058	1e82ce8483c644d7	P	partly	case:O42	accepts an own part that builds a value with a hidden constructor
+1.1:059	3276837a10ef962e	P	partly	case:O40,test:every_module_passes_its_tests_on_both_machines,test:the_answers_of_a_query_are_printed_one_per_line,test:the_answers_are_those_of_the_reference_traversal_in_order	evaluates a module predicate natively, with another search order than its clauses
+1.1:060	e6fc9d7f65be7707	D	-		
+1.1:061	a9993449386643c5	P	direct	case:O42	
+1.1:062	e896660a3b43d601	P	direct	case:O42	
+1.1:063	9f03f7a379239d12	I	partly	test:every_module_passes_its_tests_on_both_machines,test:the_answers_of_a_query_are_printed_one_per_line,test:the_answers_are_those_of_the_reference_traversal_in_order,test:every_public_predicate_has_a_measure	a later version gives the answers of a public predicate in another order
+1.1:064	f8246b70551bb42a	D	-		
+1.1:065	97ed834038009920	I	none		a later version of a module makes an eligible public predicate ineligible
+1.1:066	7dca237368ef6b31	I	none		a later version reorders the hidden constructors of `host::message`
+1.1:067	c5ef5539e40921fc	I	partly	case:O40,case:O42,test:every_module_passes_its_tests_on_both_machines,test:a_module_keeps_to_its_namespace	a later version drops a public name, with its line in the document
+1.1:068	e2c05ace9e06fbe5	I	none		the document of a module does not say whether a public type is open or closed
+1.1:069	80db59fb411b55cb	I	partly	test:published_types_keep_their_cases,case:O43	adds a case to `std::error` or `std::outcome`
+1.1:070	59cb11b0bc00f24a	D	-		
+1.1:071	0df78f4a4e011b4e	I	direct	test:published_types_keep_their_cases	
+1.1:072	d20518e8a3fd9672	I	none		a new case of an open type carries a channel, so the type is no longer name-free
+1.1:073	514b1694c7f285b7	D	-		
+1.1:074	0d26eb2ebcfc1657	P	direct	case:O43	
+1.1:075	0b11658aa6b80d7e	D	-		
+1.1:076	ccdf96bc3caba9ea	D	-		
+1.1:077	2b0487e99518bb19	I	none		declares the closed type `host::link` open in a later version
+1.1:078	585327fd4b6b4dc7	D	-		
+1.1:079	5c76ca87ac3b9680	R	direct	case:B21,test:a_new_channel_under_a_freed_number_is_not_closed,case:B43,test:examples_produce_the_traces_of_the_specification	
+1.1:080	6dadbac379f5218f	D	-		
+1.2:001	429465446d229be5	P	partly	test:examples_and_fixtures_are_well_typed,test:the_names_of_types_are_reserved_as_type_names_only,case:N54,program:1.2-001-no-case	refuses a type of the grammar such as `rcv(set(rat))` inside a data type
 1.2:002	7fd06811acaa666c	D	-		
 1.2:003	1265a7055aafbe63	P	partly	case:N62,test:a_capability_travels_in_a_message	refuses, or confuses, a message type with two or more write capabilities
 1.2:004	47f6a77834a97ef4	P	direct	test:a_future_and_its_channel_reachable_only_through_a_queue_survive,case:B21,test:examples_produce_the_traces_of_the_specification,test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach	
@@ -107,55 +108,62 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 1.2:027	b582395ed9bd9ea3	R	direct	case:B22,case:B23,test:lowest_terms_and_positive_denominator	
 1.2:028	cc42b828a8536ef4	R	direct	case:B23,case:B34	
 1.2:029	ff4fcbb80c0fb65b	R	direct	test:a_value_is_written_the_same_wherever_it_is_shown,case:B19,test:examples_produce_the_traces_of_the_specification,test:the_examples_of_the_specification	
-1.2:030	e62a0276d2bd7973	R	direct	test:a_value_is_written_the_same_wherever_it_is_shown,case:B19,case:O15	
-1.2:031	fab7ffc63bc59b80	P	direct	test:inputs_are_read_at_the_payload_type_rationals_included	
-1.2:032	ab57c1fd1583622b	R	direct	test:every_string_is_read_as_it_is_written,test:strings_count_scalar_values	
-1.2:033	b560905d75d6be5c	R	partly	test:a_text_is_equal_ordered_and_hashed_as_what_it_says,test:a_string_a_run_writes_is_an_input_of_the_next,case:B14	`ord::eq` takes `é` and `e` with a combining accent for equal
-1.2:034	482343d98cccc5f1	R	direct	test:strings_count_scalar_values,test:characters_are_those_that_counting_from_the_front_gives	
-1.2:035	f98ca218d4690528	D	-		
-1.2:036	4e8473c9e0efee2f	P	partly	test:name_free_unknowns_reject_channels_and_unmarked_parameters,case:N38	does not look into the constructor arguments of a declared type
-1.2:037	827a3abebb3096e1	P	partly	test:name_free_unknowns_reject_channels_and_unmarked_parameters,test:rejections_beyond_the_table,case:N14,case:N38	accepts `set(d)` for `data d = box(ch(int))`
-1.2:038	486cdd48f4ac9999	P	direct	case:N27,case:N38,test:name_free_unknowns_reject_channels_and_unmarked_parameters	
-1.2:039	11296b66c18c2f02	P	direct	test:name_free_unknowns_reject_channels_and_unmarked_parameters	
-1.2:040	c4b5b8c486cc11e8	P	direct	program:1.2-040-no-value	
-1.2:041	e8ef3f9e7df93144	P	partly	test:rejections_beyond_the_table,case:N30	accepts an uninhabited payload type on `Ext`
-1.2:042	5b9e762e20afc2eb	M	partly	lean:lemma10_c	
-1.2:043	b0bae45f01449133	M	direct	lean:Ty.Inhab.value,lean:HasTy.names_nameFree,lean:HasTy.to_empty_world	
-1.2:044	5b6f79d2e11f634b	P	direct	program:1.2-045-column-with-names	
-1.2:045	19b2cf765c3b66f7	P	direct	program:1.2-045-column-with-names	
-1.2:046	b25f591e7f1bd78b	R	partly	case:B26,test:order_is_numeric_across_both_kinds,case:B27,test:plain_terms_are_in_the_order_of_all_terms	orders `{}` or `nil` by the type at which it stands
-1.2:047	336f8e73af5438e1	R	direct	case:B14,test:a_text_is_equal_ordered_and_hashed_as_what_it_says,test:order_is_numeric_across_both_kinds,case:G21	
-1.2:048	4978d9745d75414b	R	direct	test:data_order_is_declaration_order,case:G25,case:G20,test:a_value_is_written_the_same_wherever_it_is_shown	
-1.2:049	13c799ad78709069	R	direct	test:set_prefix_is_smaller,test:tests_compare_by_the_canonical_order,case:O9	
-1.2:050	9c87cb083c0aa303	R	partly	test:rows_ascend_and_each_is_there_once,test:many_distinct_codes_leave_no_room_for_two_in_a_word,test:a_table_by_columns_has_the_rows_of_one_by_rows	the order itself compares the last column of a row first
-1.2:051	892b00108b6495dd	M	direct	lean:orderOk_of_prec,lean:Term.Prec.total	
-1.2:052	554b08a54a8251fd	M	direct	lean:Term.Prec.total	
-1.2:053	602df933ee778ce4	P	direct	program:1.2-045-column-with-names	
-1.2:054	aca3b4b6633fde84	P	direct	case:N14,case:N28	
-1.2:055	14c2c3b92b2a9b6e	P	direct	test:rejections_beyond_the_table,case:N29	
+1.2:030	45bbb511f57c4cde	R	direct	test:strings_and_sets_are_written_as_the_specification_says,case:G21	
+1.2:031	b8008abe12645956	R	direct	test:strings_and_sets_are_written_as_the_specification_says,test:every_string_is_read_as_it_is_written	
+1.2:032	25cf56efcdc16243	R	direct	test:strings_and_sets_are_written_as_the_specification_says	
+1.2:033	f782ab376f808271	R	direct	test:strings_and_sets_are_written_as_the_specification_says	
+1.2:034	8e9f89ca392ea92c	R	direct	test:strings_and_sets_are_written_as_the_specification_says	
+1.2:035	6ea78af540e4207b	R	direct	test:every_string_is_read_as_it_is_written	
+1.2:036	e62a0276d2bd7973	R	direct	test:a_value_is_written_the_same_wherever_it_is_shown,case:B19,case:O15	
+1.2:037	fab7ffc63bc59b80	P	direct	test:inputs_are_read_at_the_payload_type_rationals_included	
+1.2:038	ab57c1fd1583622b	R	direct	test:every_string_is_read_as_it_is_written,test:strings_count_scalar_values	
+1.2:039	b560905d75d6be5c	R	partly	test:a_text_is_equal_ordered_and_hashed_as_what_it_says,test:a_string_a_run_writes_is_an_input_of_the_next,case:B14	`ord::eq` takes `é` and `e` with a combining accent for equal
+1.2:040	482343d98cccc5f1	R	direct	test:strings_count_scalar_values,test:characters_are_those_that_counting_from_the_front_gives	
+1.2:041	f98ca218d4690528	D	-		
+1.2:042	4e8473c9e0efee2f	P	partly	test:name_free_unknowns_reject_channels_and_unmarked_parameters,case:N38	does not look into the constructor arguments of a declared type
+1.2:043	827a3abebb3096e1	P	partly	test:name_free_unknowns_reject_channels_and_unmarked_parameters,test:rejections_beyond_the_table,case:N14,case:N38	accepts `set(d)` for `data d = box(ch(int))`
+1.2:044	486cdd48f4ac9999	P	direct	case:N27,case:N38,test:name_free_unknowns_reject_channels_and_unmarked_parameters	
+1.2:045	11296b66c18c2f02	P	direct	test:name_free_unknowns_reject_channels_and_unmarked_parameters	
+1.2:046	c4b5b8c486cc11e8	P	direct	program:1.2-046-no-value	
+1.2:047	e8ef3f9e7df93144	P	partly	test:rejections_beyond_the_table,case:N30	accepts an uninhabited payload type on `Ext`
+1.2:048	5b9e762e20afc2eb	M	partly	lean:lemma10_c	
+1.2:049	b0bae45f01449133	M	direct	lean:Ty.Inhab.value,lean:HasTy.names_nameFree,lean:HasTy.to_empty_world	
+1.2:050	5b6f79d2e11f634b	P	direct	program:1.2-051-column-with-names	
+1.2:051	19b2cf765c3b66f7	P	direct	program:1.2-051-column-with-names	
+1.2:052	b25f591e7f1bd78b	R	partly	case:B26,test:order_is_numeric_across_both_kinds,case:B27,test:plain_terms_are_in_the_order_of_all_terms	orders `{}` or `nil` by the type at which it stands
+1.2:053	336f8e73af5438e1	R	direct	case:B14,test:a_text_is_equal_ordered_and_hashed_as_what_it_says,test:order_is_numeric_across_both_kinds,case:G21	
+1.2:054	4978d9745d75414b	R	direct	test:data_order_is_declaration_order,case:G25,case:G20,test:a_value_is_written_the_same_wherever_it_is_shown	
+1.2:055	13c799ad78709069	R	direct	test:set_prefix_is_smaller,test:tests_compare_by_the_canonical_order,case:O9	
+1.2:056	9c87cb083c0aa303	R	partly	test:rows_ascend_and_each_is_there_once,test:many_distinct_codes_leave_no_room_for_two_in_a_word,test:a_table_by_columns_has_the_rows_of_one_by_rows	the order itself compares the last column of a row first
+1.2:057	892b00108b6495dd	M	direct	lean:orderOk_of_prec,lean:Term.Prec.total	
+1.2:058	554b08a54a8251fd	M	direct	lean:Term.Prec.total	
+1.2:059	602df933ee778ce4	P	direct	program:1.2-051-column-with-names	
+1.2:060	aca3b4b6633fde84	P	direct	case:N14,case:N28	
+1.2:061	14c2c3b92b2a9b6e	P	direct	test:rejections_beyond_the_table,case:N29	
 1.3:001	7fe32ed1f11ec816	P	partly	test:examples_and_fixtures_are_well_typed,test:every_suite_program_is_the_same_program_in_each_syntax	refuses an end `c⁺` as an argument of a constructor inside another term
 1.3:002	36a89ae1cd551da2	P	direct	case:N20,case:N22	
 1.3:003	7aef0acf918e3964	R	direct	case:O15,test:rows_are_a_set_and_an_ascription_among_them_is_removed,case:N20,test:the_names_of_types_are_reserved_as_type_names_only	
 1.3:004	89dc89796cf5d53c	M	none		
-1.3:005	61dbbdcaea5a85fa	P	partly	case:N20,case:N22,case:O23,test:the_names_of_types_are_reserved_as_type_names_only	refuses an ascription inside a set value, `{(nil : list(int))}`
-1.3:006	8bd86ab7208534aa	R	direct	case:B39,case:B37,case:B35,case:N57	
-1.3:007	8275c4c68f9bad81	P	partly	case:N66,case:B35	accepts `φ⁺` for a future, or `c⁺` outside the scope of its binder
-1.3:008	0d9045d5d6561721	P	direct	case:N66	
-1.3:009	2f14ba1d74f58da8	P	direct	case:N66	
-1.3:010	e08a7f1411c51fa5	D	-		
-1.3:011	c6fc2b1f0cf233f0	P	partly	case:N10,case:N13,case:O28,test:a_message_of_the_checker_stands_at_the_action_or_atom_it_is_about	the checker takes `pair(x, 1)` with `x` unbound for ground
-1.3:012	c0ac2e68bc70d31f	R	direct	case:G7,case:B26,test:sets_unify_as_atoms,test:sets_are_canonical	
-1.3:013	b1b9e8f30e70fc58	R	direct	case:B8,case:B19,test:sets_are_canonical	
-1.3:014	c0e2981b0a24267e	R	direct	case:B26,test:values_parse_in_canonical_form,case:B19,test:sets_are_canonical	
-1.3:015	6a81f74004a1faed	P	partly	case:O12,case:O29,case:O21	accepts `s = {x, 1}` with a variable `x` in a process or goal
-1.3:016	41977114333fb1a3	D	-		
-1.3:017	f3f47c355fa325d7	D	-		
-1.3:018	808121a6c991ba7f	D	-		
-1.3:019	10b9aabc73b38224	D	-		
-1.3:020	c3ac5fd11a8c9299	P	partly	case:O36	accepts an integer where the signature says `prom(int)`
-1.3:021	bc20ef893b652a97	P	direct	program:1.3-021-name-for-promise,program:1.3-021-term-for-promise	
-1.3:022	964bab39a3eb1b93	D	-		
-1.3:023	533415f853d49868	P	direct	program:1.3-023-pred-with-promise	
+1.3:005	b1d6523ba145edda	P	partly	case:N20,case:N22,case:O23,test:the_names_of_types_are_reserved_as_type_names_only	refuses an ascription inside a set value, `{(nil : list(int))}`
+1.3:006	115415d6df6f24dc	P	direct	program:1.3-006-ascription-at-a-channel,program:1.3-006-ascription-at-a-future,program:1.6-011-row-with-ascription	
+1.3:007	8bd86ab7208534aa	R	direct	case:B39,case:B37,case:B35,case:N57	
+1.3:008	8275c4c68f9bad81	P	partly	case:N66,case:B35	accepts `φ⁺` for a future, or `c⁺` outside the scope of its binder
+1.3:009	0d9045d5d6561721	P	direct	case:N66	
+1.3:010	2f14ba1d74f58da8	P	direct	case:N66	
+1.3:011	e08a7f1411c51fa5	D	-		
+1.3:012	c6fc2b1f0cf233f0	P	partly	case:N10,case:N13,case:O28,test:a_message_of_the_checker_stands_at_the_action_or_atom_it_is_about	the checker takes `pair(x, 1)` with `x` unbound for ground
+1.3:013	c0ac2e68bc70d31f	R	direct	case:G7,case:B26,test:sets_unify_as_atoms,test:sets_are_canonical	
+1.3:014	b1b9e8f30e70fc58	R	direct	case:B8,case:B19,test:sets_are_canonical	
+1.3:015	c0e2981b0a24267e	R	direct	case:B26,test:values_parse_in_canonical_form,case:B19,test:sets_are_canonical	
+1.3:016	6a81f74004a1faed	P	partly	case:O12,case:O29,case:O21	accepts `s = {x, 1}` with a variable `x` in a process or goal
+1.3:017	41977114333fb1a3	D	-		
+1.3:018	f3f47c355fa325d7	D	-		
+1.3:019	808121a6c991ba7f	D	-		
+1.3:020	10b9aabc73b38224	D	-		
+1.3:021	c3ac5fd11a8c9299	P	partly	case:O36	accepts an integer where the signature says `prom(int)`
+1.3:022	bc20ef893b652a97	P	direct	program:1.3-022-name-for-promise,program:1.3-022-term-for-promise	
+1.3:023	964bab39a3eb1b93	D	-		
+1.3:024	533415f853d49868	P	direct	program:1.3-024-pred-with-promise	
 1.4:001	2de52a88295c1e75	P	partly	test:examples_and_fixtures_are_well_typed,test:negation_and_aggregates_are_checked_printed_and_run_by_both_machines	refuses a negated call or an aggregate over a built-in with a constructor argument
 1.4:002	c0410948087d62fe	P	direct	program:1.4-002-variable-twice	
 1.4:003	cd4b6cab317ecd2c	P	partly	case:N56,case:N47	treats a tuple variable named like a variable of the clause as that variable
@@ -178,10 +186,10 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 1.6:006	2045b584baa58c16	P	direct	case:N11,case:N16,case:G15,test:the_clauses_of_a_refused_declaration_bring_no_error_of_their_own	
 1.6:007	ace2716c84284058	P	direct	case:N11,test:head_must_be_linear_and_tables_have_no_clauses	
 1.6:008	92bd9ea22a3a822a	P	direct	program:1.6-008-no-clause,program:1.6-008-parallel-body	
-1.6:009	448b5bb6185851d6	R	direct	case:S1,case:S5,test:examples_have_one_trace_under_every_interleaving,case:B35	
+1.6:009	8b1c1980ff487019	R	direct	case:S1,case:S5,test:examples_have_one_trace_under_every_interleaving,case:B35,case:B41	
 1.6:010	8c33f892f1843fe1	P	direct	case:N04,test:the_outputs_of_a_procedure_are_linear_in_its_head,test:head_must_be_linear_and_tables_have_no_clauses	
-1.6:011	ee638aea66046a3f	P	partly	test:rows_taken_without_the_inference_are_those_it_accepts,case:O12	accepts the channel `out` in a row of a table with a column of type `ch(int)`
-1.6:012	d0e16c03c1aa4c81	P	direct	program:1.2-045-column-with-names	
+1.6:011	ce1dfc3c7f3afa3d	P	direct	test:rows_taken_without_the_inference_are_those_it_accepts,case:O12,program:1.6-011-row-with-ascription,program:1.6-011-channel-in-row	
+1.6:012	d0e16c03c1aa4c81	P	direct	program:1.2-051-column-with-names	
 1.6:013	e3a086ddadf94634	R	direct	case:B2,case:B3,case:G2	
 1.6:014	e54049a01c5fe0c0	R	direct	case:B2,case:B3,case:B6,case:O19	
 1.6:015	e6ffe1f26b92e7eb	P	partly	test:the_formal_syntax,test:a_program_with_errors_everywhere	accepts `(∃x:α)` in the initial process
@@ -678,62 +686,63 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 3.3:025	d5f18e55d3656393	R	direct	case:S1,case:C9,case:S5,case:S4	
 3.3:026	2cc83af95163aabc	R	direct	case:B41,case:B45,case:B42,case:B43	
 3.3:027	a1d4c2eb0b80d662	R	partly	test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:the_silent_mark_of_a_removed_member_waits_for_the_others,test:a_member_that_only_computes_is_removed_after_a_failure,test:a_member_that_searches_for_ever_is_removed_after_a_failure	poisons the futures of a removed member with `fail` instead of `aborted`
-3.3:028	fe4bca40eaaba279	D	-		
-3.3:029	5c1cd84104f8bbef	R	direct	test:r36_a_message_owns_its_capability_until_settling_poisons_it,test:a_capability_travels_in_a_message,case:B38,test:a_capability_reachable_only_through_a_queue_survives	
-3.3:030	2be17416598079ba	D	-		
-3.3:031	fcc5dbec079e452d	D	-		
-3.3:032	ed071d702a0699c0	R	direct	case:S5,case:S1	
-3.3:033	3b888f95e1a41592	D	-		
-3.3:034	7223b1ff64c3a8c7	R	direct	case:S2,case:S3,case:C9	
-3.3:035	a148cf662eaa425e	D	-		
-3.3:036	bebe47ae2f1858aa	D	-		
-3.3:037	650547a15b530981	R	partly	case:S2,case:B36,case:B42,case:S3	does not mark a channel that the failing task held by its plain name `c`
-3.3:038	9398ad0f6020fe91	R	partly	case:S2,case:S3,test:the_ownership_equation	does not find a promise that stands only in one branch of an `if`
-3.3:039	e1e3b4fa90f11f78	R	partly	case:S2,case:S7,test:the_ownership_equation,case:S3	does not poison a promise that stands only in a later send or `group` of the failed task
-3.3:040	7632975cbfa8f3bb	R	compared	test:every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a failure before `(νφ:int)` poisons a future of another task that has the same name
-3.3:041	f8cf7d913818c71e	M	direct	lean:lemma2_iii,lean:theorem3_b_13,lean:theorem3_no_second_bind_13	
-3.3:042	951e42ad298c9779	M	direct	lean:theorem3_a_13,lean:theorem3_b_13,test:theorems_1_2_3_preservation_progress_and_ownership,case:C9	
-3.3:043	93e27b43e574372c	R	direct	case:S2,case:C2,case:S7,case:G10	
-3.3:044	880a1e8964fe59fa	R	direct	case:B35,test:a_stream_with_many_producers_ends_once_after_every_message,test:an_end_received_in_a_message_keeps_its_channel_open	
-3.3:045	4e9473c8db7a515a	R	direct	case:B35,test:a_new_channel_under_a_freed_number_is_not_closed	
-3.3:046	f46990b6b313e722	R	direct	case:B37,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:a_drop_without_a_send_ends_a_receive_on_a_channel_nothing_was_sent_to	
-3.3:047	22290578267fcd4f	R	direct	test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:a_drop_without_a_send_wakes_a_receiver_on_a_channel_nothing_was_sent_to,case:B35,test:a_drop_without_a_send_ends_a_receive_on_a_channel_nothing_was_sent_to	
-3.3:048	19d5e683d7477aa3	R	partly	case:B36,test:the_silent_mark_of_a_removed_member_waits_for_the_others	does not mark a channel that the failing task held by its name `c`
-3.3:049	01a3c327477af0fd	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model,test:the_silent_mark_of_a_removed_member_waits_for_the_others	a later failure replaces the mark of the first one
-3.3:050	a6850b5f779de201	R	partly	case:B36,test:the_silent_mark_of_a_removed_member_waits_for_the_others	a plain receive on the parallel runtime raises `closed` though the stream has a mark
-3.3:051	aebe9a4499038843	R	compared	program:3.3-051-messages-before-mark,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a receive on a marked channel fails before the messages that were sent are received
-3.3:052	68e593b779b1e955	D	-		
-3.3:053	ac32b483b3f1de77	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a later successful send clears the failure mark of the channel
-3.3:054	683c715ba962f6bc	R	direct	case:B39,case:B46,test:a_send_with_room_on_an_abandoned_channel_fails	
-3.3:055	1c1e104655e67547	D	-		
-3.3:056	c62ff5324681627c	R	direct	test:a_blocked_sender_is_woken_when_its_channel_is_abandoned	
-3.3:057	4e8ed5c522e3c18d	R	compared	program:3.3-057-promise-in-failed-send,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a send that fails with `closed` leaves its message's promise unresolved
-3.3:058	7152b727b57e9aa7	R	direct	case:B46,test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:a_send_with_room_on_an_abandoned_channel_fails	
-3.3:059	26a5dddd09e5f697	R	direct	test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:a_send_that_only_a_lost_value_lets_through_replays	
-3.3:060	1b9691a274fe62a3	R	partly	test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:r41_a_well_typed_state_is_settled	the promise in such a message stays unresolved
-3.3:061	1817948b791d9b02	D	-		
-3.3:062	33d03c065c81f7a2	D	-		
-3.3:063	6d4e1bc5bf81bf35	D	-		
-3.3:064	f2da46adad8f07af	D	-		
-3.3:065	711d86678192cdcf	R	direct	test:a_sender_does_not_send_to_an_abandoned_channel_for_ever,test:a_send_that_only_a_lost_value_lets_through_replays	
-3.3:066	e0614ff7f296dc0e	R	direct	test:r36_a_message_owns_its_capability_until_settling_poisons_it,case:B38,test:a_capability_reachable_only_through_a_queue_survives	
-3.3:067	55495a510570784b	R	direct	case:B38,test:r36_a_message_owns_its_capability_until_settling_poisons_it	
-3.3:068	148189a6a52eaa18	R	direct	case:B38	
-3.3:069	88d9b79c8a8d5141	R	direct	case:B41,case:B42	
-3.3:070	4c39cd25f49a55e4	R	direct	case:B44,test:a_group_below_a_failed_group_reports_aborted,case:B45	
-3.3:071	2bde25d57b528990	R	direct	case:B41,case:B42,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:errors_and_outcomes_are_events	
-3.3:072	2dbf167219e512cc	R	direct	case:B42,case:B43	
-3.3:073	8538789db71f8704	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model,test:the_silent_mark_of_a_removed_member_waits_for_the_others,test:a_removed_member_takes_no_wake_with_it	a caught failure leaves the futures of the member unresolved for tasks outside the group
-3.3:074	65ee225a4ab2ea69	R	direct	case:B42,test:a_group_below_a_failed_group_reports_aborted,case:B45,test:errors_and_outcomes_are_events	
-3.3:075	6bb5b5ab1478b0a8	D	-		
-3.3:076	9024772ae74fc6fd	R	direct	program:3.3-076-doomed-task-acts-no-more,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_searches_for_ever_is_removed_after_a_failure,case:B44,test:a_member_that_only_computes_is_removed_after_a_failure	
-3.3:077	7cc068d6f4bd0d5c	R	direct	case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_group_below_a_failed_group_reports_aborted	
-3.3:078	c9ba8051ccb55c55	R	direct	case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_only_computes_is_removed_after_a_failure	
-3.3:079	89cad5b80adfccdb	R	compared	program:3.3-079-aborted-outcome,test:a_group_below_a_failed_group_reports_aborted,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	reports `std::done`, or `std::failed(std::fail)`, for a group below a failed group
-3.3:080	9e0d84f6411c5c79	R	direct	case:B45	
-3.3:081	788141da8528ebf0	R	direct	test:a_member_that_only_computes_is_removed_after_a_failure,case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_searches_for_ever_is_removed_after_a_failure	
-3.3:082	0b32b78c6134d3b1	D	-		
-3.3:083	2aec46ebce7fb202	M	direct	lean:theorem2_13,lean:theorem3_no_second_bind_13,lean:theorem2_v13,lean:theorem3_a_v13	
+3.3:028	6a76b13a561dcbbb	R	direct	program:3.3-077-doomed-task-acts-no-more,program:3.3-028-doomed-task-takes-no-input,case:B44,test:a_member_that_only_computes_is_removed_after_a_failure	
+3.3:029	fe4bca40eaaba279	D	-		
+3.3:030	5c1cd84104f8bbef	R	direct	test:r36_a_message_owns_its_capability_until_settling_poisons_it,test:a_capability_travels_in_a_message,case:B38,test:a_capability_reachable_only_through_a_queue_survives	
+3.3:031	2be17416598079ba	D	-		
+3.3:032	fcc5dbec079e452d	D	-		
+3.3:033	ed071d702a0699c0	R	direct	case:S5,case:S1	
+3.3:034	3b888f95e1a41592	D	-		
+3.3:035	7223b1ff64c3a8c7	R	direct	case:S2,case:S3,case:C9	
+3.3:036	a148cf662eaa425e	D	-		
+3.3:037	bebe47ae2f1858aa	D	-		
+3.3:038	650547a15b530981	R	partly	case:S2,case:B36,case:B42,case:S3	does not mark a channel that the failing task held by its plain name `c`
+3.3:039	9398ad0f6020fe91	R	partly	case:S2,case:S3,test:the_ownership_equation	does not find a promise that stands only in one branch of an `if`
+3.3:040	e1e3b4fa90f11f78	R	partly	case:S2,case:S7,test:the_ownership_equation,case:S3	does not poison a promise that stands only in a later send or `group` of the failed task
+3.3:041	7632975cbfa8f3bb	R	compared	test:every_run_of_a_generated_concurrent_program_is_an_execution_of_the_model,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a failure before `(νφ:int)` poisons a future of another task that has the same name
+3.3:042	f8cf7d913818c71e	M	direct	lean:lemma2_iii,lean:theorem3_b_13,lean:theorem3_no_second_bind_13	
+3.3:043	951e42ad298c9779	M	direct	lean:theorem3_a_13,lean:theorem3_b_13,test:theorems_1_2_3_preservation_progress_and_ownership,case:C9	
+3.3:044	93e27b43e574372c	R	direct	case:S2,case:C2,case:S7,case:G10	
+3.3:045	880a1e8964fe59fa	R	direct	case:B35,test:a_stream_with_many_producers_ends_once_after_every_message,test:an_end_received_in_a_message_keeps_its_channel_open	
+3.3:046	4e9473c8db7a515a	R	direct	case:B35,test:a_new_channel_under_a_freed_number_is_not_closed	
+3.3:047	f46990b6b313e722	R	direct	case:B37,test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:a_drop_without_a_send_ends_a_receive_on_a_channel_nothing_was_sent_to	
+3.3:048	22290578267fcd4f	R	direct	test:r37_a_waiting_receiver_on_a_closed_channel_is_woken,test:a_drop_without_a_send_wakes_a_receiver_on_a_channel_nothing_was_sent_to,case:B35,test:a_drop_without_a_send_ends_a_receive_on_a_channel_nothing_was_sent_to	
+3.3:049	19d5e683d7477aa3	R	partly	case:B36,test:the_silent_mark_of_a_removed_member_waits_for_the_others	does not mark a channel that the failing task held by its name `c`
+3.3:050	01a3c327477af0fd	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model,test:the_silent_mark_of_a_removed_member_waits_for_the_others	a later failure replaces the mark of the first one
+3.3:051	a6850b5f779de201	R	partly	case:B36,test:the_silent_mark_of_a_removed_member_waits_for_the_others	a plain receive on the parallel runtime raises `closed` though the stream has a mark
+3.3:052	aebe9a4499038843	R	compared	program:3.3-052-messages-before-mark,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a receive on a marked channel fails before the messages that were sent are received
+3.3:053	68e593b779b1e955	D	-		
+3.3:054	ac32b483b3f1de77	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a later successful send clears the failure mark of the channel
+3.3:055	683c715ba962f6bc	R	direct	case:B39,case:B46,test:a_send_with_room_on_an_abandoned_channel_fails	
+3.3:056	1c1e104655e67547	D	-		
+3.3:057	c62ff5324681627c	R	direct	test:a_blocked_sender_is_woken_when_its_channel_is_abandoned	
+3.3:058	4e8ed5c522e3c18d	R	compared	program:3.3-058-promise-in-failed-send,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	a send that fails with `closed` leaves its message's promise unresolved
+3.3:059	7152b727b57e9aa7	R	direct	case:B46,test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:a_send_with_room_on_an_abandoned_channel_fails	
+3.3:060	26a5dddd09e5f697	R	direct	test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:a_send_that_only_a_lost_value_lets_through_replays	
+3.3:061	1b9691a274fe62a3	R	partly	test:r39_a_send_may_go_through_where_a_receive_end_survives_out_of_reach,test:r41_a_well_typed_state_is_settled	the promise in such a message stays unresolved
+3.3:062	1817948b791d9b02	D	-		
+3.3:063	33d03c065c81f7a2	D	-		
+3.3:064	6d4e1bc5bf81bf35	D	-		
+3.3:065	f2da46adad8f07af	D	-		
+3.3:066	711d86678192cdcf	R	direct	test:a_sender_does_not_send_to_an_abandoned_channel_for_ever,test:a_send_that_only_a_lost_value_lets_through_replays	
+3.3:067	e0614ff7f296dc0e	R	direct	test:r36_a_message_owns_its_capability_until_settling_poisons_it,case:B38,test:a_capability_reachable_only_through_a_queue_survives	
+3.3:068	55495a510570784b	R	direct	case:B38,test:r36_a_message_owns_its_capability_until_settling_poisons_it	
+3.3:069	148189a6a52eaa18	R	direct	case:B38	
+3.3:070	88d9b79c8a8d5141	R	direct	case:B41,case:B42	
+3.3:071	4c39cd25f49a55e4	R	direct	case:B44,test:a_group_below_a_failed_group_reports_aborted,case:B45	
+3.3:072	2bde25d57b528990	R	direct	case:B41,case:B42,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:errors_and_outcomes_are_events	
+3.3:073	2dbf167219e512cc	R	direct	case:B42,case:B43	
+3.3:074	8538789db71f8704	R	compared	test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model,test:the_silent_mark_of_a_removed_member_waits_for_the_others,test:a_removed_member_takes_no_wake_with_it	a caught failure leaves the futures of the member unresolved for tasks outside the group
+3.3:075	65ee225a4ab2ea69	R	direct	case:B42,test:a_group_below_a_failed_group_reports_aborted,case:B45,test:errors_and_outcomes_are_events	
+3.3:076	6bb5b5ab1478b0a8	D	-		
+3.3:077	9024772ae74fc6fd	R	direct	program:3.3-077-doomed-task-acts-no-more,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_searches_for_ever_is_removed_after_a_failure,case:B44,test:a_member_that_only_computes_is_removed_after_a_failure	
+3.3:078	7cc068d6f4bd0d5c	R	direct	case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_group_below_a_failed_group_reports_aborted	
+3.3:079	c9ba8051ccb55c55	R	direct	case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_only_computes_is_removed_after_a_failure	
+3.3:080	89cad5b80adfccdb	R	compared	program:3.3-080-aborted-outcome,test:a_group_below_a_failed_group_reports_aborted,test:every_run_of_a_generated_v013_program_is_an_execution_of_the_model	reports `std::done`, or `std::failed(std::fail)`, for a group below a failed group
+3.3:081	9e0d84f6411c5c79	R	direct	case:B45	
+3.3:082	788141da8528ebf0	R	direct	test:a_member_that_only_computes_is_removed_after_a_failure,case:B44,test:r38_the_outcome_of_a_failed_group_waits_for_its_last_member,test:a_member_that_searches_for_ever_is_removed_after_a_failure	
+3.3:083	0b32b78c6134d3b1	D	-		
+3.3:084	2aec46ebce7fb202	M	direct	lean:theorem2_13,lean:theorem3_no_second_bind_13,lean:theorem2_v13,lean:theorem3_a_v13	
 3.4:001	7b470118ab984695	R	direct	test:a_negated_call_whose_search_never_ends_leaves_its_task_searching,test:a_negated_call_is_decided_by_its_whole_search_and_a_divergent_one_searches_on,test:the_part_that_decides_moves_on_while_tasks_fill_every_worker,test:a_long_search_of_a_negated_call_or_an_aggregate_spans_many_turns	
 3.4:002	f83e2a5b326bedd0	D	-		
 3.4:003	857d85f3a053850f	D	-		
@@ -1116,7 +1125,7 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 5:087	e38078a8c3fbb4ba	I	direct	test:x1_a_deadlock_exits_with_2_and_is_reported,test:a_run_ends_each_call_in_one_of_its_states	
 5:088	c1998b1aa5228d5b	D	-		
 5:089	5d0fd90da8060746	I	direct	test:x1_a_deadlock_exits_with_2_and_is_reported,test:the_deadlock_diagnostic_names_the_task_the_future_and_its_owner	
-5:090	b9f6b0236e7ae639	I	direct	case:S1,case:S4,test:a_task_does_not_wait_for_a_long_step_of_its_worker	
+5:090	a829bf4979b766e4	I	direct	case:S1,case:S4,case:B41,test:a_task_does_not_wait_for_a_long_step_of_its_worker	
 5:091	39bf4158cf7f0aec	D	-		
 5:092	01ca5f1eaeef6670	D	-		
 5:093	01412242bc6bc829	I	direct	test:x5_the_task_limit_is_a_resource_stop,test:the_task_limit_stops_the_run_with_a_diagnostic,test:a_run_reaches_the_limit_on_tasks_and_does_not_pass_it_by_much,test:x5_the_memory_limit_is_a_resource_stop	
@@ -1173,8 +1182,13 @@ unit	fingerprint	class	strength	checks	what would go unnoticed
 5:144	8150a64c2928e4a7	I	partly	test:concurrent_queries_share_batches_and_each_task_gets_its_own_result,test:g12_routing_in_a_shared_batch_and_in_separate_batches,test:the_single_component_cases_under_every_grouping	launches one kernel per request although the record names one batch
 5:145	560369a535bbf429	I	direct	test:a_lone_request_is_evaluated_when_it_has_waited_for_the_timeout,test:a_full_batch_is_evaluated_at_once_and_each_answer_goes_to_its_own_request,test:idleness_evaluates_what_is_pending,test:g19_a_lone_query_under_load_is_delivered_by_the_timeout	
 5:146	18c9f0a6bcaecd09	R	direct	case:G12,test:a_backend_that_swaps_or_merges_the_results_of_a_batch_fails_g12_in_the_shared_run_only,case:G17,case:S7	
-5:147	fbf530e51b31d8a9	I	partly	test:a_run_reports_the_evaluation_at_load_on_standard_error,test:a_recursion_of_the_load_is_never_computed_in_part,test:a_cycle_ends_and_derives_each_row_once_per_derivation,test:the_plan_and_the_rounds_of_a_query	computes an extension only when it is first asked for
-5:148	5b8688828beb156e	R	direct	case:G32,test:an_answer_does_not_depend_on_what_other_instances_left_on_the_device,test:who_answers_does_not_show,test:kept_instances_serve_later_queries	
-5:149	6f43f9b60ffa8a7b	R	direct	case:G26,case:G29,case:G23,case:G24	
-5:150	062ae896a44e80b4	R	direct	test:a_number_outside_32_bits_sends_the_extensions_to_the_cpu,test:a_number_beyond_the_codes_of_a_device_is_left_to_the_cpu,test:arith_computes_as_the_built_ins_do,test:reduce_aggregates_each_run_of_equal_keys	
-5:151	0f1d5fcaacd0aae0	D	-		
+5:147	8fb791b095a4a35e	D	-		
+5:148	6670ec033b39be11	M	partly	lean:extOf_finite	
+5:149	40ec030e149a3d3c	R	direct	test:a_part_has_the_rows_that_the_definition_gives_for_the_constants,test:an_answer_does_not_depend_on_which_parts_are_there,test:a_part_is_never_taken_for_the_whole	
+5:150	c4dcdbaf36dda22f	I	partly	test:x5_the_memory_limit_is_a_resource_stop	ends a run with an outcome when an extension is too large for the memory
+5:151	052cd5c70e1126ed	D	-		
+5:152	de31d13b71796668	D	-		
+5:153	5b8688828beb156e	R	direct	case:G32,test:an_answer_does_not_depend_on_what_other_instances_left_on_the_device,test:who_answers_does_not_show,test:kept_instances_serve_later_queries	
+5:154	6f43f9b60ffa8a7b	R	direct	case:G26,case:G29,case:G23,case:G24	
+5:155	062ae896a44e80b4	R	direct	test:a_number_outside_32_bits_sends_the_extensions_to_the_cpu,test:a_number_beyond_the_codes_of_a_device_is_left_to_the_cpu,test:arith_computes_as_the_built_ins_do,test:reduce_aggregates_each_run_of_equal_keys	
+5:156	0f1d5fcaacd0aae0	D	-		

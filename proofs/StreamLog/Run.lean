@@ -2,8 +2,8 @@
 StreamLog v0.13.14, §3.3, §3.7: **a checker of runs**.
 
 `runF` takes one step after another as it is told (`Choice`) and collects the labels. `endsF` says how a state ends: with `✓` if no
-task is left, and with `δ` if every task waits and none can be woken. `checkTrace` runs a program and compares what is visible with a
-trace.
+task is left, and with `δ` if every task waits and none can be woken; or that the program waits for the environment (§4.4). `checkTrace` runs a
+program and compares what is visible with a trace.
 
 `checkTrace_sound`: **if it accepts, the trace is one of an execution that the rules allow**, for every well-typed program that satisfies
 the standing hypotheses of §4, whoever made the choices. So the program that looks for them need not be trusted.
@@ -14,6 +14,7 @@ model H. Cirstea, M. Kuppe, B. Loillier and S. Merz, *Validating traces of distr
 import StreamLog.Turn
 import StreamLog.Aggregates
 import StreamLog.Standing13
+import StreamLog.Listens13
 
 namespace StreamLog
 
@@ -32,30 +33,40 @@ def FState.asleep (S : FState) (R : List Name) (i : Ident) (t : Task) : Bool :=
     | none => true
   | _ => false
 
+/-- The channel of the environment that the task waits for, if it does. -/
+def FState.listens (D : Decls) (S : FState) (i : Ident) (t : Task) : Option Name :=
+  match t.st, t.proc.hears with
+  | .run, some c => if (D.ext c).isSome && !S.doomedF i then some c else none
+  | _, _ => none
+
 /-- How a run ends, or not. -/
 inductive End where
   | ok
   | dead
+  /-- The environment gives nothing more, and the program can do nothing without it. Such an execution has no outcome, and counts as maximal
+  (§3.2). -/
+  | waits
   deriving DecidableEq, Repr
 
-/-- `✓` if no task is left, `δ` if all sleep. -/
-def FState.endsF (S : FState) : Option End :=
+/-- `✓` if no task is left, `δ` if all sleep; and the run waits if all sleep but for some that listen. -/
+def FState.endsF (D : Decls) (S : FState) : Option End :=
   let ids := (S.T.map Prod.fst).filter (fun i => (S.T.lookup i).isSome)
   if ids.isEmpty then some .ok
   else match S.reachF with
     | some R =>
-      if ids.all (fun i => match S.T.lookup i with | some t => S.asleep R i t | none => true) then some .dead else none
+      if ids.all (fun i => match S.T.lookup i with | some t => S.asleep R i t | none => true) then some .dead
+      else if ids.all (fun i => match S.T.lookup i with | some t => S.asleep R i t || (S.listens D i t).isSome | none => true) then some .waits
+      else none
     | none => none
 
-/-- The label of an end. -/
-def End.label : End → Label13
-  | .ok => .ok
-  | .dead => .dead
-
-/-- **The run is at its end, with `e`** (R-HALT-✓, R-HALT-δ). The rules speak of states up to the names of their `ν`-binders (§1.4), so
-none of the representatives has a step. Of a single one that would allow too much: two tasks that are about to take the same name for a new
-channel wait for each other only in the way they are written (`RegressionWF13.twin_stuck`). -/
-def AtEnd (P : Program) (S : State13) (e : End) : Prop := ∀ S₁, S.Alpha S₁ → Step13 P S₁ e.label none
+/-- **The run is at its end, with `e`** (R-HALT-✓, R-HALT-δ), or it waits (§4.4). The rules speak of states up to the names of their
+`ν`-binders (§1.4), so this has to hold of each of the representatives. Of a single one that would allow too much: two tasks that are about to
+take the same name for a new channel wait for each other only in the way they are written (`RegressionWF13.twin_stuck`). -/
+def AtEnd (P : Program) (S : State13) (e : End) : Prop := ∀ S₁, S.Alpha S₁ →
+  match e with
+  | .ok => Step13 P S₁ .ok none
+  | .dead => Step13 P S₁ .dead none
+  | .waits => Quiescent P S₁
 
 /-- The task waits, its group has no mark, and nothing wakes it. -/
 def AsleepAt (S : State13) (i : Ident) (s : Status) : Prop :=
@@ -66,30 +77,27 @@ def AsleepAt (S : State13) (i : Ident) (s : Status) : Prop :=
   | .blk c => ∀ mb, S.M c = some mb → ¬ mb.q.length < mb.κ ∧ ¬ Abandoned S c
   | _ => False
 
-/-- Where all tasks are asleep, nothing goes on. -/
-theorem asleep_no_step {P : Program} {S : State13} (hs : ∀ i t, S.T i = some t → AsleepAt S i t.st) :
-    ¬ ∃ ℓ i S', TStep13 P S ℓ i S' := by
-  rintro ⟨ℓ, i, S', S'', hr, _⟩
+/-- A task that sleeps has no step. -/
+theorem AsleepAt.no_step {P : Program} {S : State13} {i : Ident} {t : Task} (hi : S.T i = some t) (ha : AsleepAt S i t.st) :
+    ¬ ∃ ℓ S', TStep13 P S ℓ i S' := by
+  rintro ⟨ℓ, S', S'', hr, _⟩
+  have get : ∀ {t'}, S.T i = some t' → AsleepAt S i t'.st := fun h => by rw [hi] at h; cases h; exact ha
   cases hr with
   | «local» ht _ hl =>
-    have ha := (hs _ _ ht).2
+    have ha := (get ht).2
     cases hl with
     | wakeF hφ hne => exact hne (ha _ hφ)
     | wakeC hm hc => exact hc.elim (fun h => h (ha _ hm).1) (ha _ hm).2
     | wakeB hm hc => exact hc.elim (ha _ hm).1 (ha _ hm).2
     | _ => exact ha
-  | done ht _ => exact (hs _ _ ht).2
-  | par ht _ _ _ _ => exact (hs _ _ ht).2
-  | spawn ht _ _ => exact (hs _ _ ht).2
-  | group ht _ _ _ => exact (hs _ _ ht).2
-  | error ht _ hr _ =>
-    have ha := (hs _ _ ht).2
-    cases hr <;> exact ha
-  | caught ht _ hr _ =>
-    have ha := (hs _ _ ht).2
-    cases hr <;> exact ha
-  | wakeDoomed ht _ hd => exact (hs _ _ ht).1 hd
-  | kill ht _ hd => exact (hs _ _ ht).1 hd
+  | done ht _ => exact (get ht).2
+  | par ht _ _ _ _ => exact (get ht).2
+  | spawn ht _ _ => exact (get ht).2
+  | group ht _ _ _ => exact (get ht).2
+  | error ht _ hr _ => have ha := (get ht).2; cases hr <;> exact ha
+  | caught ht _ hr _ => have ha := (get ht).2; cases hr <;> exact ha
+  | wakeDoomed ht _ hd => exact (get ht).1 hd
+  | kill ht _ hd => exact (get ht).1 hd
 
 theorem AsleepAt.renTasks {S : State13} {f : Ident → Ren} (hf : ∀ i t, S.T i = some t → ∀ n, n ∈ t.proc.fn → (f i).f n = n)
     {i : Ident} {s : Status} (h : AsleepAt S i s) : AsleepAt (S.renTasks f) i s := by
@@ -107,8 +115,57 @@ theorem AsleepAt.renTasks {S : State13} {f : Ident → Ren} (hf : ∀ i t, S.T i
   | run => exact h₂
   | srch _ _ => exact h₂
 
-/-- **Where `endsF` says so, the run is at its end.** -/
-theorem FState.endsF_sound {P : Program} {S : FState} {e : End} (h : S.endsF = some e) : AtEnd P S.den e := by
+theorem asleepF_sound {F : FState} {R : List Name} (hR : F.reachF = some R) {i : Ident} {t : Task} (ha : F.asleep R i t = true) :
+    AsleepAt F.den i t.st := by
+  unfold FState.asleep at ha
+  rw [Bool.and_eq_true, Bool.not_eq_true'] at ha
+  refine ⟨fun hd => (by rw [(F.doomedF_iff i).mpr hd] at ha; cases ha.1), ?_⟩
+  have ha := ha.2
+  cases hst : t.st with
+  | waitf φ =>
+    intro g hg
+    have hg' : F.Φ.lookup φ = some g := hg
+    simp only [hst, hg'] at ha
+    cases g with
+    | unbound => rfl
+    | val _ => cases ha
+    | err _ => cases ha
+  | waitc c =>
+    intro mb hm
+    have hm' : F.M.lookup c = some mb := hm
+    simp only [hst, hm', Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at ha
+    exact ⟨ha.1, not_closed hR ha.2⟩
+  | blk c =>
+    intro mb hm
+    have hm' : F.M.lookup c = some mb := hm
+    simp only [hst, hm', Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at ha
+    exact ⟨ha.1, not_abandoned hR ha.2⟩
+  | run => rw [hst] at ha; cases ha
+  | srch _ _ => rw [hst] at ha; cases ha
+
+theorem listensF_iff {D : Decls} {F : FState} {i : Ident} {t : Task} {c : Name} : F.listens D i t = some c ↔ Listens D F.den i t c := by
+  have hd : F.doomedF i = false ↔ ¬ Doomed F.den i := by rw [← F.doomedF_iff i, Bool.not_eq_true]
+  unfold FState.listens
+  constructor
+  · intro h
+    split at h
+    · rename_i hr hh
+      split at h
+      · rename_i hc
+        cases h
+        rw [Bool.and_eq_true, Bool.not_eq_true', hd] at hc
+        exact ⟨hc.2, hr, hh, Option.isSome_iff_ne_none.mp hc.1⟩
+      · cases h
+    · cases h
+  · intro h
+    simp only [h.run, h.hears]
+    rw [ite_eq_left]
+    rw [Bool.and_eq_true, Bool.not_eq_true', hd]
+    exact ⟨Option.isSome_iff_ne_none.mpr h.ext, h.free⟩
+
+/-- **Where `endsF` says so, the run is at its end**, or waits. -/
+theorem FState.endsF_sound {P : Program} (hP : P.Ok) (hinh : ExtInhabited P) {S : FState} {Δ : NCtx} {Pis : Ident → PCtx}
+    (hw : WTW13U P Δ S.den Pis) {e : End} (h : S.endsF P.D = some e) : AtEnd P S.den e := by
   have hkey : ∀ {i t}, S.den.T i = some t → i ∈ (S.T.map Prod.fst).filter (fun i => (S.T.lookup i).isSome) := by
     intro i t ht
     have ht' : S.T.lookup i = some t := ht
@@ -133,45 +190,41 @@ theorem FState.endsF_sound {P : Program} {S : FState} {e : End} (h : S.endsF = s
       · rename_i hall
         cases h
         have hall := List.all_eq_true.mp hall
-        have hs : ∀ i t, S.den.T i = some t → AsleepAt S.den i t.st := by
-          intro i t ht
-          have ha := hall i (hkey ht)
-          have ht' : S.T.lookup i = some t := ht
-          rw [ht'] at ha
-          have ha : S.asleep R i t = true := ha
-          unfold FState.asleep at ha
-          rw [Bool.and_eq_true, Bool.not_eq_true'] at ha
-          refine ⟨fun hd => (by rw [(S.doomedF_iff i).mpr hd] at ha; cases ha.1), ?_⟩
-          have ha := ha.2
-          cases hst : t.st with
-          | waitf φ =>
-            intro g hg
-            have hg' : S.Φ.lookup φ = some g := hg
-            simp only [hst, hg'] at ha
-            cases g with
-            | unbound => rfl
-            | val _ => cases ha
-            | err _ => cases ha
-          | waitc c =>
-            intro mb hm
-            have hm' : S.M.lookup c = some mb := hm
-            simp only [hst, hm', Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at ha
-            exact ⟨ha.1, not_closed hR ha.2⟩
-          | blk c =>
-            intro mb hm
-            have hm' : S.M.lookup c = some mb := hm
-            simp only [hst, hm', Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at ha
-            exact ⟨ha.1, not_abandoned hR ha.2⟩
-          | run => rw [hst] at ha; cases ha
-          | srch _ _ => rw [hst] at ha; cases ha
-        refine .haltDead ?_ (asleep_no_step (fun i t' ht' => ?_))
+        refine .haltDead ?_ ?_
         · obtain ⟨i, hi⟩ := List.exists_mem_of_ne_nil _ (fun e => hids (List.isEmpty_iff.mpr e))
           obtain ⟨_, hi⟩ := List.mem_filter.mp hi
           obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hi
           exact ⟨i, fun e => by have ht' : S.den.T i = some t := ht; rw [State13.renTasks_none.mp e] at ht'; cases ht'⟩
-        · obtain ⟨t, ht, rfl⟩ := State13.renTasks_some ht'
-          exact (hs i t ht).renTasks hf
-      · cases h
+        · rintro ⟨ℓ, i, S', hs⟩
+          obtain ⟨t', ht'⟩ := hs.actor
+          obtain ⟨t, ht, rfl⟩ := State13.renTasks_some ht'
+          have ha := hall i (hkey ht)
+          rw [show S.T.lookup i = some t from ht] at ha
+          exact ((asleepF_sound hR ha).renTasks hf).no_step ht' ⟨_, _, hs⟩
+      · rename_i hnot
+        split at h
+        · rename_i hall
+          cases h
+          have hall := List.all_eq_true.mp hall
+          show Quiescent P (S.den.renTasks f)
+          refine quiescent_of (State13.Inner.renTasks (hw.inner hP) f) hP.extCh hinh (fun i t' ht' => ?_) ?_
+          · obtain ⟨t, ht, rfl⟩ := State13.renTasks_some ht'
+            have ha := hall i (hkey ht)
+            rw [show S.T.lookup i = some t from ht] at ha
+            rcases Bool.or_eq_true _ _ |>.mp ha with ha | ha
+            · exact .inl (((asleepF_sound hR ha).renTasks hf).no_step ht')
+            · obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp ha
+              exact .inr ⟨c, (listens_renTasks hf ht).mpr (listensF_iff.mp hc)⟩
+          · refine Classical.byContradiction fun hno => hnot (List.all_eq_true.mpr fun i hi => ?_)
+            obtain ⟨_, hi'⟩ := List.mem_filter.mp hi
+            obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hi'
+            have ha := hall i hi
+            rw [ht] at ha ⊢
+            rcases Bool.or_eq_true _ _ |>.mp ha with ha | ha
+            · exact ha
+            · obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp ha
+              exact (hno ⟨i, _, c, State13.renTasks_of ht, (listens_renTasks hf ht).mpr (listensF_iff.mp hc)⟩).elim
+        · cases h
     · cases h
 
 /-! ### Runs -/
@@ -204,11 +257,11 @@ def FState.initial (P₀ : Proc) : FState := ⟨[], [], [(0, ⟨P₀, .run⟩)],
 /-- **Runs the program from `P₀` as the choices say, and compares**: the visible labels are the trace, and the run ends with `e`. -/
 def checkTrace (P : Program) (σ : Setting) (P₀ : Proc) (chs : List Choice) (trace : List Label13) (e : End) : Bool :=
   match runsF P σ (FState.initial P₀) chs with
-  | some (ls, S) => decide (ls.filter Label13.visible = trace) && decide (S.endsF = some e)
+  | some (ls, S) => decide (ls.filter Label13.visible = trace) && decide (S.endsF P.D = some e)
   | none => false
 
-/-- `trace` and then `e` is a completed trace of the program from `P₀` (§3.2, §3.7): that of an execution from the initial state
-that is at its end (`AtEnd`). -/
+/-- `trace` and then `e` is the trace of a maximal execution of the program from `P₀` that is finite (§3.2): it starts from the initial state
+and is at its end (`AtEnd`), or waits for the environment. -/
 def IsTrace (P : Program) (P₀ : Proc) (trace : List Label13) (e : End) : Prop :=
   ∃ ls S, Steps13 P (State13.initial P₀ 0) ls S ∧ AtEnd P S e ∧ ls.filter Label13.visible = trace
 
@@ -355,8 +408,9 @@ theorem checkTrace_sound (hP : P.Standing13 cls ℓ) {σ : Setting} (hσ : ∀ �
       rw [FState.initial_den]
       exact initial_v13 hP.toCore13 ht hc hv 0
     have hs := runsF_sound hP hσ chs _ _ _ _ hw hr
-    rw [FState.initial_den] at hs
-    exact ⟨ls, S.den, hs, FState.endsF_sound h.2, h.1⟩
+    rw [FState.initial_den] at hs hw
+    obtain ⟨Δ, ⟨Pis, hw', _⟩, _⟩ := steps13_typed hP hs hw
+    exact ⟨ls, S.den, hs, FState.endsF_sound hP.wf.ok.ok hP.wf.extInhabited hw'.toWTW13U h.2, h.1⟩
   · cases h
 
 end Sound

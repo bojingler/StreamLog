@@ -1,4 +1,4 @@
-% unit: 3.3:079
+% unit: 3.3:080
 :- ext out : ch(int).
 :- proc outer(prom(std::outcome)).
 :- proc spin(+int).

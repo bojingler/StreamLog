@@ -1,6 +1,6 @@
 # Part 3: each sentence of the specification, put to the test
 
-The normative sections of the specification are cut into 1,179 numbered units (`units.tsv`: number, fingerprint, kind, line in `../spec.md`, text). For each that says something about programs, write small programs that **an implementation would treat wrongly if it violated the unit**, with what the specification says they must do. Somebody else will run them on the implementation.
+The normative sections of the specification are cut into 1,193 numbered units (`units.tsv`: number, fingerprint, kind, line in `../spec.md`, text). For each that says something about programs, write small programs that **an implementation would treat wrongly if it violated the unit**, with what the specification says they must do. Somebody else will run them on the implementation.
 
 **You write**
 

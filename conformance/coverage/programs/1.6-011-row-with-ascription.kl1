@@ -1,0 +1,7 @@
+% unit: 1.6:011 1.3:006
+% expect: reject
+% reason: rows of `p` consist of constants
+% The types of the columns stand beside the rows (since v0.13.15 by name).
+:- ext out : ch(rat).
+:- table p(-rat) = {((2 : rat))}.
+main :- once p(X), out ! X.

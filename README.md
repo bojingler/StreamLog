@@ -80,7 +80,7 @@ decisions, and some passages of the specification were taken from its proposals.
 
 - **The specification decides.** The model may not change it. Where the two disagree, the program is wrong, or there is an [erratum](spec/ERRATA.md): twelve so far, found by proofs, by programs, and by readers.
 - **Proofs in Lean** of the specification's theorems. **They are about the language, not about the Rust code.** What connects the two is tests: required cases, and generated programs whose runs a simple reference machine follows step by step. Since `1.0.0-beta.27` a checker that is itself proven
-  [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows. Of small programs it names *all* traces, and in 8,381 programs the reference machine showed exactly these.
+  [computes single runs anew](proofs/README.md#what-runs): a run that it accepts is one that the specification allows. Of small programs it names *all* traces, for given inputs too, and in 7,036 different programs the reference machine showed exactly these.
 - **Checks of the checks.** Faults are planted to see whether the tests notice. Three agents who had only the specification wrote type checkers of their own, which agree with ours on [almost 26,000 programs](experiments/lowering/RESULTS.md); two without it did not.
   A [table](conformance/coverage/README.md) says for each sentence of the specification what would fail if the program violated it.
 - **What got through is on record.** Sixteen faults reached a release, and none was found by a required case; to one a planted fault led, by going unnoticed. [How StreamLog is checked](docs/verification/README.md) says what each check shows, and what it doesn't.
@@ -179,9 +179,9 @@ Each in a line; [`docs/language/README.md`](docs/language/README.md) describes t
 
 ## Status
 
-Version `1.0.0-beta.30`, a beta, and young (the last release is `1.0.0-beta.29`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
+Version `1.0.0-beta.31`, a beta, and young (the last release is `1.0.0-beta.29`): the first commit is of 8 December 2026. We know of no use outside this project yet, and it is not meant for production.
 
-**The language is settled**, in [specification](spec/foundation_specification.md) v0.13.14. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
+**The language is settled**, in [specification](spec/foundation_specification.md) v0.13.16. A program that this version accepts is accepted by every later one and keeps its meaning, unless it was accepted by mistake, against the specification; a test holds every
 version to this with 588 recorded programs ([what is promised](docs/reference/compatibility.md)). `1.0.0` follows six months after somebody outside this project first used StreamLog, if the last six months brought no erratum and no change of meaning.
 **If you use it for something of your own, however small, please [tell us](https://github.com/bojingler/StreamLog/discussions/categories/show-and-tell).**
 

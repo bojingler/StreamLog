@@ -375,14 +375,8 @@ theorem base_unique {S : State13} (h : WTW13U P Δ S Pis) (he : S.EndsApart) {c�
   · subst b₂; exact (key h₂ h₁ b₁).elim
   · exact he c₁ c₂ mb₁ mb₂ k h₁ h₂ b₁ b₂
 
-/-- No channel of `Ext` is a channel of the state, or an end of one. -/
 theorem base_not_ext {S : State13} (hP : P.Ok) (h : WTW13U P Δ S Pis) {c k : Name} {mb : MBox} (hc : S.M c = some mb) (hk : mb.Base c k) :
-    P.D.ext k = none := by
-  refine Classical.byContradiction fun hn => ?_
-  obtain ⟨_, h₂, h₃⟩ := (h.namesOk hP).ext k hn
-  rcases hk with rfl | hk
-  · rw [hc] at h₂; cases h₂
-  · exact h₃ ⟨c, mb, hc, hk⟩
+    P.D.ext k = none := h.inner hP c k mb hc hk
 
 /-! ### The steps of each form of process -/
 

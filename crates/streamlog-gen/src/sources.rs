@@ -37,6 +37,12 @@ impl Source {
     pub fn is_rejection(&self) -> bool {
         self.text.contains("% expect: reject") || self.text.contains("% expect-error:")
     }
+
+    /// Whether its relations are so large that the reference machine, which computes them as the
+    /// definition says, takes minutes.
+    pub fn is_large(&self) -> bool {
+        ["contract/C14.sl", "references/choosing-a-form.md"].iter().any(|l| self.name.contains(l))
+    }
 }
 
 /// The local variables that the bulk cases of a case table use (as in `batching.rs`).

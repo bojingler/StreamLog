@@ -1,0 +1,7 @@
+% unit: 1.2:001
+% expect: reject
+% reason: expected
+% A data type has at least one constructor or constant (since v0.13.15).
+:- ext out : ch(int).
+:- data t = .
+main :- out ! 1.

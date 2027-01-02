@@ -288,12 +288,14 @@ def errorOf : List String → Except String Err
   | "poisoned" :: rest => return .poisoned (← errorOf rest)
   | other => throw s!"no error: {other}"
 
+/-- A value for a channel of the environment. -/
+def given (j : Json) : Read (Name × Term) := do return (← number ("n " ++ (← text j "channel")), ← term (← field j "value"))
+
 def label (j : Json) : Read Label13 := do
   let error : Read Err := do errorOf (← (← items j "error").toList.mapM (fun e => monadLift e.getStr?))
-  let at_ : Read (Nat × Term) := do return (← number ("n " ++ (← text j "channel")), ← term (← field j "value"))
   match ← text j "label" with
-  | "out" => do let (c, v) ← at_; return .out c v
-  | "in" => do let (c, v) ← at_; return .inp c v
+  | "out" => do let (c, v) ← given j; return .out c v
+  | "in" => do let (c, v) ← given j; return .inp c v
   | "err" => return .err (← error)
   | "caught" => return .caught (← error)
   | other => throw s!"no label: {other}"
@@ -302,7 +304,14 @@ def ending (j : Json) : Read End := do
   match ← text j "end" with
   | "ok" => return .ok
   | "dead" => return .dead
+  | "waits" => return .waits
   | other => throw s!"no end: {other}"
+
+def shownEnd : End → String
+  | .ok => "✓"
+  | .dead => "δ"
+  | .waits => "waits"
+
 
 /-- A label for a message, with the numbers that the reader gave. -/
 def shown : Label13 → String

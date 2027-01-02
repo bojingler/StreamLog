@@ -133,4 +133,6 @@ import StreamLog.SearchNames
 import StreamLog.Mates13
 import StreamLog.Alike13
 import StreamLog.Asleep13
+import StreamLog.Listens13
+import StreamLog.Inputs13
 import StreamLog.Explore13

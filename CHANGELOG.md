@@ -16,6 +16,23 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
+### `1.0.0-beta.31`
+
+**Specification v0.13.16, in which nothing is left open that our readers had found, and the proof of all traces for programs that read input.** No program is refused that was accepted, and none changes its meaning.
+
+#### Changed
+
+- **Specification v0.13.15 and v0.13.16** decide the places that [three checkers](experiments/lowering/RESULTS.md) and a [reference machine](experiments/outside-check/TRIAL.md), written from the text alone, had found open, each as this implementation had read it: the rows of a table take no ascriptions; a data type has at least one constructor or constant; the eight reserved words name
+  nothing, neither a constant nor a channel nor a data type; strings and sets have one written form, character by character; the rules say in their box that a doomed task takes none of them but R-WAKE and R-KILL; and it is free when an extension is computed, and how much of it. No rule and no required trace has changed.
+- **B47 is a required case**: the server of §3.10 with the ends of its channel, which ends by itself when its last client has ended. Both machines show `out!7 out!7 ✓`, over every order of steps.
+
+#### Added
+
+- **All traces of a program that reads input, proven** (`traces_exact`, `fed_exact`, [what runs](proofs/README.md#what-runs)). `tracesF` gets a list of values for the environment to give, and names exactly the traces that the specification allows for them: if each may come at any moment, or as `streamlog run` reads its input, when the program waits. New among them are
+  the runs that end by waiting for more (§3.2), which the checker of single runs accepts now, too.
+- **The explorer of the Rust reference machine held against it, with inputs.** 7,036 different programs, 454 of which read input, and these twice: 7,756 explorations with 379,553 states, and no difference. Programs with runs that never end are compared now, too; they had been left out, and a planted fault got through that way. Of 21 planted faults 18 were noticed, and the other three change nothing that can be seen.
+- **Checks for what the specification now says**: a test that puts each reserved word at each place for a name, in both syntaxes; one of the written form of strings and sets; five small programs that have to be refused; and one of a member of a failed group that stands at an input, and takes none any more, which none of the programs that are compared had shown. The [table](conformance/coverage/README.md) has 1,193 units, and every one that is new or has changed was judged again.
+
 ### `1.0.0-beta.30`
 
 **Whether the reference machine shows exactly the traces that the specification allows, none too many and none missing, can now be decided for a small program; for all 8,381 that we tried it does.** Only proofs, tests and documents have changed; the programs are those of `1.0.0-beta.29`.

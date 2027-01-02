@@ -49,6 +49,7 @@ fn edits() -> u64 {
 /// The programs to edit, each with a name and its syntax: those of the conformance suite and those
 /// in the pages of the skills. A case that includes files is read from its file, and the edits
 /// work on text alone, so it is not among them. (Including a module of the library needs no file.)
+/// Nor is a program with relations so large that the reference machine takes minutes.
 fn programs() -> Vec<(String, Syntax, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cases = conformance(&root.join("conformance")).into_iter().filter(|s| !s.includes_files());
@@ -56,6 +57,7 @@ fn programs() -> Vec<(String, Syntax, String)> {
         // The line break in front is part of what a seed stands for.
         .map(|s| if s.file.is_some() { Source { text: format!("\n{}", s.text), ..s } } else { s })
         .chain(fenced(&root.join(".claude/skills")))
+        .filter(|s| !s.is_large())
         .map(|s| (s.name, if s.kl1 { Syntax::Kl1 } else { Syntax::Formal }, s.text))
         .collect();
     assert!(out.len() > 100, "the programs are missing: {} found", out.len());

@@ -1,4 +1,4 @@
-% unit: 3.3:076
+% unit: 3.3:077
 % If a doomed task could go on, `caught(fail) out!5 ✓` would be possible as well.
 :- ext out : ch(int).
 :- proc pair_of(+int).

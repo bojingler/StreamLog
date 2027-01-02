@@ -1,0 +1,6 @@
+% unit: 1.6:011
+% expect: reject
+% reason: rows of `p` consist of constants
+:- ext out : ch(int).
+:- table p(-ch(int)) = {(out)}.
+main :- once p(X), X ! 1.

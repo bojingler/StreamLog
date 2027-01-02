@@ -1,4 +1,4 @@
-% Fixture of specification §5.3, the additions of v0.13 for B35–B45 (channel ends,
+% Fixture of specification §5.3, the additions of v0.13 for B35–B47 (channel ends,
 % capabilities in messages, groups). The runner reads it after fixtures/controls.sl, whose
 % `Ext` line it extends with `outo`. The consumer of B35 and B36 is `consume`, as v0.13.1
 % has it (spec/ERRATA.md, E5: v0.13 called it `cons`, a name of the prelude).
@@ -27,3 +27,10 @@ proc  stuck : +fut(int)
 stuck(f) :- wait f(x) . out⟨x⟩ . 0
 proc  inner : +int
 inner(n) :- (νφ:std::outcome) group φ! try(n) . wait φ(o) . outo⟨o⟩ . 0
+data  hreq = hget(ch(int))
+proc  hreply : +hreq × +int
+hreply(m, n) :- (∃r:ch(int)) (m = hget(r)) . r⟨n⟩ . 0
+proc  hserve : +rcv(hreq) × +int
+hserve(i, n) :- on i(m) then spawn hreply(m, n) . hserve(i, n) . 0 else 0
+proc  hclient : +snd(hreq)
+hclient(o) :- (νq:int, 1) o⟨hget(q)⟩ . q(v) . out⟨v⟩ . 0

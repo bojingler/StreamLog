@@ -2,8 +2,7 @@
 StreamLog v0.13.14, §3.3, §3.7: **tasks that sleep.**
 
 A task sleeps (`AsleepAt`) if it waits and nothing wakes it. Such a task has no step (`AsleepAt.no_step`), and a suspended task without a step
-sleeps (`suspended_asleep`). Whether it sleeps does not depend on names (`Iso.asleep`). So a state is at its end if and only if every state is
-that is the same up to names (`AtEnd.ok_iso`, `AtEnd.dead_iso`).
+sleeps (`suspended_asleep`). Whether it sleeps does not depend on names (`Iso.asleep`).
 -/
 import StreamLog.Mates13
 import StreamLog.Alike13
@@ -14,27 +13,6 @@ namespace StreamLog
 section
 
 variable {P : Program} {S S' : State13}
-
-/-- A task that sleeps has no step. -/
-theorem AsleepAt.no_step {i : Ident} {t : Task} (hi : S.T i = some t) (ha : AsleepAt S i t.st) : ¬ ∃ ℓ S', TStep13 P S ℓ i S' := by
-  rintro ⟨ℓ, S', S'', hr, _⟩
-  have get : ∀ {t'}, S.T i = some t' → AsleepAt S i t'.st := fun h => by rw [hi] at h; cases h; exact ha
-  cases hr with
-  | «local» ht _ hl =>
-    have ha := (get ht).2
-    cases hl with
-    | wakeF hφ hne => exact hne (ha _ hφ)
-    | wakeC hm hc => exact hc.elim (fun h => h (ha _ hm).1) (ha _ hm).2
-    | wakeB hm hc => exact hc.elim (ha _ hm).1 (ha _ hm).2
-    | _ => exact ha
-  | done ht _ => exact (get ht).2
-  | par ht _ _ _ _ => exact (get ht).2
-  | spawn ht _ _ => exact (get ht).2
-  | group ht _ _ _ => exact (get ht).2
-  | error ht _ hr _ => have ha := (get ht).2; cases hr <;> exact ha
-  | caught ht _ hr _ => have ha := (get ht).2; cases hr <;> exact ha
-  | wakeDoomed ht _ hd => exact (get ht).1 hd
-  | kill ht _ hd => exact (get ht).1 hd
 
 /-- A suspended task without a step sleeps. -/
 theorem suspended_asleep {i : Ident} {t : Task} (hi : S.T i = some t) (hs : t.st.Suspended) (hno : ¬ ∃ ℓ S', TStep13 P S ℓ i S') :

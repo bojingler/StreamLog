@@ -1,4 +1,4 @@
-% unit: 1.2:040
+% unit: 1.2:046
 % expect: reject
 % reason: must be external: name-free and inhabited
 :- data d = g(d).

@@ -46,7 +46,7 @@ The causes:
 | one of the eight reserved words as the name of a channel: ours refuses | 39 | by the letter of §1.1 allowed: the words "are not constructors, predicates or procedures" |
 | such a word as the name of a data type: ours refuses | 19 | the same |
 
-So our front end refuses four things that the text allows or leaves open. No accepted program is concerned.
+So our front end refuses four things that the text allows or leaves open. No accepted program is concerned. (On 2 January 2027 the author decided all four in v0.13.15, each as our front end has it.)
 
 **Sixteen programs for the points at which A, B and C had called themselves least sure** (`probes/`): all four give the same verdict, and the one that had been written down before.
 

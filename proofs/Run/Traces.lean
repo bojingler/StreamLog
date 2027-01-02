@@ -90,7 +90,7 @@ def line (l : String) : Except String Counts := do
           c := c.add { accepted := 1, bulk := if steps.any (fun (_, rule, _) => isBulk rule) then 1 else 0, parallel := if (← text r "machine") == "parallel" then 1 else 0, steps := chs.size, rules := steps.map (fun s => (s.2.1, 1)) }
         else
           let ours := match runsF src.program σ (FState.initial src.main) chs.toList with
-            | some (ls, S) => s!"{(ls.filter Label13.visible).map shown} {repr S.endsF}"
+            | some (ls, S) => s!"{(ls.filter Label13.visible).map shown} {repr (S.endsF src.program.D)}"
             | none => "nothing"
           c := { c with wrong := c.wrong ++ [s!"{id}: {trace.map shown} {repr over}, but by the rules {ours}"] }
     return c

@@ -1,0 +1,13 @@
+% unit: 3.3:028
+% A member of a failed group that stands at a receive from the environment takes no input any more: it is removed, and the group reports its outcome without one.
+:- ext inp : ch(int).
+:- ext out : ch(int).
+:- ext end : ch(std::outcome).
+:- proc hears(+int).
+hears(N) :- inp ? X, out ! X.
+:- proc looks(+int).
+looks(N) :- on inp ? X then out ! X else out ! 0.
+:- proc g(+int).
+g(N) :- spawn hears(1), spawn looks(2), 1 = 2.
+% events: caught(fail) end!std::failed(std::fail) ✓
+main :- new W : fut(std::outcome), group W! g(0), wait(W, X), end ! X.

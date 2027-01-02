@@ -186,8 +186,8 @@ fn rules(p: &Program) -> BTreeSet<String> {
 }
 
 /// Programs that take inputs, which the other sources hardly have: each is edited like those.
-const ASKED: &str = ":- ext inp : ch(int).\n:- ext ask : ch(int).\n:- ext out : ch(int).\n";
-const ASKING: [&str; 9] = [
+pub const ASKED: &str = ":- ext inp : ch(int).\n:- ext ask : ch(int).\n:- ext out : ch(int).\n";
+pub const ASKING: [&str; 9] = [
     "main :- inp ? X, out ! X, inp ? Y, out ! Y.",
     "main :- (inp ? X, out ! X | inp ? Y, once int::add(Y, 10, Z), out ! Z).",
     "main :- on inp ? X then out ! X else out ! 0.",
