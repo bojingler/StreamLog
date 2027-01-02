@@ -16,111 +16,50 @@ the commit message and in this file as it stood at that commit.
 
 ## [Unreleased]
 
-### `1.0.0-beta.32`
+## [1.0.0-beta.32] - 2027-01-02
 
-**A correction: the theorem on all traces, of `1.0.0-beta.30` and `1.0.0-beta.31`, said nothing about most programs.** Two of its assumptions contradict each other as soon as the initial process calls something. It is repaired, and that a program meets the assumptions is no longer assumed: a type checker that is proven right decides it.
-
-#### Fixed
-
-- **`traces_exact` and `fed_exact` cover programs whose initial process calls a procedure or a predicate.** One assumption asked that every instance in the initial process has a closed type for every type parameter, as §4.1 wants it, another that it leaves all parameters but the listed ones alone. Both hold only if nothing is called, so for nearly every program the theorem was true and empty. What we said of it, that the traces which it names are all that the specification allows, was not proven for these. Now the other parameters have a fixed closed type in a running program (`Inst.On`), and nothing else of the proof had to change. The comparisons with the Rust machines were not affected, since they compute and compare; they were repeated under the repaired theorem.
-- **The programs that are read into Lean meet the assumptions.** The reader had left the instances at calls open, which neither these two theorems nor `trace_checked` allow. They stand beside the program in the files now.
-
-#### Added
-
-- **A type checker that is proven right** (`Written.checked`). If it says yes, the program is well-formed and well-typed by the rules of the specification as they are written in Lean, stratified, and eligible where a bulk query asks for it. So `Written.trace_checked`, `Written.traces_exact` and `Written.fed_exact` have no assumption on the program but this function's yes. It may say no to a program that is well-typed.
-- **The Rust checker held against it**, [what runs](proofs/README.md#the-rust-programs-held-against-them). Of 19,932 different programs the Rust checker accepts 18,648, and every one of them is proven to be well-typed. Of 17 faults planted in the Rust checker all were noticed but one, which changes no verdict, once three programs had been added to the suite.
-- **All runs of a small program of your own, held against what is proven** (`lowering whole`, [how](proofs/README.md#the-rust-programs-held-against-them)), in a clone of the repository. One command says which traces the reference machine finds, over every order of steps and for the inputs that stand in the file, and a second one whether these are exactly those that the specification allows.
-- The comparison of whole programs says how many it leaves out, and why.
-- **Three programs in the suite that only one rule refuses each**: an aggregate whose group is bound only after it, a template of `all` and the value of a promise of which the same is true. Where the rule was missing in our checker, no program of the suite had shown it.
-
-#### Changed
-
-- **The proof of all traces holds for programs now in which a negated call or an aggregate gets a channel or a future that the run has made.** Until now it did not accept these. Their outcome is that of another search, and it is proven now, level by level, that no search looks at the names that it carries (`outcomes_blind`): with other channels it does the same, and finds the same. That the aggregates do not look at names either is proven of those of the specification.
-
-### `1.0.0-beta.31`
-
-**Specification v0.13.16, in which nothing is left open that our readers had found, and the proof of all traces for programs that read input.** No program is refused that was accepted, and none changes its meaning.
-
-#### Changed
-
-- **Specification v0.13.15 and v0.13.16** decide the places that [three checkers](experiments/lowering/RESULTS.md) and a [reference machine](experiments/outside-check/TRIAL.md), written from the text alone, had found open, each as this implementation had read it: the rows of a table take no ascriptions; a data type has at least one constructor or constant; the eight reserved words name
-  nothing, neither a constant nor a channel nor a data type; strings and sets have one written form, character by character; the rules say in their box that a doomed task takes none of them but R-WAKE and R-KILL; and it is free when an extension is computed, and how much of it. No rule and no required trace has changed.
-- **B47 is a required case**: the server of §3.10 with the ends of its channel, which ends by itself when its last client has ended. Both machines show `out!7 out!7 ✓`, over every order of steps.
-
-#### Added
-
-- **All traces of a program that reads input, proven** (`traces_exact`, `fed_exact`, [what runs](proofs/README.md#what-runs)). `tracesF` gets a list of values for the environment to give, and names exactly the traces that the specification allows for them: if each may come at any moment, or as `streamlog run` reads its input, when the program waits. New among them are
-  the runs that end by waiting for more (§3.2), which the checker of single runs accepts now, too.
-- **The explorer of the Rust reference machine held against it, with inputs.** 7,036 different programs, 454 of which read input, and these twice: 7,756 explorations with 379,553 states, and no difference. Programs with runs that never end are compared now, too; they had been left out, and a planted fault got through that way. Of 21 planted faults 18 were noticed, and the other three change nothing that can be seen.
-- **Checks for what the specification now says**: a test that puts each reserved word at each place for a name, in both syntaxes; one of the written form of strings and sets; five small programs that have to be refused; and one of a member of a failed group that stands at an input, and takes none any more, which none of the programs that are compared had shown. The [table](conformance/coverage/README.md) has 1,193 units, and every one that is new or has changed was judged again.
-
-### `1.0.0-beta.30`
-
-**Whether the reference machine shows exactly the traces that the specification allows, none too many and none missing, can now be decided for a small program; for all 8,381 that we tried it does.** Only proofs, tests and documents have changed; the programs are those of `1.0.0-beta.29`.
-
-#### Added
-
-- **All traces of a program, proven** (`traces_exact`, [what runs](proofs/README.md#what-runs)). The checker of runs says of one run that it is allowed. Now somebody explores a program, in every order of its steps, and hands over what was found; a function in Lean computes every state anew and accepts only if no step is missing. Then the traces that it names are *exactly* those
-  that the specification allows, of those without an input. It rests on a theorem of its own, `Twins'.step`: a task has only one step, up to the names of what it makes. Left out are programs that read input, and those in which a negated call or an aggregate gets a channel that the run has made.
-- **The explorer of the Rust reference machine held against it.** In 8,381 programs, 8,104 of them random, with 401,104 states, it finds exactly the 13,718 traces that the specification allows. Of fourteen planted faults eleven were noticed, and three change nothing that can be seen. Continuous integration repeats a part with every push.
-- Two definitions in Lean that allowed too much came out on the way to this theorem, and are corrected in `1.0.0-beta.29`. Both would have made it false.
-
-## [1.0.0-beta.29] - 2027-01-01
-
-The twentieth published beta. **A checker of runs that is proven, two applications, and a correction of what our theorems said.** With the pushes `1.0.0-beta.26` to `1.0.0-beta.29`. Nothing changed in the language: the type checker and the front ends are those of `1.0.0-beta.25`, so no program changes its meaning and none is refused that was
-accepted. Two faults are repaired: one of the runtime, in the records of runs, and one of `streamlog ref explore`, which could leave a trace out.
+The twenty-first published beta. **For a small program a function that is proven names every trace that the specification allows, and a type checker that is proven says for which programs the theorems hold.** With the pushes `1.0.0-beta.30` to `1.0.0-beta.32`. The specification is v0.13.16. The programs are those of `1.0.0-beta.29`, but for the version of the
+specification that they name: no program changes its meaning, and none is refused that was accepted. What is new are proofs, tests and documents.
 
 ### Added
 
-- **A checker of runs, proven in Lean: if it accepts a trace, the specification allows this trace** (`trace_checked`, [what runs](proofs/README.md#what-runs)). It computes every step of a run anew, by functions that are proven to take only steps of the rules, and compares what is visible. This holds for every rule and every well-typed program
-  that satisfies the standing hypotheses of §4, whoever found the steps. That a program is well-typed is still the judgement of the checker in Rust. It accepted **every one of 7,244 runs, 3,456 of them of the parallel runtime**, whose steps come from the records that `streamlog run --record` writes, and 1,700 with bulk
-  queries. Of twenty faults planted in the reference machine nineteen were noticed; the twentieth changes nothing that can be seen. Ten programs with large relations are left out. You can check [a run of your own](proofs/README.md#the-rust-programs-held-against-them).
-- **What it is made of, each as a function in Lean with the proof that it is what the specification defines**: the canonical order, all 34 built-ins, unification, the search of §3.4 with negated calls and aggregates, and the extension of a bulk query, computed by rounds, level by level, no row too many and none missing. The Rust
-  code gives the same answers in 136,000 random calls of the built-ins, 80,000 problems of unification and 5,630 searches. Continuous integration repeats a part of all this with every push.
-- **Two applications** ([`apps/`](apps/README.md)), made with the Rust interface that everybody has, and ready to run as containers:
-  - **A gate for AI agents.** It remembers what the agents of a session have read, written and told each other, and objects before a call of a tool that would send something out after private content and foreign text have come together. It speaks the hooks of Claude Code. Held against 22,940
-    recorded runs of AgentDojo it stopped 94 % of the 1,178 attacks that had sent something out, and came between the person and harmless work in 16 % of the tasks ([results](apps/trial/agentdojo/RESULTS.md), with what speaks against them).
-  - **Who may do what, and why**, for authorization models of OpenFGA. It gives the expected answer in all 1,745 tests of the 36 sample stores that it can read; it has no conditions and no modules, which the other 18 need. The gate can ask it, or any service that speaks the Authorization API 1.0.
-- **Which check stands behind which sentence** ([`conformance/coverage`](conformance/coverage/README.md)). The normative sections of the specification are cut into 1,179 numbered units, and a table says for each what would fail if an implementation
-  violated it, or that nothing would. Two agents who did not know the program judged them apart from each other; the weaker judgement stands. For 29 units at least one of them found no check, nearly all about what the type checker must refuse. Programs were written for those that a program can reach.
-  **The implementation was right in all of them.** A test holds the table to the text, to the checks that exist, and to what its page says; and it fails if a rule of execution is used by no case any more.
-- **A second reference machine, written from the specification alone** ([trial](experiments/outside-check/TRIAL.md)), by an agent that had seen nothing of ours. Both allow exactly the same traces for 135 required cases and 300 hidden programs, over every order of steps. It found two places
-  of the specification that did not know yet what version 0.13 had added.
-- **A check by another model** ([`experiments/outside-check`](experiments/outside-check/owner/README.md)): tasks, hidden programs and the evaluation for a person, or for a model of another family, who wants to check StreamLog from the text of its specification alone.
-- `streamlog_psi::replay::steps`: the steps of the reference machine that follow a record, for a program that wants to look at them.
+- **All traces of a small program, proven** (`traces_exact`, [what runs](proofs/README.md#what-runs)). The checker of runs says of one run that it is allowed. Now somebody explores a program, in every order of its steps, and hands over what was found; a function in Lean computes every state anew and accepts only if no step is missing. Then the traces that it names are *exactly* those that the specification allows, none too many and none
+  missing. A program that reads input gets a list of values, which may come at any moment, or as `streamlog run` reads its input (`fed_exact`). It rests on a theorem of its own, `Twins'.step`: a task has only one step, up to the names of what it makes.
+- **The explorer of the Rust reference machine held against it.** In 6,607 different programs, 433 of which read input, it finds exactly the same traces. Of 23 planted faults 20 were noticed, and the other three change nothing that can be seen.
+- **A type checker that is proven right** (`Written.checked`). If it says yes, the program is well-formed and well-typed by the rules of the specification as they are written in Lean, stratified, and eligible where a bulk query asks for it. So the theorems on traces have no assumption on a program but this yes. It may say no to a program that is well-typed.
+- **The Rust checker held against it.** Of 19,932 different programs the Rust checker accepts 18,648, and every one of them is proven to be well-typed. Of 17 faults planted in the Rust checker all were noticed but one, which changes no verdict, once three programs had been added to the suite that only one rule refuses each.
+- **All runs of a small program of your own, held against what is proven** (`lowering whole`, [how](proofs/README.md#the-rust-programs-held-against-them)), in a clone of the repository.
+- **B47 is a required case**: the server of §3.10 with the ends of its channel, which ends by itself when its last client has ended. Both machines show `out!7 out!7 ✓`, over every order of steps.
+- **Checks for what the specification now says**: a test that puts each reserved word at each place for a name, in both syntaxes, one of the written form of strings and sets, and small programs for single sentences. The [table](conformance/coverage/README.md) has 1,193 units.
 
 ### Changed
 
-- **Specification v0.13.14** corrects errata [E11 and E12](spec/ERRATA.md): R-GROUP makes a task, and §3.1 and Theorem 3(c) name it now where they named only R-PAR and R-SPAWN; and the server of §3.10 knows that channels can be closed. No rule and no required trace changes, and nothing changes for programs. The variant of
-  that server which the section describes now is among our cases.
-- **The README is rewritten after an independent assessment.** How StreamLog was made comes early, what is behind the state of the art is said with numbers, and how to get ready-made programs is there.
-- **The [credits](docs/credits.md) stand in three groups**: *built on*, *inspired by*, *earlier work*. Added are, among others, *Linear Promises* (Rau, Voss and Sarkar, 2021), which has the heart of our typing of promises and should have been named from the beginning; GLP, a concurrent logic language of today;
-  Cedar's way to develop with proofs; and Warshall and Warren for closures by bit matrices.
+- **Specification v0.13.15 and v0.13.16** decide the places that [three checkers](experiments/lowering/RESULTS.md) and a [reference machine](experiments/outside-check/TRIAL.md), written from the text alone, had found open, each as this implementation had read it: the rows of a table take no ascriptions; a data type has at least one constructor or constant; the eight reserved words name
+  nothing, neither a constant nor a channel nor a data type; strings and sets have one written form, character by character; the rules say in their box that a doomed task takes none of them but R-WAKE and R-KILL; and it is free when an extension is computed, and how much of it. No rule of execution and no required trace has changed.
 
 ### Fixed
 
-- **`streamlog replay` could refuse a run that the specification allows**, since groups exist (`0.4.0`). Where the last member of a group came to its end just as a failure marked this group from above, the group reported `aborted`, and the record said that the member had ended by itself, which no execution
-  does in that order. The same could happen between the end of an inner group and that of the group above it. Both are one step now, as in §3.1. What programs did and showed was right; only the record was not, so records of such runs have to be made again. Repaired in `1.0.0-beta.27`; found by the first runs that the checker got.
-- **`streamlog ref explore` could leave a trace out and still say that every run was explored**, since `0.4.0`; so could `streamlog test` and the tool `explore` of `streamlog mcp`, which use the same exploration. It takes states for one that differ only in what nobody can reach any more. But if the receive end of a channel lies in a future that nobody
-  can reach, a send may still go through, where it can only fail if the end is gone (§3.3, since v0.13.2). If both states came up in one program, the one that was seen first stood for both. Such a program has to put a receive end into a future and then drop the future, in one of several orders of its steps; the cases, the corpus and the generated programs have none.
-  Running programs was never concerned. It was found while the explorer was held against a proven one, which comes with the next version.
-- **The theorems about runs spoke of more traces than the specification allows**, for two reasons. From `1.0.0-beta.1` to `1.0.0-beta.28` the definition in Lean of a variant of a clause (§1.7) allowed a renaming that exchanges two channels of the environment of the same type, so that a procedure that sends on the one could also be taken as sending on the other.
-  No program ever behaved differently for it, and the checker of runs computed right: of 296 real runs in whose traces we exchanged two channels it refuses every one. All theorems hold with the right definition, and `RegressionVariants` keeps the case. It was found by the next proof, that a task has only one step up to names
+- **The theorem on the checker of runs did not speak of most programs that it was used for**, in `1.0.0-beta.29`. It asks that the types at every call of the initial process are closed, and the program that reads a program into Lean had left them open. So for a program whose initial process calls something, "the specification allows this trace" was computed by proven functions and not covered
+  by the theorem as it stands. The types are handed over now, and `Written.checked` has to say yes before a run is counted. It accepted all of 5,132 runs, 2,464 of them of the parallel runtime.
+- On the way to this release the theorem on all traces had two assumptions that contradict each other for such programs, so it was true and said nothing about them, in the pushes `1.0.0-beta.30` and `1.0.0-beta.31`, which were not released. It was found by writing the function that decides the assumptions. The case is kept, with a program of which the kernel computes that it meets them all
   ([errors that code and tests share](docs/verification/README.md#errors-that-code-and-tests-share)).
-  And in the pushes `1.0.0-beta.27` and `1.0.0-beta.28`, which were not released, the theorem on the checker of runs took a state for a deadlock if none of its tasks had a step *as it was written*, which is also so where two tasks are about to give a new channel the same name. The checker itself never accepted such an end. An end must
-  now hold for every choice of names, a new theorem says that a run with the end `δ` ends with every task suspended, and `RegressionEnds` keeps the case.
-- A test of the records of groups depended on luck: it wanted to see a rare order of events, which on a machine with few processors at low priority never came. Its programs now differ in length, so that the order comes up on a single processor, too.
-
-### Corrected
-
-- **Three pages said that we had no comparison on program analyses.** There is one, with [Soufflé](public-data/souffle/README.md), since `1.0.0-beta.22`. The published times of SRDatalog for three of its four questions are named now as well: it is ahead there.
-- The page on verification said that people had compared the definitions in Lean with the text of the specification. Nobody but the model that wrote them has.
 
 ### Verified
 
-- 1,009 tests on an Apple M4 Max, and the required cases, 387 on the runtime with `cores`, `rows`, `host`, `metal`, `opencl`, `ane` and `xpu`, and 377 on the reference machine.
-- The development in Lean builds with 260 modules and the three standard axioms; its functions accepted every recorded run that they were given, and agreed with the Rust code in every call, unification and search.
-- What ran under Linux and Windows, and on NVIDIA cards, is in the [notes of the release](https://github.com/bojingler/StreamLog/releases/tag/v1.0.0-beta.29).
+- 1,012 tests on an Apple M4 Max, and the required cases, 388 on the runtime with `cores`, `rows`, `host`, `metal`, `opencl`, `ane` and `xpu`, and 378 on the reference machine.
+- The development in Lean builds with 288 modules and the three standard axioms.
+- What ran under Linux and Windows, and on NVIDIA cards, is in the [notes of the release](https://github.com/bojingler/StreamLog/releases/tag/v1.0.0-beta.32).
+
+## [1.0.0-beta.29] - 2027-01-01
+
+The twentieth published beta, with the pushes `1.0.0-beta.26` to `1.0.0-beta.29`. **A checker of runs that is proven, two applications, and a correction of what our theorems said.** No program changes its meaning, and none that was accepted is refused.
+
+In short: a checker in Lean computes the steps of a recorded run anew, and if it accepts, the specification allows what the run showed; it accepted all of 7,244 runs. Two applications, [a gate for AI agents and authorization models of OpenFGA](apps/README.md), can be built as containers. A [table](conformance/coverage/README.md) says for each sentence of the specification what checks it.
+Repaired were the records of runs with groups, which `streamlog replay` could refuse, and `streamlog ref explore`, which could leave a trace out, both since `0.4.0`. Two definitions in Lean had allowed more traces than the specification.
+
+It passed with 1,009 tests on macOS and 1,008 on Linux, 387 conformance cases on the runtime and every
+device, under Windows with CUDA, too, and 377 on the reference machine. The full entry is in the changelog at its tag:
+[`v1.0.0-beta.29`](https://github.com/bojingler/StreamLog/blob/v1.0.0-beta.29/CHANGELOG.md).
 
 ## [1.0.0-beta.25] - 2027-01-01
 

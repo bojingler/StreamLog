@@ -2,7 +2,7 @@
 
 **A technical white paper**
 
-The StreamLog Authors · 1 January 2027 · version 1.0.0-beta.29, specification v0.13.14
+The StreamLog Authors · 2 January 2027 · version 1.0.0-beta.32, specification v0.13.16
 
 *The specification is its author's; an AI model helped to check it for consistency. Another one, Anthropic's Claude, later wrote the code, the proofs and the documents, this paper included, on the author's decisions, and some passages of the specification were taken from its proposals. Section 9 says what follows from that.*
 
@@ -341,7 +341,7 @@ A mechanized theorem is about its definitions. These were written from the text 
 ### 4.3 What is not covered
 
 - **Any of the Rust code**: checker, machines, engine, devices. That includes the translation of the concrete syntax, with its operators, patterns and clause sets, into the core language of the theorems. The examples of this paper are written in the concrete syntax.
-- That the program which reads a program and its run for the checker of runs reads them rightly, and that a program is well-typed: the second is the judgement of the checker in Rust.
+- That the program which reads a program and its run for the checker of runs reads them rightly.
 - The second half of the lifting argument for Corollary 1.1 (L2: two ways of tracking one call differ by a renaming). The corollary does not need it.
 - The rule by which the checker rejects a call whose type instance is not determined (§2.7), and the well-formedness of written types, but for one case.
 - That every finite program has a numbering of its recursive groups, as the hypothesis on relational predicates asks. It is standard, but it is assumed.
@@ -489,7 +489,8 @@ No proof reaches the code. Instead there is a chain, in which each part is compa
 | **Exhaustive exploration** | Every interleaving of the concurrent cases and of small programs | Small programs only |
 | **Runs as executions** | Generated well-typed programs run on the parallel runtime; the reference machine must find an execution with the same events and end | Programs that the generators do not make; schedules that did not occur |
 | **Record and replay** | Any program can be recorded and followed by the reference machine step by step | Slow; for small runs |
-| **A proven checker of runs** | Recorded runs of both machines. Functions in Lean that are proved to take only steps of the rules compute each run anew. They accepted all of 7,244 runs, 3,456 of them of the parallel runtime | Only runs that somebody checks; ten programs with large relations are left out. And a proof that what is accepted is allowed cannot show that the definition of "allowed" allows too much |
+| **A proven checker of runs** | Recorded runs of both machines. Functions in Lean that are proved to take only steps of the rules compute each run anew. They accepted all of 7,244 runs, 3,456 of them of the parallel runtime. For small programs they name *all* traces, and the explorer of the reference machine found the same ones in 6,607 different programs | Only runs that somebody checks, and programs with few states; ten programs with large relations are left out. And a proof that what is accepted is allowed cannot show that the definition of "allowed" allows too much |
+| **A proven type checker** | It judges the programs that the checker in Rust accepts, and found every one of 18,648 different ones well-typed, so the theorems speak of them | It may refuse a well-typed program, so it does not show that the checker in Rust refuses only what it should |
 | **Model checking** of the wake protocol, halting, closing, reclaiming and or-parallel hand-over, with loom [54] | The runtime's own code, 28 tests with tiny programs, mostly on two workers | Interleavings with a bounded number of preemptions [53], three in most tests and fewer in some; and loom itself does not cover every behaviour that the memory model of C11 allows |
 | **Differential tests of relations** | Random rules on every way of evaluation, against the definition of the least model on small inputs and against the joins | Random rules are not real analyses |
 | **Device checks** | Every primitive against `cpu`, bit for bit | Only hardware that we have |
@@ -691,7 +692,7 @@ language by tests rather than proofs. Three things would change this assessment 
 
 ## Appendix: how to check the claims
 
-Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.29` or a build.
+Commands are run in a clone of the [repository](https://github.com/bojingler/StreamLog). `streamlog` is the command line, from `cargo install streamlog --version 1.0.0-beta.32` or a build.
 
 | Claim | Where, or how |
 | --- | --- |

@@ -21,7 +21,7 @@ lake build                    # the root module StreamLog and everything it impo
 lake build StreamLog.Open     # the statements that are formulated and not proved
 ```
 
-State of the build (2027-01-02, specification v0.13.16): `lake build` succeeds (291 jobs)
+State of the build (2027-01-02, specification v0.13.16): `lake build` succeeds (288 jobs)
 with no warning. No `sorry`, `admit`, `axiom` or `native_decide` occurs in
 any module that the root imports. A scan of every constant of those modules
 with `Lean.collectAxioms` (13358 constants, among them 6804 theorems and 5330
